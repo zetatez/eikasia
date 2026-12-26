@@ -9,7 +9,7 @@ export interface Prefs {
   math: boolean;
 }
 
-const STORAGE_KEY = "eix.web.prefs.v1";
+const STORAGE_KEY = "eikasia.web.prefs.v1";
 
 function loadPrefs(): Prefs {
   try {

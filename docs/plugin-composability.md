@@ -4,7 +4,7 @@ Source: *A Programming Paradigm for Spatiotemporal Composability* (Shi, Zhang,
 Cui — Cordis). The paper is kept locally under `refs/`, which is not tracked.
 
 This is an analysis, not a shipped design. It reads the paper's two dimensions
-against what `crates/eixd/src/plugin/` does today, names the four places the
+against what `crates/eikasiad/src/plugin/` does today, names the four places the
 current design breaks its own promises, and proposes a migration that keeps the
 out-of-process boundary the paper does not have.
 
@@ -41,9 +41,9 @@ The paper's own §6 is candid about the parts it does not solve: versioning and
 key collision (§6.6), cycles (§6.5, decorable by splitting components), and
 sandboxing (§6.3 — language-level control is not a security boundary).
 
-## 2. Where eix stands
+## 2. Where eikasia stands
 
- | Paper concept                            | eix today                                                                          | Verdict                                                      |
+ | Paper concept                            | eikasia today                                                                          | Verdict                                                      |
  | ---                                      | ---                                                                                | ---                                                          |
  | `ctx.effect` / `dispose` (LIFO inverses) | `clear_contributions` (`plugin/mod.rs:928`) — a hand-written `retain` per registry | **missing**: teardown is a list, not a mechanism             |
  | Coeffect `inject` / `provide`            | none; `host.rpc.call` + `plugins.<name>.rpc_allow` (`host_api.rs:589`)             | **missing**: dependency is discovered at call time           |
@@ -52,7 +52,7 @@ sandboxing (§6.3 — language-level control is not a security boundary).
  | Entry tree + reconciliation              | flat `[plugins.<name>]`, diff reload                                               | **partial**: no tree, no stable id, no per-field dispatch    |
  | `isolate` (realms)                       | none                                                                               | **missing**                                                  |
  | `intercept` (per-key metadata)           | `PluginCapability` enum (`plugin.rs:45`) + config allowlist                        | **coarser substitute**                                       |
- | Out-of-process components                | process / dylib backends                                                           | **eix is stronger** than the paper here                      |
+ | Out-of-process components                | process / dylib backends                                                           | **eikasia is stronger** than the paper here                      |
 
 ### 2.1 The four defects this exposes
 
@@ -87,7 +87,7 @@ sandboxing (§6.3 — language-level control is not a security boundary).
 
 ## 3. Proposed shape
 
-Keep the process boundary. The paper composes in one address space; eix does
+Keep the process boundary. The paper composes in one address space; eikasia does
 not, and should not: a plugin crash must not take the daemon down
 (`docs/plugins.md` §2.2). The bridge is the paper's own answer for untrusted
 components (§6.3): a bridge fiber on the host side whose capabilities are
@@ -96,7 +96,7 @@ attenuated, reached through the existing NDJSON host API.
 ### 3.1 Temporal: one primitive, then everything goes through it
 
 ```rust
-// crates/eixd/src/plugin/mod.rs
+// crates/eikasiad/src/plugin/mod.rs
 /// Inverses a plugin acquired, run LIFO on stop. Algorithm 1, host side.
 struct Disposal(Mutex<Vec<Box<dyn FnOnce() + Send>>>);
 
@@ -182,7 +182,7 @@ discards every plugin's in-memory state and any turn waiting on a hook.
 
 ## 4. What not to take
 
-- **HMR (§5.2.2).** It is the payoff for in-process components. eix plugins
+- **HMR (§5.2.2).** It is the payoff for in-process components. eikasia plugins
   are processes; the equivalent is "restart the child", which already exists.
   Worth revisiting only if a hosted runtime lands.
 - **In-process dylib as a default.** §6.3 says language-level control is not a
@@ -191,7 +191,7 @@ discards every plugin's in-memory state and any turn waiting on a hook.
 - **The metatheory, as code.** The theorems justify the design; they do not
   need transcribing. The one that earns a test is the ordering property:
   dependents unload before providers, and disposal is LIFO.
-- **Key namespacing by package (§6.6).** eix keys are already namespaced by
+- **Key namespacing by package (§6.6).** eikasia keys are already namespaced by
   plugin name; versioning stays a package-manager concern, as Cordis itself
   concluded.
 
@@ -235,7 +235,7 @@ Registry pruning was still a hand-written list at that point; P1 folded it in
 
 ### 5.2 What P1 actually landed
 
-- `PluginManifest::inject` (`crates/eix-core/src/plugin.rs`): a dependency is a
+- `PluginManifest::inject` (`crates/eikasia-core/src/plugin.rs`): a dependency is a
   plugin name. A plugin provides itself under its own name, so `provides` stays
   implicit — that is also how `host.rpc.call` already routes, and it keeps the
   manifest from having to predict runtime RPC method names. Validation rejects
@@ -253,7 +253,7 @@ Registry pruning was still a hand-written list at that point; P1 folded it in
   and a log line, rather than starting and failing on its first call.
 - `lazy` no longer defers a plugin that something else injects: a declaration
   outranks a startup preference.
-- `eix plugins start` / `/plugins restart` check the declared dependencies
+- `e plugins start` / `/plugins restart` check the declared dependencies
   first and name the missing one.
 - Registry pruning is now an inverse: `record_registry_prune` pushes a closure
   that calls `clear_contributions`, reached through `PluginManager::me`, a
@@ -267,7 +267,7 @@ that ordering (mark unload → notify → dispose) is P2.
 ### 5.3 What P2 actually landed
 
 The paper's withdrawal order is mark unload, notify the dependents, then run the
-provider's own inverses. eix had the last step only (§5.1), so stopping a
+provider's own inverses. eikasia had the last step only (§5.1), so stopping a
 provider left anything that injected it running against a backend that no
 longer existed.
 
@@ -417,7 +417,7 @@ enforced two ways, because the lists do not all fail the same way:
 
 §5.2.1 describes a configuration *tree* — a branch node whose config is its list
 of children, reconciling as a keyed diff over child ids that recurses into each
-surviving child. eix had only the leaf half: a flat map of `<name> →
+surviving child. eikasia had only the leaf half: a flat map of `<name> →
 PluginConfig`.
 
 - `PluginConfig::children` makes an entry a group. A non-empty list means the

@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/eix-core",
-    "crates/eix-plugin-abi",
-    "crates/eix-plugin-sdk",
-    "crates/eixd",
-    "crates/eix-asr",
-    "crates/eix-tui",
-    "crates/eix-sdk",
+    "crates/eikasia-core",
+    "crates/eikasia-plugin-abi",
+    "crates/eikasia-plugin-sdk",
+    "crates/eikasiad",
+    "crates/eikasia-asr",
+    "crates/eikasia-tui",
+    "crates/eikasia-sdk",
     "examples/plugins/hello-dylib",
 ]
 

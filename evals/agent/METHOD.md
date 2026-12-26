@@ -142,11 +142,11 @@ Ordered by what unblocks the most decisions per line of code.
 
 1. **Per-step wall time.** Done. Each step in `metrics.steps` carries
    `elapsed_ms`, computed from the previous event's `ts` (milliseconds, see
-   `eix-core/src/lib.rs:110`). This is what separates a prefix rewrite (short
+   `eikasia-core/src/lib.rs:110`). This is what separates a prefix rewrite (short
    step, smaller cached prefix) from a provider TTL expiry (long step).
 2. **Peak prompt and compaction count.** Done. `peak_prompt_tokens` is the max
    single-step prompt, `compactions` counts `context_compacted` events
-   (`eix-core/src/event.rs:71`). Both are reported in the summary. Zero
+   (`eikasia-core/src/event.rs:71`). Both are reported in the summary. Zero
    compactions means the context settings in `config.rs` and `context.rs`
    remain unexecuted code that the eval claims to cover.
 3. **Cost per run.** `uncached_in * 0.15 + cache_read * 0.003 + out * 0.6` per

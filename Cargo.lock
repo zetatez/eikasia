@@ -475,17 +475,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "either"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
-name = "eix-asr"
+name = "eikasia-asr"
 version = "0.0.0"
 
 [[package]]
-name = "eix-core"
+name = "eikasia-core"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -506,32 +500,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "eix-plugin-abi"
+name = "eikasia-plugin-abi"
 version = "0.0.0"
 
 [[package]]
-name = "eix-plugin-hello-dylib"
+name = "eikasia-plugin-hello-dylib"
 version = "0.1.0"
 dependencies = [
- "eix-plugin-sdk",
+ "eikasia-plugin-sdk",
  "serde_json",
 ]
 
 [[package]]
-name = "eix-plugin-sdk"
+name = "eikasia-plugin-sdk"
 version = "0.0.0"
 dependencies = [
- "eix-plugin-abi",
+ "eikasia-plugin-abi",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "eix-sdk"
+name = "eikasia-sdk"
 version = "0.0.0"
 dependencies = [
- "eix-core",
+ "eikasia-core",
  "futures-util",
  "reqwest",
  "serde",
@@ -541,7 +535,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "eix-tui"
+name = "eikasia-tui"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -549,7 +543,7 @@ dependencies = [
  "chrono",
  "crossterm",
  "dirs",
- "eix-core",
+ "eikasia-core",
  "futures-util",
  "image",
  "libc",
@@ -566,16 +560,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "eixd"
+name = "eikasiad"
 version = "0.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
  "base64 0.22.1",
  "chrono",
- "eix-core",
- "eix-plugin-abi",
- "eix-sdk",
+ "eikasia-core",
+ "eikasia-plugin-abi",
+ "eikasia-sdk",
  "flate2",
  "futures-util",
  "glob",
@@ -593,6 +587,12 @@ dependencies = [
  "tokio-tungstenite",
  "uuid",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "equivalent"

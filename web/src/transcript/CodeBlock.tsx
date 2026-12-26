@@ -220,7 +220,7 @@ export function MermaidBlock({ code }: { code: string }) {
           securityLevel: "strict",
           theme: dark ? "dark" : "default",
         });
-        const rendered = await mermaid.render(`eix-mermaid-${id}-${dark ? "d" : "l"}`, code);
+        const rendered = await mermaid.render(`eikasia-mermaid-${id}-${dark ? "d" : "l"}`, code);
         if (!cancelled) {
           setSvg(rendered.svg);
           setError(null);

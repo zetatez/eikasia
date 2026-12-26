@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Reference eix plugin built with the TypeScript/JavaScript SDK.
+ * Reference eikasia plugin built with the TypeScript/JavaScript SDK.
  *
  * Used by `sdks/conformance/run.py` and as a starting point for Node plugins.
  */

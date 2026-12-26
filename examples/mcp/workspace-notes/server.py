@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A complete stdio MCP server for eix, using only the Python standard library.
+"""A complete stdio MCP server for eikasia, using only the Python standard library.
 
 Transport: MCP over newline-delimited JSON-RPC 2.0 on stdin/stdout, matching
 ``[mcp.servers.*] command = "python3"``. The server answers:
@@ -136,7 +136,7 @@ TOOLS = [
             },
             "required": ["title", "text"],
         },
-        # Not idempotent: calling twice creates two notes. eix never retries it
+        # Not idempotent: calling twice creates two notes. eikasia never retries it
         # automatically, and the model should verify before repeating a call
         # whose result it did not see.
         "annotations": {

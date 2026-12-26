@@ -30,9 +30,9 @@ $out = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 if (-not $Version) {
-    $eix = Join-Path $release 'eix.exe'
-    if (Test-Path $eix) {
-        $line = & $eix --version 2>$null
+    $e = Join-Path $release 'e.exe'
+    if (Test-Path $e) {
+        $line = & $e --version 2>$null
         if ($LASTEXITCODE -eq 0 -and $line) {
             $match = [regex]::Match(($line -join ' '), '\d+\.\d+\.\d+')
             if ($match.Success) { $Version = $match.Value }
@@ -41,36 +41,36 @@ if (-not $Version) {
     if (-not $Version) { $Version = '0.0.0' }
 }
 
-$staging = Join-Path $out "eix-$Version-x86_64-pc-windows-msvc"
+$staging = Join-Path $out "eikasia-$Version-x86_64-pc-windows-msvc"
 if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
-foreach ($exe in 'eix.exe', 'eixd.exe') {
+foreach ($exe in 'e.exe', 'eikasiad.exe') {
     $source = Join-Path $release $exe
     if (-not (Test-Path $source)) { throw "missing $source; run scripts/build-windows.ps1 first" }
     Copy-Item $source (Join-Path $staging $exe)
 }
 
 $readme = @'
-eix for Windows (experimental)
+eikasia for Windows (experimental)
 
-  1. Unzip anywhere and run eix.exe for the terminal UI.
+  1. Unzip anywhere and run e.exe for the terminal UI.
   2. To run the daemon as a service, open an administrator shell and run:
-         eixd.exe --install-service
+         eikasiad.exe --install-service
      It starts automatically and listens on the per-user named pipe.
   3. To uninstall: stop the service, then remove this directory.
-         sc stop eixd
-         eixd.exe --uninstall-service
-  4. Configuration lives in %USERPROFILE%\.config\eix\config.toml and data in
-     %LOCALAPPDATA%\eix. Set EIX_CONFIG or EIX_DATA_DIR to move either.
+         sc stop eikasiad
+         eikasiad.exe --uninstall-service
+  4. Configuration lives in %USERPROFILE%\.config\eikasia\config.toml and data in
+     %LOCALAPPDATA%\eikasia. Set EIKASIA_CONFIG or EIKASIA_DATA_DIR to move either.
 
 Known limits: the sandbox has no file or network isolation on Windows
-(`eix doctor` warns), and the named pipe is
+(`e doctor` warns), and the named pipe is
 guarded by its default DACL rather than Unix 0600 permission bits.
 '@
 Set-Content -Path (Join-Path $staging 'README-WINDOWS.txt') -Value $readme -Encoding utf8
 
-$zip = Join-Path $out "eix-$Version-x86_64-pc-windows-msvc.zip"
+$zip = Join-Path $out "eikasia-$Version-x86_64-pc-windows-msvc.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zip -Force
 Write-Host "wrote $zip"
@@ -81,6 +81,6 @@ if (-not $iscc) {
     return
 }
 
-$iss = Join-Path $PSScriptRoot 'eix.iss'
+$iss = Join-Path $PSScriptRoot 'eikasia.iss'
 Invoke-Native $iscc.Source @("/DAppVersion=$Version", "/DSourceDir=$staging", "/O$out", $iss)
-Write-Host "wrote $out\eix-$Version-setup-x86_64.exe"
+Write-Host "wrote $out\eikasia-$Version-setup-x86_64.exe"

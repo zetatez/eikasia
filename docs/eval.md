@@ -6,19 +6,19 @@ The agent eval has four tiers. Pick the cheapest one that answers the question:
 | --- | --- | --- | --- |
 | selftest | `make eval-selftest` | none | `test_score.py`, `test_tasks.py`, `test_verify_references.py`, `verify_references.py` |
 | offline | `make eval-offline` | none | `evals/agent/offline_eval.py` if present, otherwise skipped with a notice |
-| real | `RUN_EVAL=1 make eval` or `make eval-real` | provider | `evals/agent/run_eval.py` against the built `eix`/`eixd` |
+| real | `RUN_EVAL=1 make eval` or `make eval-real` | provider | `evals/agent/run_eval.py` against the built `e`/`eikasiad` |
 | compare | `python3 evals/agent/compare.py before.json after.json` | none | regressions and noise between two reports |
 
 `make eval` runs selftest, then offline, then real only with `RUN_EVAL=1`, then
-`eix doctor`. `EVAL_TASKS=a,b` narrows the real run and the reference-solution
+`e doctor`. `EVAL_TASKS=a,b` narrows the real run and the reference-solution
 check. `make eval-verify` runs only the reference-solution check.
 
 Outputs go to `evals/agent/reports/` (`<output>.json` and `.md`, ignored by git);
 fold a finished arm into `HISTORY.md` instead of committing raw reports.
 
 Environment: `python3` (stdlib only), `cargo` for the offline template/hidden
-tests, provider credentials in `~/.config/eix/config.toml` for the real tier,
-and `uv` only if a script needs it. `eix doctor` is skipped when `eix` is not on
+tests, provider credentials in `~/.config/eikasia/config.toml` for the real tier,
+and `uv` only if a script needs it. `e doctor` is skipped when `e` is not on
 `PATH`.
 
 See [`evals/agent/README.md`](../evals/agent/README.md) for the task layout,

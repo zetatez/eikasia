@@ -20,7 +20,7 @@ backend = "local"  # or "cloud"
 For the cloud backend, keep the key out of the config file:
 
 ```sh
-eix auth login asr.transcribe
+e auth login asr.transcribe
 ```
 
 The slot follows `[voice.cloud] provider` (`asr.deepgram`, `asr.openai`,
@@ -54,7 +54,7 @@ re-decode when it covered the whole utterance, which is why stopping costs one
 model load less than re-decoding from scratch.
 
 Nothing needs configuring beyond `[voice] enabled = true`. The helper is found
-on `PATH`, next to `eixd`, or in `~/.local/bin`. The engine follows what is
+on `PATH`, next to `eikasiad`, or in `~/.local/bin`. The engine follows what is
 installed: SenseVoice (`<data-dir>/models/sense-voice/model.int8.onnx`) when
 present, because it is far stronger on Chinese than a whisper model small
 enough to dictate with, otherwise the largest `ggml-*.bin` in
@@ -70,8 +70,8 @@ SenseVoice is the stronger engine for Chinese. It needs `sherpa-onnx-offline`
 on `PATH` plus one download:
 
 ```sh
-mkdir -p ~/.local/share/eix/models/sense-voice
-cd ~/.local/share/eix/models/sense-voice
+mkdir -p ~/.local/share/eikasia/models/sense-voice
+cd ~/.local/share/eikasia/models/sense-voice
 B=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
 curl -L -O $B/model.int8.onnx -O $B/tokens.txt
 ```
@@ -95,7 +95,7 @@ per utterance, so the first syllable of a session also pays model load, roughly
 0.7 s for SenseVoice. Whisper-base transcribes the Chinese clip as English
 word salad; SenseVoice gets it right.
 
-The daemon passes `--protocol eix-asr/1 --rate 16000`, plus `--language` when
+The daemon passes `--protocol eikasia-asr/1 --rate 16000`, plus `--language` when
 `[voice] language` is set. Keeping ONNX Runtime and whisper out of this binary
 is what lets the default build stay free of C++ toolchains.
 
@@ -145,7 +145,7 @@ backend = "cloud"
 provider = "transcribe"
 endpoint = "http://127.0.0.1:3210/v1/audio/transcriptions"
 model = "qwen/qwen3-asr-flash"
-# The key comes from `eix auth login asr.transcribe` unless `credential` names
+# The key comes from `e auth login asr.transcribe` unless `credential` names
 # another slot.
 ```
 
@@ -172,7 +172,7 @@ cleaned text without a bigger acoustic model:
 enabled = true
 model = "openai/gpt-4o-mini"   # empty uses the default model
 timeout_ms = 8000
-prompt = "Prefer British spelling, and spell the product as eix."
+prompt = "Prefer British spelling, and spell the product as eikasia."
 ```
 
 `model` and `prompt` are both optional: an empty `model` uses the configured

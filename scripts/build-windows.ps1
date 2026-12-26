@@ -21,16 +21,16 @@ Push-Location $root
 try {
     $cargoProfile = if ($Profile -eq 'debug') { 'dev' } else { 'release' }
 
-    & cargo build --profile $cargoProfile -p eixd -p eix-tui
+    & cargo build --profile $cargoProfile -p eikasiad -p eikasia-tui
     if ($LASTEXITCODE -ne 0) { throw "cargo build exited $LASTEXITCODE" }
 
     if ($Test) {
-        & cargo test --profile $cargoProfile -p eix-core -p eixd
+        & cargo test --profile $cargoProfile -p eikasia-core -p eikasiad
         if ($LASTEXITCODE -ne 0) { throw "cargo test exited $LASTEXITCODE" }
     }
 
     $out = Join-Path $root "target\$Profile"
-    foreach ($exe in 'eix.exe', 'eixd.exe') {
+    foreach ($exe in 'e.exe', 'eikasiad.exe') {
         $path = Join-Path $out $exe
         if (-not (Test-Path $path)) { throw "missing $path" }
         Write-Host "built $((Resolve-Path $path).Path)"

@@ -1,0 +1,11 @@
+[package]
+name = "eikasia-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+eikasia-plugin-abi = { path = "../eikasia-plugin-abi" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

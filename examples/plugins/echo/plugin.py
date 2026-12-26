@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Minimal eix server plugin (plugin API v1).
+"""Minimal eikasia server plugin (plugin API v1).
 
 Wire format: JSON-RPC 2.0, one object per line on stdin/stdout. The daemon can
 send several requests at once, so responses are matched by ``id`` rather than
 by order. Notifications (events, ``$/cancel``, ``shutdown``) carry no ``id``.
 
 The plugin advertises two tools, one prompt command, a declarative command
-declared in ``eix-plugin.toml``, and a ``session.*`` event subscription.
+declared in ``eikasia-plugin.toml``, and a ``session.*`` event subscription.
 ``remember`` / ``recall`` use the host-managed KV store, scoped to the plugin
 name, so the plugin never sees another plugin's data.
 """

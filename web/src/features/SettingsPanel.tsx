@@ -119,7 +119,7 @@ export function SettingsPanel() {
             type="button"
             className="ghost"
             onClick={() => {
-              try { localStorage.removeItem("eix.web.prefs.v1"); } catch { /* ignore */ }
+              try { localStorage.removeItem("eikasia.web.prefs.v1"); } catch { /* ignore */ }
               setTheme("system");
               setFontSize(14);
               setDefaultLayout(null);

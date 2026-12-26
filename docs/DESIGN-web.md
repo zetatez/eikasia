@@ -1,16 +1,16 @@
-# eix — Web 客户端设计
+# eikasia — Web 客户端设计
 
 > 状态：已实现（2026-12-26）
-> 定位：`eixd` 的浏览器全功能 owner 客户端，支持本机、LAN 与公网反向代理访问。
-> 权威协议仍以 `crates/eix-core/src/protocol.rs` 和 `docs/http-api.md` 为准；本文件定义
+> 定位：`eikasiad` 的浏览器全功能 owner 客户端，支持本机、LAN 与公网反向代理访问。
+> 权威协议仍以 `crates/eikasia-core/src/protocol.rs` 和 `docs/http-api.md` 为准；本文件定义
 > Web 专属的认证、静态资源、布局与前端行为。
 
 ## 1. 目标与非目标
 
 **目标**
 
-- `eixd` 直接提供浏览器访问：本机 `http://127.0.0.1:7421`、LAN、以及 HTTPS 反向代理。
-- 一份构建产物 `web/dist` 即可部署；**不嵌入** 到 `eixd` 二进制，由配置显式指定目录。
+- `eikasiad` 直接提供浏览器访问：本机 `http://127.0.0.1:7421`、LAN、以及 HTTPS 反向代理。
+- 一份构建产物 `web/dist` 即可部署；**不嵌入** 到 `eikasiad` 二进制，由配置显式指定目录。
 - 一次交付完整 owner 客户端能力（覆盖 TUI/daemon 的会话、审批、工作区与诊断面板），
   而不是只做聊天 MVP。
 - 认证只为 Web 配置独立密码，不依赖 `server.token`，也不回退到它。
@@ -33,7 +33,7 @@
 | 主题 | 决策 |
 | --- | --- |
 | 前端技术栈 | React + TypeScript + Vite，产物在 `web/dist` |
-| 静态资源 | `eixd` 从 `[server] web_dir` 读取并服务；不 `include_dir!` 嵌入二进制 |
+| 静态资源 | `eikasiad` 从 `[server] web_dir` 读取并服务；不 `include_dir!` 嵌入二进制 |
 | Web 密码 | `[server] web_password`，独立配置；`server.token` 不作为 Web 密码，也不作为回退 |
 | Web 权限 | 登录即 owner：等价 `TokenScope::Full` + owner origin；无 Web 专属 guard |
 | Web 布局 | 完整复用 TUI 的 10 种 `PaneLayout`、`[layout] enabled` 顺序与 workspace 持久化 |
@@ -51,7 +51,7 @@
 └───────────────────────────────▲──────────────────────────────────────────┬─────────────┘
                                 │ SSE notifications                        │ POST /rpc
 ┌───────────────────────────────┴──────────────────────────────────────────▼─────────────┐
-│ eixd HTTP listener (crates/eixd/src/http.rs)                                            │
+│ eikasiad HTTP listener (crates/eikasiad/src/http.rs)                                            │
 │  /health /openapi.json /pair(无 cookie)   /web/*(登录/配置/上传)  静态 web_dir          │
 │  /rpc /api/v1 /events /stats /api/v1/blob/*   —— bearer 或 web cookie 都可用           │
 │  /share/<id> —— 独立访客流程，保持不变                                                 │
@@ -71,17 +71,17 @@
 ```toml
 [server]
 http = "127.0.0.1:7421"
-token = "{env:EIX_REMOTE_TOKEN}"      # 现有字段，仍是 HTTP/TCP API 的 bearer 凭据
-web_password = "{file:~/.config/eix/web-password}"  # 新增：Web 登录密码（独立）
+token = "{env:EIKASIA_REMOTE_TOKEN}"      # 现有字段，仍是 HTTP/TCP API 的 bearer 凭据
+web_password = "{file:~/.config/eikasia/web-password}"  # 新增：Web 登录密码（独立）
 web_dir = "web/dist"                 # 新增：构建好的前端目录
-public_url = "https://eix.example.com"  # 已有：HTTPS 下用于 Secure cookie、分享链接
+public_url = "https://eikasia.example.com"  # 已有：HTTPS 下用于 Secure cookie、分享链接
 remote_full = false                  # 继续只管 bearer remote；不影响 Web owner
 ```
 
 - `web_password`：非空字符串；支持现有 `{env:NAME}` / `{file:path}` 占位符；新增环境变量
-  `EIX_WEB_PASSWORD` 覆盖。不回退到 `server.token`。项目层不可设置 `server.*`（现有
+  `EIKASIA_WEB_PASSWORD` 覆盖。不回退到 `server.token`。项目层不可设置 `server.*`（现有
   sanitize 已移除整张表，Web 字段沿用同一规则）。
-- `web_dir`：静态根目录。支持环境变量 `EIX_WEB_DIR`。绝对路径按原样；相对路径相对于
+- `web_dir`：静态根目录。支持环境变量 `EIKASIA_WEB_DIR`。绝对路径按原样；相对路径相对于
   提供该字段的配置文件所在目录（全局配置或 `--config` 指定的文件），不是进程 cwd。
 - 校验（`Config::validate`）：
   - 设置 `web_password` 或 `web_dir` 时，`[server] http` 必须非空。
@@ -129,7 +129,7 @@ LAN 明文暴露等同于把主机控制权暴露给同网段，文档必须明�
 Caddy 示例：
 
 ```caddyfile
-eix.example.com {
+eikasia.example.com {
     encode zstd gzip
     reverse_proxy 127.0.0.1:7421 {
         flush_interval -1       # /events SSE 不缓冲
@@ -146,7 +146,7 @@ nginx 示例：
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name eix.example.com;
+    server_name eikasia.example.com;
     client_max_body_size 32m;       # 按 images.max_image_bytes 调整
 
     location / {
@@ -160,20 +160,20 @@ server {
 }
 ```
 
-- 支持子路径反代（如 `https://host/eix/`）时，由反代剥离前缀再转发到 `eixd` 根路径
-  （nginx `proxy_pass http://127.0.0.1:7421/;`；Caddy `handle_path /eix/*`）。前端资源
+- 支持子路径反代（如 `https://host/eikasia/`）时，由反代剥离前缀再转发到 `eikasiad` 根路径
+  （nginx `proxy_pass http://127.0.0.1:7421/;`；Caddy `handle_path /eikasia/*`）。前端资源
   使用相对路径（Vite `base: "./"`），API/SSE 由当前文档目录动态推导，因此 root 与剥离
   前缀两种部署都无需重新构建。
 - 配置 `public_url` 与外部 URL 一致，用于 Secure cookie、`/share` 链接与 Origin 校验。
 - 不要缓存 `/rpc`、`/api/*`、`/events`、`/web/*`；只缓存带 hash 的静态资源。
-- 反向代理负责公网 TLS 终止；`eixd` 不内置 TLS。
+- 反向代理负责公网 TLS 终止；`eikasiad` 不内置 TLS。
 
 ## 5. 认证与访问模型
 
 ### 5.1 Web 密码与 cookie session
 
 - 凭据：`[server] web_password`。只通过 `POST /web/login`（JSON body `{"password"}`）使用；
-  **不接受**作为 `Authorization: Bearer` / `X-Eix-Token`，也不与 `server.token` 或
+  **不接受**作为 `Authorization: Bearer` / `X-Eikasia-Token`，也不与 `server.token` 或
   paired token 互认。
 - 登录校验：对配置密码做常量时间比较（沿用 `secret_eq` 语义）。失败计数使用全局固定窗口
   限流（60 秒内 10 次失败，超出返回 `429` + `Retry-After: 60`，成功登录重置）；不再额外按
@@ -198,20 +198,20 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 - Cookie：
 
 ```
-Set-Cookie: eix_web_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000[; Secure]
+Set-Cookie: eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000[; Secure]
 ```
 
   `Secure` 条件同 `public_url` 以 `https://` 开头。登出写
   `Max-Age=0` 清除 cookie 并删除数据库行。
 
 - 登出：`POST /web/logout` 需要 cookie + CSRF header；删除当前 session 行并清 cookie。
-- 会话表持久化在现有 SQLite（`crates/eixd/src/store.rs`），daemon 重启后 cookie 仍有效，
+- 会话表持久化在现有 SQLite（`crates/eikasiad/src/store.rs`），daemon 重启后 cookie 仍有效，
   直到过期、登出或密码更换。Web UI 不提供 pairing code 兑换入口；pairing 管理界面
   属于 owner 功能（见 §5.4）。
 
 ### 5.2 cookie 鉴权范围
 
-新增鉴权路径：请求带 `Cookie: eix_web_session=<token>` 且 session 有效时，等价于
+新增鉴权路径：请求带 `Cookie: eikasia_web_session=<token>` 且 session 有效时，等价于
 `TokenScope::Full` + `Origin::Web`。
 
 | 路由 | 匿名 | 有效 Web cookie | bearer token |
@@ -238,15 +238,15 @@ Set-Cookie: eix_web_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=259
 只针对 **cookie 鉴权** 的修改请求：
 
 - 所有非 `GET`/`HEAD` 的路由（`/rpc`、`/api/v1/*`、`/web/logout`、`/web/uploads`，
-  以及未来任何 cookie 可用的写路由）必须带自定义头 `X-Eix-Web: 1`。缺少时返回
+  以及未来任何 cookie 可用的写路由）必须带自定义头 `X-Eikasia-Web: 1`。缺少时返回
   `403 {"error":"csrf_required"}`。HTML form 无法设置该头；跨源 fetch 会先发 preflight，
-  而现有 CORS 的 `Access-Control-Allow-Headers` 不包含 `x-eix-web`，preflight 被拒。
+  而现有 CORS 的 `Access-Control-Allow-Headers` 不包含 `x-eikasia-web`，preflight 被拒。
 - 若请求带 `Origin`，校验其 host 等于请求 `Host` 头，或等于配置 `public_url` 的 host；
   不匹配返回 `403 {"error":"bad_origin"}`。`Sec-Fetch-Site` 若存在且为 `cross-site` 也拒绝。
 - `POST /web/login` 要求 `Content-Type: application/json` 并做同样的 Origin 校验（但不需要
-  `X-Eix-Web`，因为此时尚未持 cookie），避免登录 CSRF 和表单跨站提交。
+  `X-Eikasia-Web`，因为此时尚未持 cookie），避免登录 CSRF 和表单跨站提交。
 - bearer token 鉴权的请求不受 CSRF 约束（没有环境凭据可被浏览器自动携带）。
-- SSE `GET /events` 与 `GET /api/v1/blob/*` 属于读操作，不要求 `X-Eix-Web`；它们仍受
+- SSE `GET /events` 与 `GET /api/v1/blob/*` 属于读操作，不要求 `X-Eikasia-Web`；它们仍受
   SameSite=Lax 与无 credentialed CORS 保护。
 
 ### 5.4 owner 权限语义（无 Web 专属限制）
@@ -286,11 +286,11 @@ bearer）鉴权。
 
 | Method | Path | Auth | 说明 |
 | --- | --- | --- | --- |
-| `GET` | `/web/session` | 无 | `{web: true, authenticated: bool, version, csrf: "x-eix-web"}`；前端启动时探测登录态 |
+| `GET` | `/web/session` | 无 | `{web: true, authenticated: bool, version, csrf: "x-eikasia-web"}`；前端启动时探测登录态 |
 | `POST` | `/web/login` | 无（密码） | JSON `{"password"}` → `200 {"ok":true,"expires_at":ms}` + `Set-Cookie`；`401 invalid_credentials`；`429 rate_limited` + `Retry-After` |
 | `POST` | `/web/logout` | cookie + CSRF | 删除 session、清 cookie → `200 {"ok":true}` |
 | `GET` | `/web/config` | cookie / owner bearer | 前端所需只读配置：`{layouts: {enabled: [...], default: "..."}, images: {max_prompt_images, max_image_bytes}, features: {...}, version}` |
-| `POST` | `/web/uploads` | cookie + CSRF | 请求体为原始图片字节，`Content-Type: image/png|jpeg|gif|webp`；可选 `X-Eix-Filename`（basename，≤ 128 字符）。服务端用字节嗅探（现有 `image_mime`）判定类型并拒绝非图片 `415`；超过 `images.max_image_bytes` 返回 `413`；空 body `400`。成功 `201 {"blob": "<id>", "mime": "...", "bytes": n, "name": "..."}` |
+| `POST` | `/web/uploads` | cookie + CSRF | 请求体为原始图片字节，`Content-Type: image/png|jpeg|gif|webp`；可选 `X-Eikasia-Filename`（basename，≤ 128 字符）。服务端用字节嗅探（现有 `image_mime`）判定类型并拒绝非图片 `415`；超过 `images.max_image_bytes` 返回 `413`；空 body `400`。成功 `201 {"blob": "<id>", "mime": "...", "bytes": n, "name": "..."}` |
 
 `web_dir` 静态路由：
 
@@ -320,10 +320,10 @@ bearer）鉴权。
 | `workspace.get` | `read` | `{cwd: string}` | `ActiveWorkspace`（与 TUI `workspaces.json` 同结构） | 读取当前 workspace 的 pane sessions、focused、layout；未知 cwd 返回空状态 |
 | `workspace.set` | `submit` | `{cwd, sessions: string[], focused?: string, layout?: string}` | 同 `workspace.get` | 写回同一份 `<data_dir>/workspaces.json`（schema 1 格式），与 TUI 共享；空 `sessions` 清除该 workspace 记录；layout 名称使用 TUI kebab-case 与现有别名（`dwindle`、`main-bottom` 等） |
 
-- `workspace.get/set` 的存储语义与 `crates/eix-tui/src/tui/workspace.rs` 完全一致，包括
+- `workspace.get/set` 的存储语义与 `crates/eikasia-tui/src/tui/workspace.rs` 完全一致，包括
   workspace key（Git 仓库根 / 规范路径）、去重、focused 校验、空列表清除、旧 `grid` 布局
   迁移到 `fibonacci`。为避免两处实现漂移，将文件读写与类型提升到共享模块（如
-  `eix-core::workspace`），`eix-tui` 与 `eixd` 共用。若实现时遇现有本地脏改动，只做最小
+  `eikasia-core::workspace`），`eikasia-tui` 与 `eikasiad` 共用。若实现时遇现有本地脏改动，只做最小
   抽取，不覆盖无关修改。
 - `prompt.submit`（`SubmitParams.images: Vec<String>`）扩展：除现有文件路径外，接受
   `blob:<id>` 形式，仅对 owner origin（`Origin::Local` / `Origin::Web`，即 `POST /web/uploads`
@@ -345,7 +345,7 @@ bearer）鉴权。
 - `stats`、`api/v1/methods` 自动覆盖新方法；`openapi.json` 增加 `/web/*` 路由与 cookie
   scheme 描述。
 - 现有 HTTP 头解析已读取 `cookie` 头（为 share 准备），复用到 Web session；新增读取
-  `x-eix-web` 与 `origin`。
+  `x-eikasia-web` 与 `origin`。
 
 ## 7. 前端设计（`web/`）
 
@@ -356,8 +356,8 @@ bearer）鉴权。
 - 轻依赖原则：`react`, `react-dom`, `react-markdown`, `remark-gfm`, `remark-math`,
   `rehype-katex`, `katex`, `shiki`（代码高亮）, `mermaid`（按需动态加载）。不使用大型
   UI 框架，样式用 CSS Variables + CSS Modules/普通 CSS，保证视觉可控和包体轻。
-- `clients/ts` 继续作为无依赖协议客户端；在浏览器中通过 `new EixClient({ baseUrl, fetch })`
-  复用，`fetch` 包装 `credentials: "same-origin"` 与 `X-Eix-Web: 1`。Web 专属路由
+- `clients/ts` 继续作为无依赖协议客户端；在浏览器中通过 `new EikasiaClient({ baseUrl, fetch })`
+  复用，`fetch` 包装 `credentials: "same-origin"` 与 `X-Eikasia-Web: 1`。Web 专属路由
   （登录、上传、配置、目录浏览、workspace）放在 `web/src/api/`，不塞进通用客户端。
 - 目录建议：
 
@@ -462,7 +462,7 @@ TUI/daemon 主要面板：
 
 1. 用户选择文件/拖拽/粘贴 → 前端限制数量（`max_prompt_images`）与大小
    （`max_image_bytes`），本地预览。
-2. 逐个 `POST /web/uploads`（`Content-Type` 实际类型，`X-Eix-Web: 1`）→ 得 `{blob, mime,
+2. 逐个 `POST /web/uploads`（`Content-Type` 实际类型，`X-Eikasia-Web: 1`）→ 得 `{blob, mime,
    name}`；失败则保留在 composer 并标错。
 3. `prompt.submit {session_id, text, images: ["blob:<id>", ...]}`；daemon 在 turn 开始前
    解析为 `ImageAttachment` 并写入 user message + BlobStore。
@@ -504,7 +504,7 @@ TUI/daemon 主要面板：
 
 ### 8.2 几何算法映射
 
-TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs` 的
+TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mod.rs` 的
 `layout_pane_rects` 及辅助函数）。Web 在容器像素坐标上使用相同约束与比例，用 JS 计算
 每个 pane 的矩形并绝对定位（`ResizeObserver` 触发重算）：
 
@@ -547,7 +547,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs
   权限 0600、公网 TLS、反代限流；配置模板中显式提示。
 - **cookie**：HttpOnly、SameSite=Lax、Path=/、HTTPS 下 Secure；token 只存 hash；TTL
   30 天滑动；登出与改密立即失效；session 表不含明文。
-- **CSRF**：写请求要求 `X-Eix-Web: 1` + Origin/`Sec-Fetch-Site` 校验；CORS 不开启
+- **CSRF**：写请求要求 `X-Eikasia-Web: 1` + Origin/`Sec-Fetch-Site` 校验；CORS 不开启
   credentialed；登录要求 JSON。
 - **XSS**：React 默认转义；Markdown 关闭原始 HTML；CSP 限制脚本/连接源为 self；图片
   只经服务端嗅探后的同源 blob 路由或 `data:`/`blob:` 本地预览。
@@ -565,15 +565,15 @@ TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs
 - `make web`：构建 `web/dist`（若无 node_modules 先 `npm ci`）；需要 Node ≥ 20。
 - `make build` / `make build-install`：**不**强制构建前端（Rust 开发可离线）；若
   `web/dist` 已存在则安装目标一并复制。
-- `make install`：安装前端到 `$(PREFIX)/share/eix/web`（`dist` 内容），并确保默认配置
-  示例/文档给出 `web_dir = "~/.local/share/eix/web"`（或用户自行指向 `web/dist`；
+- `make install`：安装前端到 `$(PREFIX)/share/eikasia/web`（`dist` 内容），并确保默认配置
+  示例/文档给出 `web_dir = "~/.local/share/eikasia/web"`（或用户自行指向 `web/dist`；
   相对路径解析见 §4.1）。不修改用户现有配置。
 - 打包（deb/rpm/tar/Homebrew）：若发布环境有 Node，`make dist` 先构建 `web/dist` 并
-  随包安装到 `/usr/share/eix/web`（brew: `$(prefix)/share/eix/web`）；文档说明包内默认
+  随包安装到 `/usr/share/eikasia/web`（brew: `$(prefix)/share/eikasia/web`）；文档说明包内默认
   `web_dir` 位置。`web/dist` 不进入 git。
 - `config.tmpl.toml` 与 `docs/config.md` 增加 `web_password` / `web_dir` 说明与安全警告；
   `docs/http-api.md` 增加 Web 路由、cookie 认证、CSRF 与反代说明；`docs/DESIGN.md` §1
-  的非目标从 "GUI / Web 前端" 改为指向本文件（Web 客户端不嵌入 `eixd`）。
+  的非目标从 "GUI / Web 前端" 改为指向本文件（Web 客户端不嵌入 `eikasiad`）。
 
 ## 11. 测试与验收
 
@@ -583,7 +583,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs
   相对路径解析、`public_url` https 决定 Secure）。
 - store：web session 创建/查找/滑动续期/删除/过期清理/`password_tag` 不匹配拒绝。
 - HTTP：登录成功/失败/限流 429；cookie 鉴权访问 `/rpc`、`/api/v1`、`/events`；缺失/
-  错误 `X-Eix-Web` 403；错误 Origin 403；bearer 不受 CSRF 约束；登出清 cookie。
+  错误 `X-Eikasia-Web` 403；错误 Origin 403；bearer 不受 CSRF 约束；登出清 cookie。
 - owner 语义：`Origin::Web` 可用 `shell.run`、`pair.*`、`share.*`、`session.mode full`
   （即使 `remote_full=false`）、可创建/切换 workspace 外目录；`Origin::Remote` 行为不变
   （回归测试）。
@@ -592,10 +592,10 @@ TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs
 - 上传与图片：合法 png/jpeg 成功且 `blob:` 提交后事件带 blob；非图片 415；超大 413；
   数量超限拒绝；`blob:` 在 Remote origin 被拒；图片 blob 读取受 session 引用约束。
 - `fs.browse`：目录/文件标记、隐藏文件、排序、截断、不存在路径错误、`places`。
-- `workspace.get/set`：与 `eix-tui` 共享格式迁移（旧 `grid` → `fibonacci`、别名
+- `workspace.get/set`：与 `eikasia-tui` 共享格式迁移（旧 `grid` → `fibonacci`、别名
   `dwindle`/`main-bottom`）、空列表清除、去重与 focused 校验、禁用布局回退。
 - `api_catalog` / OpenAPI：新方法注册、scope、REST/文档一致；现有守卫测试通过。
-- `cargo fmt --all -- --check`、`cargo test`（至少 eix-core/eixd/eix-tui 相关包）。
+- `cargo fmt --all -- --check`、`cargo test`（至少 eikasia-core/eikasiad/eikasia-tui 相关包）。
 
 **前端**
 
@@ -605,7 +605,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eix-tui/src/tui/app/mod.rs
 - 可访问性/响应式：手机断点默认单 pane、桌面恢复所选 layout；键盘焦点与命令面板测试。
 - `npm run typecheck`、`npm run test`、`npm run build`；构建产物无 `web/dist` 未跟踪文件。
 
-**端到端（假 provider + 临时 `eixd`）**
+**端到端（假 provider + 临时 `eikasiad`）**
 
 - 登录拿 cookie → 建 session → 提交 prompt → SSE 流式回复 → 审批/输入响应 → 刷新后
   cookie 仍有效 → 登出失效。

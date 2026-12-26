@@ -65,7 +65,7 @@ export function InputCard({ input, sessionId }: { input: PendingInput; sessionId
       <header className="approval-head">
         <div className="row gap-sm wrap align-center">
           <span className="approval-icon question" aria-hidden="true">?</span>
-          <strong>Question from eix</strong>
+          <strong>Question from eikasia</strong>
           <span className="badge badge-accent">{input.questions.length} {input.questions.length === 1 ? "question" : "questions"}</span>
         </div>
       </header>

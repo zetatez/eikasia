@@ -1,23 +1,23 @@
 # MCP (Model Context Protocol)
 
-MCP lets eix plug tools, resources, and prompts served by external processes or remote services
-into the model. Each server is a standalone entry: once enabled, eix connects at startup, lists
+MCP lets eikasia plug tools, resources, and prompts served by external processes or remote services
+into the model. Each server is a standalone entry: once enabled, eikasia connects at startup, lists
 capabilities, and calls into them on demand.
 
-**Servers are off by default.** An enabled server is a third-party process that eix spawns (or a
+**Servers are off by default.** An enabled server is a third-party process that eikasia spawns (or a
 remote endpoint it calls) as soon as the model reaches for its tools, so each one is opt-in: turn it
 on with `enabled = true` in `config.toml`, or at runtime by opening `/mcp` and pressing `Space` on
 the highlighted server. The picker writes the flag back to the config file, so the choice survives
 a restart.
 
 Configuration lives under `[mcp.servers.<name>]` (see `config.tmpl.toml`); the implementation is in
-`crates/eixd/src/mcp.rs`.
+`crates/eikasiad/src/mcp.rs`.
 
 ## 1. Two transports
 
 ### Local stdio
 
-Set `command` and `args` and eix spawns the program directly (**no shell**), exchanging
+Set `command` and `args` and eikasia spawns the program directly (**no shell**), exchanging
 newline-delimited JSON-RPC over stdin/stdout. The child dies with the client.
 
 ```toml
@@ -31,7 +31,7 @@ Because no shell is involved, pipes, redirections, and `&&` do not work; put eve
 
 ### Remote Streamable HTTP
 
-Set `url` (mutually exclusive with `command`). eix uses MCP's Streamable HTTP transport: a
+Set `url` (mutually exclusive with `command`). eikasia uses MCP's Streamable HTTP transport: a
 request may answer with JSON or with an SSE stream, the session id and protocol version come back
 in response headers, and later requests carry them forward.
 
@@ -116,7 +116,7 @@ status, and the remaining servers keep working.
 ## 6. OAuth
 
 When a remote server needs OAuth, declare `[mcp.servers.<name>.oauth]` and run
-`eix mcp auth <name>` to go through the browser flow; `eix mcp logout` clears the credentials.
+`e mcp auth <name>` to go through the browser flow; `e mcp logout` clears the credentials.
 Tokens are stored under `oauth/mcp` in the data directory.
 
 | Field | Behaviour |
@@ -146,7 +146,7 @@ them all out. Filtering is deny-first, so a tool matching both lists is hidden.
 reopening the session or restarting the daemon reconnects. Children held by the previous client
 are killed only when that client is dropped.
 
-**A remote server returns 401.** Confirm `eix mcp auth <name>` succeeded, then check whether
+**A remote server returns 401.** Confirm `e mcp auth <name>` succeeded, then check whether
 `headers` hand-writes a stale `Authorization`, which overrides or conflicts with the managed one.
 
 **Tool names do not match.** The model sees `mcp__<server>__<tool>`, not the server's raw tool

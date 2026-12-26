@@ -82,8 +82,8 @@ jobs:
             texlive-pictures dvipng poppler-utils fonts-noto-cjk
       - name: Test LaTeX pipeline
         env:
-          EIX_REQUIRE_TEX: "1"
-        run: cargo test -p eix-tui math_image
+          EIKASIA_REQUIRE_TEX: "1"
+        run: cargo test -p eikasia-tui math_image
 
   android:
     name: Android target
@@ -109,7 +109,7 @@ jobs:
           bin="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="${bin}/aarch64-linux-android21-clang"
           export AR_aarch64_linux_android="${bin}/llvm-ar"
-          cargo check -p eix-tui --target aarch64-linux-android
+          cargo check -p eikasia-tui --target aarch64-linux-android
 
   macos:
     name: macOS test
@@ -163,7 +163,7 @@ jobs:
         with:
           key: evals
       - name: Build local binaries
-        run: cargo build --offline --profile local --bin eix --bin eixd
+        run: cargo build --offline --profile local --bin e --bin eikasiad
       - name: Scoring math
         run: python3 evals/agent/test_score.py
       - name: Task definitions

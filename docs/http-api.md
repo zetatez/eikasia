@@ -5,7 +5,7 @@ For the full method-by-method reference (parameters, results, scopes, error code
 
 Besides its Unix socket, the daemon can listen on TCP and HTTP. Frontends (TUI, CLI, Neovim,
 third-party scripts) all speak the same JSON-RPC methods, defined in
-`crates/eix-core/src/protocol.rs`.
+`crates/eikasia-core/src/protocol.rs`.
 
 ## 1. Enabling the listeners
 
@@ -14,7 +14,7 @@ third-party scripts) all speak the same JSON-RPC methods, defined in
 tcp = "127.0.0.1:7420"   # newline-delimited JSON-RPC
 http = "127.0.0.1:7421"   # JSON-RPC + SSE
 token = "<shared-secret>"
-public_url = "https://eix.example.com"  # optional: base URL for /share links
+public_url = "https://eikasia.example.com"  # optional: base URL for /share links
 ```
 
 Whenever `tcp` or `http` is non-empty, `token` is required. An empty string disables the
@@ -24,10 +24,10 @@ corresponding listener. `/share` needs `http`; `public_url` is the hostname gues
 Connecting a client:
 
 ```bash
-eix --tcp 127.0.0.1:7421 --token "$EIX_TCP_TOKEN"
+e --tcp 127.0.0.1:7421 --token "$EIKASIA_TCP_TOKEN"
 ```
 
-The equivalent environment variables are `EIX_TCP` and `EIX_TCP_TOKEN`.
+The equivalent environment variables are `EIKASIA_TCP` and `EIKASIA_TCP_TOKEN`.
 
 ## 2. Endpoints
 
@@ -53,9 +53,9 @@ The equivalent environment variables are `EIX_TCP` and `EIX_TCP_TOKEN`.
 | `POST` | `/share/<share>/api/prompt`       | share cookie                               | Submit a guest prompt                                             |
 | `GET`  | `/share/<share>/api/image/<blob>` | share cookie                               | Image attached to a shared message                                |
 
-Two headers authenticate a request: `Authorization: Bearer <token>` or `X-Eix-Token`.
-Protected routes also accept a browser owner session cookie (`eix_web_session`) issued by
-`POST /web/login`; cookie-authenticated mutations additionally require `X-Eix-Web: 1` and a
+Two headers authenticate a request: `Authorization: Bearer <token>` or `X-Eikasia-Token`.
+Protected routes also accept a browser owner session cookie (`eikasia_web_session`) issued by
+`POST /web/login`; cookie-authenticated mutations additionally require `X-Eikasia-Web: 1` and a
 same-origin `Origin`/`Host` (see [Browser web client](#8-browser-web-client)).
 
 `/pair` is the only write endpoint that is deliberately unauthenticated: the one-time pairing code
@@ -66,13 +66,13 @@ before the auth check.
 
 ```bash
 curl -s http://127.0.0.1:7421/rpc \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"session.list","params":{}}'
 ```
 
 Responses follow JSON-RPC 2.0: success carries `result`, failure carries `error` with a `code`.
-Method names and parameter shapes are authoritative in `crates/eix-core/src/protocol.rs`, and
+Method names and parameter shapes are authoritative in `crates/eikasia-core/src/protocol.rs`, and
 `/openapi.json` lists the same set.
 
 `/rpc` also accepts a JSON array of up to 128 requests and answers with one response per entry, in
@@ -152,11 +152,11 @@ The collection answers `{count, documented, methods, rest}`. Each entry carries 
 reaches which method. `documented` counts the entries that carry full schemas.
 
 The single-method answer adds `params_schema` and `result_schema` (JSON Schema, derived from the
-DTOs in `crates/eix-core/src/protocol.rs`), an `rpc` example body to copy, `errors` with the
+DTOs in `crates/eikasia-core/src/protocol.rs`), an `rpc` example body to copy, `errors` with the
 statuses that apply, and `rest_example` with a ready `curl` when a REST route exists. An unknown
 name is a `404` problem.
 
-The catalog is declared in `crates/eixd/src/api_catalog.rs`. Two tests keep it honest: every listed
+The catalog is declared in `crates/eikasiad/src/api_catalog.rs`. Two tests keep it honest: every listed
 name must exist as a dispatch arm in `server.rs`, and every documented entry must carry both
 schemas. Methods whose payload belongs to a subsystem with no stable struct (plugins, ASR) are
 listed with `documented: false` and a `source` pointer instead of a guessed schema.
@@ -204,7 +204,7 @@ without it you receive every event.
 
 ```bash
 curl -N http://127.0.0.1:7421/events?session_id=s-123 \
-  -H "Authorization: Bearer $EIX_TOKEN"
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 Filter semantics: events for sessions in the list arrive, and so do global notifications. Frames
@@ -219,7 +219,7 @@ frame boundaries, never on chunk boundaries.
 {
   "id": "sh_…",
   "session_id": "s-…",
-  "url": "https://eix.example.com/share/sh_…",
+  "url": "https://eikasia.example.com/share/sh_…",
   "password": "abcd-efgh-jkmn-pqrs",
   "created_at": 1760000000000,
   "warning": null
@@ -246,7 +246,7 @@ login sessions (guests log in again) while the share password stays valid until 
 
 ### Rust
 
-`crates/eix-sdk` is a thin wrapper over this HTTP surface. After `Client::new(base, token)`:
+`crates/eikasia-sdk` is a thin wrapper over this HTTP surface. After `Client::new(base, token)`:
 
 | Method                            | Purpose                                         |
 | ---                               | ---                                             |
@@ -281,8 +281,8 @@ and `Rpc { code, message }` (protocol-level failure). An incomplete frame yields
 
 ### Go
 
-`clients/go` is a dependency-free module (`github.com/zetatez/eix/clients/go`) that uses the
-standard library for HTTP and SSE. After `eix.New(base, token)`:
+`clients/go` is a dependency-free module (`github.com/zetatez/eikasia/clients/go`) that uses the
+standard library for HTTP and SSE. After `eikasia.New(base, token)`:
 
 | Method                                | Purpose                                                 |
 | ---                                   | ---                                                     |
@@ -326,11 +326,11 @@ For the TypeScript client, see `clients/ts/README.md`.
 
 ## 8. Browser web client
 
-`eixd` can serve the React client from `web/` and expose a browser login without embedding the
+`eikasiad` can serve the React client from `web/` and expose a browser login without embedding the
 frontend into the binary. Configure `server.web_password` and `server.web_dir` (both require
 `server.http`; see [Configuration](./config.md#15-server-and-remote-access)). Build the client
 with `make web` (`web/dist`), then point `web_dir` at it. `make install` installs it to
-`$PREFIX/share/eix/web`; Linux packages use `/usr/share/eix/web`.
+`$PREFIX/share/eikasia/web`; Linux packages use `/usr/share/eikasia/web`.
 
 ### Authentication flow
 
@@ -338,7 +338,7 @@ with `make web` (`web/dist`), then point `web_dir` at it. `make install` install
    password is a separate owner credential and is never accepted as a bearer token; `server.token`
    is never a fallback. Failures are rate-limited globally (10 failures in 60 seconds → `429` with
    `Retry-After`).
-2. On success the response sets `eix_web_session=<token>; Path=/; HttpOnly; SameSite=Lax;
+2. On success the response sets `eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax;
    Max-Age=2592000`, plus `Secure` when `public_url` starts with `https://`. Only the token's
    SHA-256 hash is stored in SQLite, so sessions survive daemon restarts. The session slides up to
    30 days; changing `web_password` revokes every existing cookie via its password fingerprint.
@@ -353,15 +353,15 @@ with `make web` (`web/dist`), then point `web_dir` at it. `make install` install
 Cookie-authenticated mutations (`POST /rpc`, `/api/v1/*`, `/web/logout`, `/web/uploads`, and any
 future write route) require:
 
-- `X-Eix-Web: 1` — missing → `403 {"error":"csrf_required"}`.
+- `X-Eikasia-Web: 1` — missing → `403 {"error":"csrf_required"}`.
 - If `Origin` is present, its host must match the request's `Host` header or the host of
   `server.public_url`; otherwise `403 {"error":"bad_origin"}`.
 - `Sec-Fetch-Site: cross-site` is rejected with the same code.
 
 `POST /web/login` requires JSON content type plus the same `Origin` check (it does not require
-`X-Eix-Web`, since no cookie exists yet). Bearer-token requests are not subject to CSRF checks.
+`X-Eikasia-Web`, since no cookie exists yet). Bearer-token requests are not subject to CSRF checks.
 CORS remains `Access-Control-Allow-Origin: *` without credentialed CORS, so a cross-origin browser
-cannot ride the cookie. `GET` requests (SSE, blob reads) do not require `X-Eix-Web`.
+cannot ride the cookie. `GET` requests (SSE, blob reads) do not require `X-Eikasia-Web`.
 
 ### Static files and reverse proxies
 
@@ -378,7 +378,7 @@ Caddy/nginx examples are in [`DESIGN-web.md`](./DESIGN-web.md#42-三种访问形
 ### Uploads and web-only RPCs
 
 - `POST /web/uploads` (web cookie + CSRF) accepts an image body (`content-type` is the image MIME
-  type, optional `X-Eix-Filename`) up to the configured image limits and returns
+  type, optional `X-Eikasia-Filename`) up to the configured image limits and returns
   `{blob, mime, bytes, name?}`. Submitting a prompt with `images: ["blob:<id>"]` is accepted for
   local and web-origin sessions, and rejected for bearer `Origin::Remote` clients. Non-images are
   `415`, oversized uploads `413`.

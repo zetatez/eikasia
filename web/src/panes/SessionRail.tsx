@@ -25,7 +25,7 @@ function downloadSessionJson(name: string, text: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eix-session"}.json`;
+  link.download = `${name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eikasia-session"}.json`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -119,8 +119,8 @@ export function SessionRail() {
   useEffect(() => {
     if (!railOpen) return;
     const handler = () => searchRef.current?.focus();
-    window.addEventListener("eix:focus-rail", handler);
-    return () => window.removeEventListener("eix:focus-rail", handler);
+    window.addEventListener("eikasia:focus-rail", handler);
+    return () => window.removeEventListener("eikasia:focus-rail", handler);
   }, [railOpen]);
 
   const toggleGroup = (key: string) => {
@@ -217,7 +217,7 @@ export function SessionRail() {
           <div className="brand">
             <span className="brand-mark small" aria-hidden="true">e</span>
             <div>
-              <strong>eix</strong>
+              <strong>eikasia</strong>
               <span className="brand-sub muted tiny">web workbench</span>
             </div>
           </div>
@@ -430,7 +430,7 @@ export function SessionRail() {
             </button>
           </div>
           <span className="muted tiny mono">
-            {state.probeVersion ? `eixd ${state.probeVersion}` : "eix web"} · {state.connection}
+            {state.probeVersion ? `eikasiad ${state.probeVersion}` : "eikasia web"} · {state.connection}
           </span>
         </footer>
       </aside>

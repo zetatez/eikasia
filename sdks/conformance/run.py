@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protocol conformance harness for eix process plugins (API v1).
+"""Protocol conformance harness for eikasia process plugins (API v1).
 
 It spawns a plugin command, performs the handshake and exercises every
 advertised surface it can drive without a live model turn:
@@ -105,7 +105,7 @@ class Harness:
         method = str(message.get("method"))
         if method == "host.info":
             result = {
-                "name": "eix-conformance",
+                "name": "eikasia-conformance",
                 "api_version": API_VERSION,
                 "capabilities": [],
                 "workspace": os.getcwd(),
@@ -178,7 +178,7 @@ def run(command: list[str]) -> None:
                 "protocol_version": PROTOCOL_VERSION,
                 "api_version": API_VERSION,
                 "plugin": {"name": "conformance", "version": "0.0.0"},
-                "host": {"name": "eix-conformance", "version": "0.0.0"},
+                "host": {"name": "eikasia-conformance", "version": "0.0.0"},
                 "features": ["content_blocks", "cancel", "command_actions", "ui"],
                 "capabilities": ["tools", "commands", "hooks", "ui", "events"],
                 "workspace": os.getcwd(),

@@ -1,18 +1,18 @@
-# eix
+# eikasia
 
 A local coding agent with persistent sessions.
 
 The agent runs in a long-lived daemon, so a turn keeps going after you close the terminal. The
 terminal UI and other frontends attach to that same state.
 
-<p align="center"><img src="assets/eix-two-panes-math.png" alt="eix TUI with two panes and rendered math" width="70%"></p>
+<p align="center"><img src="assets/eikasia-two-panes-math.png" alt="eikasia TUI with two panes and rendered math" width="70%"></p>
 
-## Why eix
+## Why eikasia
 
-- Local first: sessions, transcripts, approvals and context live in `eixd` on your machine.
+- Local first: sessions, transcripts, approvals and context live in `eikasiad` on your machine.
 - Approvable execution: shell commands can run in a `bubblewrap` sandbox gated by
 `allow`/`ask`/`deny`/`sandbox` rules ([docs/permissions.md](docs/permissions.md)).
-- One daemon, several frontends: `eix`, HTTP/TCP, the Rust SDK and Neovim all
+- One daemon, several frontends: `e`, HTTP/TCP, the Rust SDK and Neovim all
 attach to the same state, so a turn survives switching clients.
 - Many sessions at once: a coordinator dispatches worker sessions while you keep working
 ([docs/subagents.md](docs/subagents.md)).
@@ -21,7 +21,7 @@ attach to the same state, so a turn survives switching clients.
 ## Install
 
 ```sh
-make install   # incremental build; installs eix and eixd to ~/.local/bin
+make install   # incremental build; installs e and eikasiad to ~/.local/bin
 ```
 
 Also from this repo: `make package-deb`, `make package-rpm`, or the `PKGBUILD`. Prebuilt binaries
@@ -30,27 +30,27 @@ need glibc 2.35+ on Linux, macOS 11+; Rust 1.90+ to build. Optional: `bwrap`, an
 ## Quick start
 
 ```sh
-eix             # terminal UI
-eix doctor      # build, handshake and sandbox diagnostics
+e                   # terminal UI
+e doctor            # build, handshake and sandbox diagnostics
 ```
 
-The config file is `~/.config/eix/config.toml`; with no file, the built-in defaults apply. Set
+The config file is `~/.config/eikasia/config.toml`; with no file, the built-in defaults apply. Set
 exactly one provider as `default = true` with its `base_url`, `model` and `api_key_env`. With no
-provider configured, eix falls back to the OpenAI-compatible `https://api.openai.com/v1` with
+provider configured, eikasia falls back to the OpenAI-compatible `https://api.openai.com/v1` with
 `gpt-4o-mini` and `OPENAI_API_KEY`. The daemon starts on demand in its own process group.
 
 ## Commands
 
 | Command                   | Purpose                                           |
 | ---                       | ---                                               |
-| `eix`                     | full-screen TUI (default)                         |
-| `eix send TEXT`           | one prompt, streamed answer                       |
-| `eix ls`                  | list sessions (`--archived` includes hidden ones) |
-| `eix new --worktree`      | new session in `.worktrees/<name>`                |
-| `eix mode MODE`           | chat / plan / build / auto / full                 |
-| `eix approve`, `eix deny` | answer the pending tool call                      |
-| `eix log`                 | print the persisted transcript                    |
-| `eix doctor`              | exits non-zero when a check needs attention       |
+| `e`                     | full-screen TUI (default)                         |
+| `e send TEXT`           | one prompt, streamed answer                       |
+| `e ls`                  | list sessions (`--archived` includes hidden ones) |
+| `e new --worktree`      | new session in `.worktrees/<name>`                |
+| `e mode MODE`           | chat / plan / build / auto / full                 |
+| `e approve`, `e deny` | answer the pending tool call                      |
+| `e log`                 | print the persisted transcript                    |
+| `e doctor`              | exits non-zero when a check needs attention       |
 
 In the TUI, `Ctrl-p` opens the command palette and `F1` the searchable help.
 
@@ -58,11 +58,11 @@ In the TUI, `Ctrl-p` opens the command palette and `F1` the searchable help.
 
 | Platform | Path                                    |
 | ---      | ---                                     |
-| Linux    | `~/.config/eix/config.toml`             |
-| macOS    | `~/.config/eix/config.toml`             |
-| Windows  | `%USERPROFILE%\.config\eix\config.toml` |
+| Linux    | `~/.config/eikasia/config.toml`             |
+| macOS    | `~/.config/eikasia/config.toml`             |
+| Windows  | `%USERPROFILE%\.config\eikasia\config.toml` |
 
-`EIX_CONFIG` overrides the path. Layers merge in order: the global file, then `.eix/config.toml`
+`EIKASIA_CONFIG` overrides the path. Layers merge in order: the global file, then `.eikasia/config.toml`
 from the workspace root downwards, nearer files winning. `[tools] sandbox_network` defaults to
 `true`; every key is in [config.tmpl.toml](config.tmpl.toml) and [docs/config.md](docs/config.md).
 
@@ -72,7 +72,7 @@ from the workspace root downwards, nearer files winning. `[tools] sandbox_networ
 | ---              | ---                    | ---          | ---                                                    |
 | Linux            | supported              | supported    | `bwrap`: files and network                             |
 | macOS            | supported              | supported    | none, `bwrap` is Linux-only                            |
-| Windows          | experimental           | experimental | none: no file or network isolation, `eix doctor` warns |
+| Windows          | experimental           | experimental | none: no file or network isolation, `e doctor` warns |
 | Android (Termux) | supported, no graphics | supported    | none, `bwrap` is Linux-only                            |
 
 Service install, named-pipe transport and the remaining limits: [docs/platform.md](docs/platform.md).
@@ -110,13 +110,13 @@ attachments on the character-grid fallback. `/math status` reports
 | [DESIGN-projects.md](docs/DESIGN-projects.md)           | projects design proposal          |
 | [codex-comparison.md](docs/codex-comparison.md)         | comparison with Codex CLI         |
 
-The Rust SDK is in [crates/eix-sdk](crates/eix-sdk). Resources written for Claude Code,
+The Rust SDK is in [crates/eikasia-sdk](crates/eikasia-sdk). Resources written for Claude Code,
 OpenCode, Codex CLI, Gemini CLI or Pi load only when compatibility is switched on.
 
 ## Build and test
 
 ```sh
-make build                     # eix, eixd
+make build                     # e, eikasiad
 cargo test --offline           # no network once dependencies are cached
 cargo fmt --check && cargo clippy --workspace --all-targets
 ```

@@ -1,14 +1,14 @@
-# eix dylib plugin system design (ABI v1)
+# eikasia dylib plugin system design (ABI v1)
 
-- Status: **P1 has landed; P2 is partially landed.** The `eix-plugin-abi` and `eix-plugin-sdk`
-  skeletons, the `ExtensionBackend` abstraction in `eixd`, the `ProcessBackend` adapter, and the
+- Status: **P1 has landed; P2 is partially landed.** The `eikasia-plugin-abi` and `eikasia-plugin-sdk`
+  skeletons, the `ExtensionBackend` abstraction in `eikasiad`, the `ProcessBackend` adapter, and the
  `DylibBackend` loader are implemented. `describe`, `tool.call`, and `command.run` can be called on
   real plugin paths, and `hook.run`, `rpc.call`, `event.notify`, and `config.changed` are wired up as well.
 - Goal: native performance, very deep extension points, and new capabilities without changing the
   ABI.
-- Related code: `crates/eix-plugin-abi/`, `crates/eix-plugin-sdk/`,
- `crates/eixd/src/plugin/{backend,process,dylib}.rs`, `examples/plugins/hello-dylib/`.
-- Existing implementation: `crates/eixd/src/plugin/` supports both out-of-process JSON-RPC
+- Related code: `crates/eikasia-plugin-abi/`, `crates/eikasia-plugin-sdk/`,
+ `crates/eikasiad/src/plugin/{backend,process,dylib}.rs`, `examples/plugins/hello-dylib/`.
+- Existing implementation: `crates/eikasiad/src/plugin/` supports both out-of-process JSON-RPC
  (`ProcessBackend`) and in-process dylib (`DylibBackend`), sharing one registry, one capability check,
   and one hook router.
 
@@ -22,11 +22,11 @@ This document does not replace the current protocol in [`plugins.md`](plugins.md
 ### 1.0 Using P1
 
 ```toml
-# ~/.config/eix/config.toml
+# ~/.config/eikasia/config.toml
 [plugins.hello-dylib]
 enabled = true
 # Absolute path; a relative path is resolved against the config cwd.
-library = "/opt/eix/plugins/hello-dylib/libeix_plugin_hello_dylib.so"
+library = "/opt/eikasia/plugins/hello-dylib/libeikasia_plugin_hello_dylib.so"
 capabilities = ["tools", "commands"]
 timeout_secs = 30
 ```
@@ -34,7 +34,7 @@ timeout_secs = 30
 Or declare it in a manifest (relative paths resolve against the manifest directory):
 
 ```toml
-# eix-plugin.toml
+# eikasia-plugin.toml
 schema = 1
 name = "hello-dylib"
 version = "0.1.0"
@@ -42,13 +42,13 @@ abi = 1
 capabilities = ["tools", "commands"]
 
 [components.dylib]
-path = "libeix_plugin_hello_dylib.so"
+path = "libeikasia_plugin_hello_dylib.so"
 ```
 
 ```toml
 [plugins.hello-dylib]
 enabled = true
-manifest = "/opt/eix/plugins/hello-dylib/eix-plugin.toml"
+manifest = "/opt/eikasia/plugins/hello-dylib/eikasia-plugin.toml"
 ```
 
 Rules:
@@ -56,7 +56,7 @@ Rules:
 - `library` is exclusive with `command` and `components.server`; declaring both fails at startup.
 - `library` may be absolute; a relative path resolves against the config cwd. A manifest's
  `components.dylib.path` resolves against the manifest directory.
-- Both the manifest's `abi` and the exported `eix_plugin_abi_version` are checked; a mismatch
+- Both the manifest's `abi` and the exported `eikasia_plugin_abi_version` are checked; a mismatch
   refuses to load.
 - The `command` field in `plugin.list` shows the library path; the actual backend is chosen by
   whether `library` is present.
@@ -114,7 +114,7 @@ before loading: signature and install-path checks.
 ## 3. Architecture
 
 ```text
-eixd
+eikasiad
    turn / tool / prompt / approval / UI pipeline
     ContributionRegistry (strongly typed, indexed by kind)
      ExtensionBackend trait
@@ -147,21 +147,21 @@ pub const ABI_VERSION: u32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct EixStr {
+pub struct EikasiaStr {
   pub ptr: *const u8,
   pub len: usize,
 }
 
 #[repr(C)]
-pub struct EixBuf {
+pub struct EikasiaBuf {
   pub ptr: *mut u8,
   pub len: usize,
   pub cap: usize,
 }
 ```
 
-- `EixStr`: borrowed UTF-8 bytes, valid until the call returns.
-- `EixBuf`: an owned byte buffer, not `Copy`, freed exactly once.
+- `EikasiaStr`: borrowed UTF-8 bytes, valid until the call returns.
+- `EikasiaBuf`: an owned byte buffer, not `Copy`, freed exactly once.
 - Large binaries are not inlined; they go through `host.blob.*` or base64.
 
 ### 4.3 The host API table
@@ -169,12 +169,12 @@ pub struct EixBuf {
 ```rust
 pub type HostDispatchFn = unsafe extern "C" fn(
   ctx: *mut c_void,
-  method: EixStr,
-  params: EixStr,
-  out: *mut EixBuf,
+  method: EikasiaStr,
+  params: EikasiaStr,
+  out: *mut EikasiaBuf,
 ) -> i32;
 
-pub type HostFreeFn = unsafe extern "C" fn(ctx: *mut c_void, buf: EixBuf);
+pub type HostFreeFn = unsafe extern "C" fn(ctx: *mut c_void, buf: EikasiaBuf);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -200,18 +200,18 @@ pub type PluginAbiVersionFn = unsafe extern "C" fn() -> u32;
 
 pub type PluginCreateFn = unsafe extern "C" fn(
   host: *const HostApiV1,
-  config: EixStr,
+  config: EikasiaStr,
   out: *mut *mut c_void,
 ) -> i32;
 
 pub type PluginDispatchFn = unsafe extern "C" fn(
   instance: *mut c_void,
-  method: EixStr,
-  params: EixStr,
-  out: *mut EixBuf,
+  method: EikasiaStr,
+  params: EikasiaStr,
+  out: *mut EikasiaBuf,
 ) -> i32;
 
-pub type PluginFreeFn = unsafe extern "C" fn(instance: *mut c_void, buf: EixBuf);
+pub type PluginFreeFn = unsafe extern "C" fn(instance: *mut c_void, buf: EikasiaBuf);
 
 pub type PluginDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
 ```
@@ -219,25 +219,25 @@ pub type PluginDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
 The exported symbol names:
 
 ```text
-eix_plugin_abi_version
-eix_plugin_create
-eix_plugin_dispatch
-eix_plugin_free
-eix_plugin_destroy
+eikasia_plugin_abi_version
+eikasia_plugin_create
+eikasia_plugin_dispatch
+eikasia_plugin_free
+eikasia_plugin_destroy
 ```
 
 ### 4.5 Status codes
 
 ```rust
-pub const EIX_OK: i32 = 0;
-pub const EIX_ERR_UNKNOWN_METHOD: i32 = -1;
-pub const EIX_ERR_INVALID: i32 = -2;
-pub const EIX_ERR_DENIED: i32 = -3;
-pub const EIX_ERR_PANIC: i32 = -4;
-pub const EIX_ERR_VERSION: i32 = -5;
-pub const EIX_ERR_REENTRANT: i32 = -6;
-pub const EIX_ERR_TIMEOUT: i32 = -7;
-pub const EIX_ERR_INTERNAL: i32 = -8;
+pub const EIKASIA_OK: i32 = 0;
+pub const EIKASIA_ERR_UNKNOWN_METHOD: i32 = -1;
+pub const EIKASIA_ERR_INVALID: i32 = -2;
+pub const EIKASIA_ERR_DENIED: i32 = -3;
+pub const EIKASIA_ERR_PANIC: i32 = -4;
+pub const EIKASIA_ERR_VERSION: i32 = -5;
+pub const EIKASIA_ERR_REENTRANT: i32 = -6;
+pub const EIKASIA_ERR_TIMEOUT: i32 = -7;
+pub const EIKASIA_ERR_INTERNAL: i32 = -8;
 ```
 
 Error detail goes into the `out` JSON:
@@ -247,21 +247,21 @@ Error detail goes into the `out` JSON:
 ```
 
 Even when the status code is non-zero, the host must read `out` (when present) and call
-`eix_plugin_free`, otherwise the error detail leaks.
+`eikasia_plugin_free`, otherwise the error detail leaks.
 
 ### 4.6 Memory ownership
 
  | Direction                     | Allocated by | Freed by                       |
  | ---                           | ---          | ---                            |
- | host → plugin input `EixStr`  | host         | host, after the call returns   |
- | plugin → host return `EixBuf` | plugin       | host calls `eix_plugin_free`   |
- | plugin → host input `EixStr`  | plugin       | plugin, after the call returns |
- | host → plugin return `EixBuf` | host         | plugin calls `HostApiV1::free` |
+ | host → plugin input `EikasiaStr`  | host         | host, after the call returns   |
+ | plugin → host return `EikasiaBuf` | plugin       | host calls `eikasia_plugin_free`   |
+ | plugin → host input `EikasiaStr`  | plugin       | plugin, after the call returns |
+ | host → plugin return `EikasiaBuf` | host         | plugin calls `HostApiV1::free` |
 
 Rules:
 
 - Never pass `String`, `Vec`, `Arc`, or a trait object across the boundary.
-- A plugin builds a returned `EixBuf` with `Vec::into_raw_parts`; `eix_plugin_free` restores it with
+- A plugin builds a returned `EikasiaBuf` with `Vec::into_raw_parts`; `eikasia_plugin_free` restores it with
  `Vec::from_raw_parts`.
 - Input buffers are owned by the caller; the callee must not retain the pointer.
 - Never return a buffer pointing at static memory.
@@ -277,7 +277,7 @@ Rules:
 - If real concurrency is ever needed, change the trait to `&self` plus interior mutability, or have
   the host lock per instance; `&mut self` cannot be called from several threads.
 - Never call back into the same instance during dispatch; when recursion is needed, return
- `EIX_ERR_REENTRANT` and let the plugin move the work to an async task.
+ `EIKASIA_ERR_REENTRANT` and let the plugin move the work to an async task.
 - Dylib calls are synchronous; the host must run them on a blocking worker, never on the async
   executor.
 
@@ -331,7 +331,7 @@ Unrecognised methods fall through to the default `Plugin::dispatch`, which retur
 
 The synchronous-safe methods (log, storage, secrets, fs, session read, blob) are implemented
 directly. net, ui, rpc, and job need an await or a return to the daemon event loop, so before P2
-they explicitly return `EIX_ERR_DENIED` and suggest the hosted or process mode.
+they explicitly return `EIKASIA_ERR_DENIED` and suggest the hosted or process mode.
 
 `config.changed` is the only non-event notification: `DylibBackend::notify` translates it into a
 `config.changed` dispatch, and the SDK updates its cache and calls `Plugin::config_changed`. Every
@@ -459,14 +459,14 @@ Only three places, and **none of them is the ABI**:
 
 ```text
 dlopen
-  → eix_plugin_abi_version
-  → eix_plugin_create(host, config)
+  → eikasia_plugin_abi_version
+  → eikasia_plugin_create(host, config)
   → dispatch("describe")
   → register contributions
   → dispatch("lifecycle.start")
   → run
   → dispatch("lifecycle.stop")
-  → eix_plugin_destroy
+  → eikasia_plugin_destroy
   → no dlclose
 ```
 
@@ -536,8 +536,8 @@ This must be stated plainly:
   sockets directly, bypassing every `host.*` capability check.
 - A dylib plugin must therefore be treated as **fully trusted code**.
 - The security boundary sits **before loading**:
-  - load only from `~/.config/eix/plugins`;
-  - verify `eix-plugin.sums` plus the Ed25519 signature;
+  - load only from `~/.config/eikasia/plugins`;
+  - verify `eikasia-plugin.sums` plus the Ed25519 signature;
   - require the manifest to declare `abi`, `target`, and `artifact`;
   - refuse path escapes, symlinks, and target mismatches.
 - For real isolation, use hosted mode plus Landlock, seccomp, or a separate user.
@@ -552,7 +552,7 @@ Do not claim an in-process dylib is safe. It is not.
 ### 10.1 Plugin side
 
 ```rust
-use eix_plugin_sdk::prelude::*;
+use eikasia_plugin_sdk::prelude::*;
 
 #[derive(Default)]
 struct Acme;
@@ -587,10 +587,10 @@ impl Plugin for Acme {
   }
 }
 
-eix_plugin!(Acme);
+eikasia_plugin!(Acme);
 ```
 
-`eix_plugin!` handles:
+`eikasia_plugin!` handles:
 
 - generating the five C symbols;
 - wrapping panics;
@@ -615,15 +615,15 @@ impl DylibBackend {
   pub fn load(path: &Path, host: &abi::HostApiV1) -> anyhow::Result<Self> {
     let lib = unsafe { libloading::Library::new(path)? };
     let version: libloading::Symbol<abi::PluginAbiVersionFn> =
-        unsafe { lib.get(b"eix_plugin_abi_version\0")? };
+        unsafe { lib.get(b"eikasia_plugin_abi_version\0")? };
     if unsafe { version() } != abi::ABI_VERSION {
         anyhow::bail!("plugin ABI mismatch");
     }
     let create: libloading::Symbol<abi::PluginCreateFn> =
-        unsafe { lib.get(b"eix_plugin_create\0")? };
+        unsafe { lib.get(b"eikasia_plugin_create\0")? };
     let mut instance = std::ptr::null_mut();
-    let code = unsafe { create(host, abi::EixStr::EMPTY, &mut instance) };
-    anyhow::ensure!(code == abi::EIX_OK, "create failed: {}", abi::status_name(code));
+    let code = unsafe { create(host, abi::EikasiaStr::EMPTY, &mut instance) };
+    anyhow::ensure!(code == abi::EIKASIA_OK, "create failed: {}", abi::status_name(code));
     // resolve and store dispatch, free, and destroy here.
     //
   }
@@ -640,15 +640,15 @@ In the real implementation, watch the lifetime of `libloading::Symbol`: the symb
 ### 11.1 Building
 
 ```bash
-cargo build -p eix-plugin-hello-dylib --release
+cargo build -p eikasia-plugin-hello-dylib --release
 ```
 
 Output:
 
 ```text
-target/release/libeix_plugin_hello_dylib.so   # Linux
-target/release/libeix_plugin_hello_dylib.dylib # macOS
-target/release/eix_plugin_hello_dylib.dll      # Windows
+target/release/libeikasia_plugin_hello_dylib.so   # Linux
+target/release/libeikasia_plugin_hello_dylib.dylib # macOS
+target/release/eikasia_plugin_hello_dylib.dll      # Windows
 ```
 
 ### 11.2 Manifest extension
@@ -667,8 +667,8 @@ path = "libacme.so"
 
 [package]
 publisher = "acme"
-signature = "eix-plugin.sig"
-checksums = "eix-plugin.sums"
+signature = "eikasia-plugin.sig"
+checksums = "eikasia-plugin.sums"
 ```
 
 `components.dylib.path` resolves against the manifest directory and must be a non-empty relative
@@ -682,13 +682,13 @@ platform at load time, and a mismatch is refused outright.
 ### 11.3 Installing
 
 ```bash
-eix plugin pack dist/
-# Sign eix-plugin.sums with an external Ed25519 tool and write the base64 signature to eix-plugin.sig
-eix plugin verify dist/
-eix plugin install dist/
+e plugin pack dist/
+# Sign eikasia-plugin.sums with an external Ed25519 tool and write the base64 signature to eikasia-plugin.sig
+e plugin verify dist/
+e plugin install dist/
 ```
 
-For local development, `eix plugin install dist/ --allow-unsigned` backfills `[package]` for a
+For local development, `e plugin install dist/ --allow-unsigned` backfills `[package]` for a
 directory without one and repacks it. Installation checks:
 
 - `abi` is within the range the host supports;
@@ -698,7 +698,7 @@ directory without one and repacks it. Installation checks:
 - `artifact` is inside the package, with no path escape and no symlink.
 
 After installation the version and checksums are written to `plugins/plugins.lock`;
-`eix plugin verify-lock` (or the library function `verify_lock`) reports drift.
+`e plugin verify-lock` (or the library function `verify_lock`) reports drift.
 
 ---
 
@@ -774,7 +774,7 @@ So the dylib is an incremental capability, not a rewrite.
 
 | Phase | Content | Acceptance |
 | --- | --- | --- |
-| P0 done | `eix-plugin-abi` and `eix-plugin-sdk` skeletons; the example dylib compiles | `cargo check --workspace --all-targets` |
+| P0 done | `eikasia-plugin-abi` and `eikasia-plugin-sdk` skeletons; the example dylib compiles | `cargo check --workspace --all-targets` |
 | P1 done | `DylibBackend` loader, `describe`, `tool.call`, `command.run` | A plugin tool can be called in a real turn |
 | P2 in progress | hooks, events, `rpc.call`, `config.changed`, and the synchronous host API (fs/session/blob) have landed; UI panels and async host methods remain | Feature parity with the JSON-RPC backend |
 | P3 in progress | Process plugins already support the UI node tree, pickers, and `ui.render/action/pick`; the dylib UI bridge remains | Usable for highly customised surfaces |
@@ -787,15 +787,15 @@ So the dylib is an incremental capability, not a rewrite.
 
 | Location | Status |
 | --- | --- |
-| `crates/eix-plugin-abi/src/lib.rs` | `EixStr` / `EixBuf` / `HostApiV1`, the five plugin function types, and the status codes |
-| `crates/eix-plugin-sdk/src/lib.rs` | `Plugin` trait, `Descriptor` builder, `Ctx`, `RpcCall`, the `eix_plugin!` macro, and the FFI wrapper; routes `describe`, `tool.call`, `command.run`, `hook.run`, `rpc.call`, `event.notify`, `config.changed`, and `lifecycle.*` |
-| `crates/eixd/src/plugin/backend.rs` | `ExtensionBackend` trait and `BackendFuture` |
-| `crates/eixd/src/plugin/process.rs` | `ProcessBackend`: the adapter for the existing JSON-RPC child process |
-| `crates/eixd/src/plugin/dylib.rs` | `DylibBackend`: loading, ABI checks, method translation, timeouts, dylib host API |
-| `crates/eixd/src/plugin/host_api.rs` | The shared `WorkspaceFs` and blob implementation, reused by the process and dylib backends |
-| `crates/eixd/src/plugin/mod.rs` | `PluginManager` selects the backend from `spec.library`; the registry and hook/tool/command/RPC/event routing are shared; failure counts and `degraded` |
-| `crates/eix-core/src/plugin.rs` | `components.dylib`, `abi`, `library`, `PLUGIN_DYLIB_ABI_VERSION`, settings schema validation, and UI surface types |
-| `examples/plugins/hello-dylib/` | The minimal cdylib example (an `echo` tool plus a `sync` command) and its `eix-plugin.toml` |
+| `crates/eikasia-plugin-abi/src/lib.rs` | `EikasiaStr` / `EikasiaBuf` / `HostApiV1`, the five plugin function types, and the status codes |
+| `crates/eikasia-plugin-sdk/src/lib.rs` | `Plugin` trait, `Descriptor` builder, `Ctx`, `RpcCall`, the `eikasia_plugin!` macro, and the FFI wrapper; routes `describe`, `tool.call`, `command.run`, `hook.run`, `rpc.call`, `event.notify`, `config.changed`, and `lifecycle.*` |
+| `crates/eikasiad/src/plugin/backend.rs` | `ExtensionBackend` trait and `BackendFuture` |
+| `crates/eikasiad/src/plugin/process.rs` | `ProcessBackend`: the adapter for the existing JSON-RPC child process |
+| `crates/eikasiad/src/plugin/dylib.rs` | `DylibBackend`: loading, ABI checks, method translation, timeouts, dylib host API |
+| `crates/eikasiad/src/plugin/host_api.rs` | The shared `WorkspaceFs` and blob implementation, reused by the process and dylib backends |
+| `crates/eikasiad/src/plugin/mod.rs` | `PluginManager` selects the backend from `spec.library`; the registry and hook/tool/command/RPC/event routing are shared; failure counts and `degraded` |
+| `crates/eikasia-core/src/plugin.rs` | `components.dylib`, `abi`, `library`, `PLUGIN_DYLIB_ABI_VERSION`, settings schema validation, and UI surface types |
+| `examples/plugins/hello-dylib/` | The minimal cdylib example (an `echo` tool plus a `sync` command) and its `eikasia-plugin.toml` |
 | `docs/plugins.md` | The out-of-process plugin system |
 
 P1 is wired: `PluginManager::start_backend` picks `DylibBackend` when `spec.library` is set,

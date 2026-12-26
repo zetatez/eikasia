@@ -1,4 +1,4 @@
-import { baseUrl, webFetch, EixError } from "./client";
+import { baseUrl, webFetch, EikasiaError } from "./client";
 import type { Session, Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 
 export interface WebConfig {
@@ -98,7 +98,7 @@ export interface PendingInput {
   created_ms?: number;
 }
 
-export class WebLoginError extends EixError {
+export class WebLoginError extends EikasiaError {
   readonly retryAfter?: number;
 
   constructor(message: string, status: number, code: string, retryAfter?: number) {
@@ -108,7 +108,7 @@ export class WebLoginError extends EixError {
   }
 }
 
-async function decodeError(response: Response, fallback: string): Promise<EixError> {
+async function decodeError(response: Response, fallback: string): Promise<EikasiaError> {
   let code = "http_error";
   let message = `${fallback}: HTTP ${response.status}`;
   try {
@@ -125,7 +125,7 @@ async function decodeError(response: Response, fallback: string): Promise<EixErr
     const seconds = Number.isFinite(retryAfter) && (retryAfter ?? 0) > 0 ? retryAfter : 60;
     return new WebLoginError(message || "Too many login attempts", 429, "rate_limited", seconds);
   }
-  return new EixError(message, response.status, code);
+  return new EikasiaError(message, response.status, code);
 }
 
 async function jsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -168,7 +168,7 @@ export async function uploadImage(file: File | Blob, name?: string): Promise<Upl
   // rejected before sniffing.
   if (file.type) headers["content-type"] = file.type;
   const fileName = name ?? (typeof File !== "undefined" && file instanceof File ? file.name : undefined);
-  if (fileName) headers["X-Eix-Filename"] = fileName.slice(0, 128);
+  if (fileName) headers["X-Eikasia-Filename"] = fileName.slice(0, 128);
   const response = await webFetch(`${baseUrl()}/web/uploads`, {
     method: "POST",
     headers,

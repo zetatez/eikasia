@@ -1,6 +1,6 @@
-# eix TypeScript / JavaScript plugin SDK
+# eikasia TypeScript / JavaScript plugin SDK
 
-Dependency-free ESM binding for eix server plugins (API v1). `index.d.ts`
+Dependency-free ESM binding for eikasia server plugins (API v1). `index.d.ts`
 provides the TypeScript types; `index.js` is the runtime, so there is no build
 step for the SDK itself.
 
@@ -57,7 +57,7 @@ Point your `tsconfig.json` at the bundled declarations:
 }
 ```
 
-Import from the package root (`"eix-plugin"`) or the local `index.js`.
+Import from the package root (`"eikasia-plugin"`) or the local `index.js`.
 
 ## Test
 

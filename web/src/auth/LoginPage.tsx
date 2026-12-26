@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { EixError } from "../../../clients/ts/src/index.ts";
+import { EikasiaError } from "../../../clients/ts/src/index.ts";
 import { WebLoginError } from "../api/web";
 import { useRuntime, errorMessage } from "../state/runtime";
 
@@ -31,7 +31,7 @@ export function LoginPage() {
         const seconds = err.retryAfter ?? 60;
         setRetryAt(Date.now() + seconds * 1000);
         setError(`Too many attempts. Try again in ${seconds}s.`);
-      } else if (err instanceof EixError && err.code === "invalid_credentials") {
+      } else if (err instanceof EikasiaError && err.code === "invalid_credentials") {
         setError("Incorrect password.");
       } else {
         setError(errorMessage(err));
@@ -45,7 +45,7 @@ export function LoginPage() {
     <main className="login-screen">
       <form className="login-card" onSubmit={submit}>
         <div className="brand-mark" aria-hidden="true">e</div>
-        <h1>Sign in to eix</h1>
+        <h1>Sign in to eikasia</h1>
         <p className="muted">
           This browser session has owner access to the daemon and its workspaces.
         </p>
@@ -75,7 +75,7 @@ export function LoginPage() {
           {busy ? "Signing in…" : cooldown > 0 ? `Wait ${cooldown}s` : "Sign in"}
         </button>
         <p className="muted small login-foot">
-          {state.probeVersion ? `eixd ${state.probeVersion}` : "eix web"} · cookie session, 30 day sliding expiry
+          {state.probeVersion ? `eikasiad ${state.probeVersion}` : "eikasia web"} · cookie session, 30 day sliding expiry
         </p>
       </form>
     </main>

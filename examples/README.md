@@ -1,7 +1,7 @@
-# eix examples
+# eikasia examples
 
 Ready-to-use agents, skills, commands, a plugin, and an MCP server. Every file here is verified
-against the loader in `crates/eix-*`: the test `crates/eix-core/tests/examples.rs` copies these
+against the loader in `crates/eikasia-*`: the test `crates/eikasia-core/tests/examples.rs` copies these
 directories into a scratch config tree, loads them through the real functions, and runs the plugin
 and MCP server over their real wire protocols.
 
@@ -9,15 +9,15 @@ and MCP server over their real wire protocols.
 
 ```sh
 ./examples/install.py --dry-run   # show the plan
-./examples/install.py             # copy into ${EIX_CONFIG_DIR:-~/.config/eix}
+./examples/install.py             # copy into ${EIKASIA_CONFIG_DIR:-~/.config/eikasia}
 ```
 
 `install.py` never overwrites an existing file unless you pass `--force`. It copies into
-`${EIX_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/eix}`, the same directory the daemon reads.
+`${EIKASIA_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/eikasia}`, the same directory the daemon reads.
 
-Append the two config fragments the script prints, then `eix doctor` and `/reload` in the TUI.
+Append the two config fragments the script prints, then `e doctor` and `/reload` in the TUI.
 
-## Agents (`agents/` → `~/.config/eix/agents/`)
+## Agents (`agents/` → `~/.config/eikasia/agents/`)
 
  | File                    | Role     | Use it for                                                                    |
  | ---                     | ---      | ---                                                                           |
@@ -42,7 +42,7 @@ the only frontmatter keys read.
 Add your own: copy a file, rename it, rewrite the body. Agents append to the built-in system prompt
 instead of replacing it, so keep the body focused on one way of working.
 
-## Skills (`skills/<name>/SKILL.md` → `~/.config/eix/skills/`)
+## Skills (`skills/<name>/SKILL.md` → `~/.config/eikasia/skills/`)
 
  | Skill                   | Use it for                                                                                |
  | ---                     | ---                                                                                       |
@@ -55,9 +55,9 @@ instead of replacing it, so keep the body focused on one way of working.
  | `test-design`           | Choose the layer and cases for a test, and keep it deterministic                          |
  | `sql-performance`       | Read the plan, then index or rewrite, and pay for the index                               |
  | `container-image`       | Multi-stage Dockerfile: small runtime, cached layers, no secrets in history               |
- | `eix-config-voice`      | Install the local speech engine and model so `/voice` works offline                       |
- | `eix-config-latex`      | Install TeX and converters so display math renders as terminal images                     |
- | `eix-doctor`            | Audit environment, config, daemon and feature dependencies without changing settings      |
+ | `eikasia-config-voice`      | Install the local speech engine and model so `/voice` works offline                       |
+ | `eikasia-config-latex`      | Install TeX and converters so display math renders as terminal images                     |
+ | `eikasia-doctor`            | Audit environment, config, daemon and feature dependencies without changing settings      |
  | `project-onboarding`    | Map entry points, build/test commands and safe change boundaries in an unfamiliar project |
  | `git-conflict`          | Resolve merge/rebase conflicts while preserving both sides' intent                        |
  | `docs-sync`             | Align docs and examples with verified commands, configuration and API changes             |
@@ -67,7 +67,7 @@ Skills stay out of the prompt until the model loads one with `use_skill`, so a l
 nothing per request. `description` is what the model sees in the catalog: keep it to one line that
 names the trigger.
 
-## Commands (`commands/` → `~/.config/eix/commands/`)
+## Commands (`commands/` → `~/.config/eikasia/commands/`)
 
  | Command                     | Use it for                                                               |
  | ---                         | ---                                                                      |
@@ -86,7 +86,7 @@ names the trigger.
 The body is the prompt template. `$ARGUMENTS` expands to everything typed after the command, and
 `$1`, `$2`, ... expand positionally; frontmatter can pin `agent` and `model`.
 
-## Plugin (`plugins/repo-guard/` → `~/.config/eix/plugins/repo-guard/`)
+## Plugin (`plugins/repo-guard/` → `~/.config/eikasia/plugins/repo-guard/`)
 
 Standard-library Python, plugin API v1:
 
@@ -103,24 +103,24 @@ or a Markdown command.
 Verify without the daemon:
 
 ```sh
-eix plugin test examples/plugins/repo-guard
+e plugin test examples/plugins/repo-guard
 ```
 
 Plugin tools need approval by default and are hidden from sub-agents and plan mode. The hook can
 only veto; it can never approve a call.
 
-## MCP (`mcp/workspace-notes/` → `~/.config/eix/mcp/workspace-notes/`)
+## MCP (`mcp/workspace-notes/` → `~/.config/eikasia/mcp/workspace-notes/`)
 
 A stdio MCP server (newline-delimited JSON-RPC 2.0) that stores notes in a local JSON file and
 exposes `search_notes` and `add_note`, one resource per note, and a `summarize` prompt. It declares
-`readOnlyHint` / `idempotentHint` per tool, which eix shows in the tool description as an untrusted
+`readOnlyHint` / `idempotentHint` per tool, which eikasia shows in the tool description as an untrusted
 hint: `add_note` is never retried automatically.
 
 Tool names reach the model as `mcp__workspace-notes__search_notes`. `allowed_tools` in the config
 fragment keeps anything else invisible, and only the parent agent can call MCP tools; sub-agents
 cannot.
 
-Check it directly, without eix:
+Check it directly, without eikasia:
 
 ```sh
 printf '%s\n' \
@@ -133,9 +133,9 @@ printf '%s\n' \
 
  | Kind     | Global                                       | Project                                     |
  | ---      | ---                                          | ---                                         |
- | Agents   | `~/.config/eix/agents/*.md`                  | `<repo>/.eix/agents/*.md`                   |
- | Skills   | `~/.config/eix/skills/<name>/SKILL.md`       | `<repo>/.eix/skills/<name>/SKILL.md`        |
- | Commands | `~/.config/eix/commands/*.md`                | `<repo>/.eix/commands/*.md`                 |
+ | Agents   | `~/.config/eikasia/agents/*.md`                  | `<repo>/.eikasia/agents/*.md`                   |
+ | Skills   | `~/.config/eikasia/skills/<name>/SKILL.md`       | `<repo>/.eikasia/skills/<name>/SKILL.md`        |
+ | Commands | `~/.config/eikasia/commands/*.md`                | `<repo>/.eikasia/commands/*.md`                 |
  | Plugins  | `[plugins.<name>]` in the global config only | not available                               |
  | MCP      | `[mcp.servers.<name>]` in the global config  | not available (project layers are stripped) |
 

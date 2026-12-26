@@ -1,5 +1,5 @@
 /**
- * Typed client for the eix daemon HTTP API.
+ * Typed client for the eikasia daemon HTTP API.
  *
  * The daemon exposes a small HTTP surface (`/health`, `/openapi.json`,
  * `/pair`, `/stats`, `POST /rpc` and the `/events` SSE stream). This module is
@@ -7,9 +7,9 @@
  * it runs in Node 20+, Bun, Deno, and browsers.
  *
  * ```ts
- * const eix = new EixClient({ baseUrl: "http://127.0.0.1:7778", token });
- * const session = await eix.createSession({ name: "web", cwd: "/repo" });
- * for await (const note of eix.promptStream(session.id, "fix the tests")) {
+ * const eikasia = new EikasiaClient({ baseUrl: "http://127.0.0.1:7778", token });
+ * const session = await eikasia.createSession({ name: "web", cwd: "/repo" });
+ * for await (const note of eikasia.promptStream(session.id, "fix the tests")) {
  *   if (note.method === "message.delta") process.stdout.write(note.params.delta);
  * }
  * ```
@@ -36,7 +36,7 @@ export type ApprovalDecision = "approve" | "deny" | "always";
 /** Where an `always` decision is remembered. */
 export type ApprovalScope = "once" | "session" | "project" | "user";
 
-/** Session event kinds, matching `eix_core::EventKind`. */
+/** Session event kinds, matching `eikasia_core::EventKind`. */
 export type EventKind =
   | "user_message"
   | "assistant_message"
@@ -440,7 +440,7 @@ export interface ResponseStreamOptions {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export interface EixClientOptions {
+export interface EikasiaClientOptions {
   /** Base HTTP URL, e.g. `http://127.0.0.1:7778`. A path prefix is allowed. */
   baseUrl: string;
   /** `server.token` or a token returned by pairing. */
@@ -452,13 +452,13 @@ export interface EixClientOptions {
 }
 
 /** An HTTP or JSON-RPC error returned by the daemon. */
-export class EixError extends Error {
+export class EikasiaError extends Error {
   readonly status: number;
   readonly code: string;
 
   constructor(message: string, status: number, code = "http_error") {
     super(message);
-    this.name = "EixError";
+    this.name = "EikasiaError";
     this.status = status;
     this.code = code;
   }
@@ -475,15 +475,15 @@ interface ErrorBody {
   message?: string;
 }
 
-export class EixClient {
+export class EikasiaClient {
   readonly baseUrl: string;
   private readonly token: string | undefined;
   private readonly fetchImpl: FetchLike;
   private readonly extraHeaders: Record<string, string>;
   private nextId = 1;
 
-  constructor(options: EixClientOptions) {
-    if (!options.baseUrl) throw new TypeError("EixClient needs a baseUrl");
+  constructor(options: EikasiaClientOptions) {
+    if (!options.baseUrl) throw new TypeError("EikasiaClient needs a baseUrl");
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.token = options.token;
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
@@ -491,8 +491,8 @@ export class EixClient {
   }
 
   /** A copy of this client with a different token. */
-  withToken(token: string | undefined): EixClient {
-    return new EixClient({
+  withToken(token: string | undefined): EikasiaClient {
+    return new EikasiaClient({
       baseUrl: this.baseUrl,
       token,
       fetch: this.fetchImpl,
@@ -508,10 +508,10 @@ export class EixClient {
     const response = await this.post("/rpc", { id, method, params }, true);
     const envelope = (await this.decode(response, "/rpc")) as RpcEnvelope | null;
     if (envelope === null || typeof envelope !== "object") {
-      throw new EixError("malformed JSON-RPC response", response.status, "bad_response");
+      throw new EikasiaError("malformed JSON-RPC response", response.status, "bad_response");
     }
     if (envelope.error) {
-      throw new EixError(
+      throw new EikasiaError(
         envelope.error.message ?? "JSON-RPC request failed",
         response.status,
         envelope.error.code ?? "rpc_error",
@@ -540,7 +540,7 @@ export class EixClient {
   }
 
   /**
-   * Redeem a one-time pairing code (from `eix pair`) for a durable token.
+   * Redeem a one-time pairing code (from `e pair`) for a durable token.
    * This request is deliberately unauthenticated; the code is the credential.
    */
   async pair(code: string, name?: string): Promise<PairResult> {
@@ -549,7 +549,7 @@ export class EixClient {
     const response = await this.post("/pair", body, false);
     const result = (await this.decode(response, "/pair")) as PairResult | null;
     if (result === null || typeof result.token !== "string") {
-      throw new EixError("malformed pairing response", response.status, "bad_response");
+      throw new EikasiaError("malformed pairing response", response.status, "bad_response");
     }
     return result;
   }
@@ -843,7 +843,7 @@ export class EixClient {
     try {
       return await response.json();
     } catch (error) {
-      throw new EixError(
+      throw new EikasiaError(
         `${path} returned invalid JSON: ${(error as Error).message}`,
         response.status,
         "bad_response",
@@ -851,7 +851,7 @@ export class EixClient {
     }
   }
 
-  private async errorFrom(response: Response, path: string): Promise<EixError> {
+  private async errorFrom(response: Response, path: string): Promise<EikasiaError> {
     let code = "http_error";
     let message = `${path} failed with HTTP ${response.status}`;
     try {
@@ -862,7 +862,7 @@ export class EixClient {
     } catch {
       // Not every error path returns JSON; keep the status-based message.
     }
-    return new EixError(message, response.status, code);
+    return new EikasiaError(message, response.status, code);
   }
 }
 

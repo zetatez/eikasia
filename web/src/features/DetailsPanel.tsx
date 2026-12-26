@@ -190,7 +190,7 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${session.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eix-session"}.json`;
+      link.download = `${session.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eikasia-session"}.json`;
       link.click();
       URL.revokeObjectURL(url);
       toast("success", "Thread exported");

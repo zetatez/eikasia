@@ -1,5 +1,5 @@
 [package]
-name = "eix-plugin-hello-dylib"
+name = "eikasia-plugin-hello-dylib"
 version = "0.1.0"
 edition.workspace = true
 license-file.workspace = true
@@ -9,5 +9,5 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-eix-plugin-sdk = { path = "../../../crates/eix-plugin-sdk" }
+eikasia-plugin-sdk = { path = "../../../crates/eikasia-plugin-sdk" }
 serde_json = { workspace = true }

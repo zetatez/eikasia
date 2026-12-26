@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EixError } from "../../../clients/ts/src/index.ts";
+import { EikasiaError } from "../../../clients/ts/src/index.ts";
 import { baseUrl, webFetch } from "../api/client";
 import {
   WebLoginError,
@@ -31,16 +31,16 @@ describe("relative base and credentialed fetch", () => {
     await webFetch(`${baseUrl()}/rpc`, { method: "GET", headers: { accept: "application/json" } });
     const [, getInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(getInit.credentials).toBe("same-origin");
-    expect(new Headers(getInit.headers).has("X-Eix-Web")).toBe(false);
+    expect(new Headers(getInit.headers).has("X-Eikasia-Web")).toBe(false);
 
     await webFetch(`${baseUrl()}/rpc`, {
       method: "POST",
-      headers: { "content-type": "application/json", "X-Eix-Web": "custom" },
+      headers: { "content-type": "application/json", "X-Eikasia-Web": "custom" },
       body: "{}",
     });
     const [, postInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect(postInit.credentials).toBe("same-origin");
-    expect(new Headers(postInit.headers).get("X-Eix-Web")).toBe("1");
+    expect(new Headers(postInit.headers).get("X-Eikasia-Web")).toBe("1");
   });
 });
 
@@ -57,7 +57,7 @@ describe("web auth probes and errors", () => {
   });
 
   it("submits JSON credentials to /web/login", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, expires_at: 123 }, 200, { "set-cookie": "eix_web_session=abc" }));
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, expires_at: 123 }, 200, { "set-cookie": "eikasia_web_session=abc" }));
     vi.stubGlobal("fetch", fetchMock);
     await expect(login("secret")).resolves.toEqual({ ok: true, expires_at: 123 });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -65,7 +65,7 @@ describe("web auth probes and errors", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ password: "secret" });
     expect(new Headers(init.headers).get("content-type")).toBe("application/json");
-    expect(new Headers(init.headers).get("X-Eix-Web")).toBe("1");
+    expect(new Headers(init.headers).get("X-Eikasia-Web")).toBe("1");
   });
 
   it("turns a 429 into WebLoginError with Retry-After seconds", async () => {
@@ -80,13 +80,13 @@ describe("web auth probes and errors", () => {
     expect(error).toMatchObject({ status: 429, code: "rate_limited", retryAfter: 37 });
   });
 
-  it("keeps invalid credentials as an EixError with the daemon code", async () => {
+  it("keeps invalid credentials as an EikasiaError with the daemon code", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => jsonResponse({ error: "invalid_credentials", message: "wrong password" }, 401)),
     );
     const error = await login("bad").catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(EixError);
+    expect(error).toBeInstanceOf(EikasiaError);
     expect(error).toMatchObject({ status: 401, code: "invalid_credentials", message: "wrong password" });
   });
 });
@@ -107,9 +107,9 @@ describe("uploads and web config", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(/\/web\/uploads$/);
     const headers = new Headers(init.headers);
-    expect(headers.get("X-Eix-Web")).toBe("1");
+    expect(headers.get("X-Eikasia-Web")).toBe("1");
     expect(headers.get("content-type")).toBe("image/png");
-    expect(headers.get("X-Eix-Filename")).toBe("shot.png");
+    expect(headers.get("X-Eikasia-Filename")).toBe("shot.png");
     expect(init.body).toBe(file);
   });
 
@@ -123,13 +123,13 @@ describe("uploads and web config", () => {
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const headers = new Headers(init.headers);
     expect(headers.has("content-type")).toBe(false);
-    expect(headers.get("X-Eix-Web")).toBe("1");
+    expect(headers.get("X-Eikasia-Web")).toBe("1");
   });
 
   it("surfaces unauthorized upload errors so the UI can re-authenticate", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ error: "unauthorized", message: "sign in" }, 401)));
     const error = await uploadImage(new Blob(["x"], { type: "image/png" })).catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(EixError);
+    expect(error).toBeInstanceOf(EikasiaError);
     expect(error).toMatchObject({ status: 401, code: "unauthorized" });
   });
 

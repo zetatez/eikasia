@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""repo-guard: a working eix plugin (API v1) for secret scanning.
+"""repo-guard: a working eikasia plugin (API v1) for secret scanning.
 
 Contributes:
 

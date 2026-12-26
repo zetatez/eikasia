@@ -1,6 +1,6 @@
 # echo plugin
 
-A tiny eix server plugin written with the Python standard library. It shows the
+A tiny eikasia server plugin written with the Python standard library. It shows the
 complete plugin API v1 lifecycle: JSON-RPC 2.0 `initialize`, model tools with
 content blocks, runtime, declarative prompt and action commands, event
 subscriptions and host-managed storage.
@@ -10,7 +10,7 @@ Run it from the repository root with this global config fragment:
 ```toml
 [plugins.echo]
 enabled = true
-manifest = "examples/plugins/echo/eix-plugin.toml"
+manifest = "examples/plugins/echo/eikasia-plugin.toml"
 timeout_secs = 30
 ```
 
@@ -27,7 +27,7 @@ and `plugin__echo__recall`. Plugin tool calls default to approval and are hidden
 from plan sessions and sub-agents. `/plugin/echo/count hello world` runs the
 action without a model call and shows the returned text. `session.*`
 notifications are printed to stderr. The daemon's best-effort `shutdown`
-notification makes the example exit cleanly when eixd stops.
+notification makes the example exit cleanly when eikasiad stops.
 
 The full protocol, capability list, host API, hooks and packaging flow are
 documented in [`docs/plugins.md`](../../../docs/plugins.md).

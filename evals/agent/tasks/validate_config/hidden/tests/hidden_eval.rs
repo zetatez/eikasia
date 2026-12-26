@@ -37,7 +37,7 @@ fn duplicate_keys_are_rejected() {
 
 #[test]
 fn trims_keys_and_values() {
-    let entries = parse_config("  name  =  eix  \n").unwrap();
+    let entries = parse_config("  name  =  eikasia  \n").unwrap();
     assert_eq!(entries[0].key, "name");
-    assert_eq!(entries[0].value, "eix");
+    assert_eq!(entries[0].value, "eikasia");
 }

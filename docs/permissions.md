@@ -107,7 +107,7 @@ The sandbox applies to `exec_command` only and is configured under `[tools]`:
 | `sandbox_network` | `true` | Whether the sandbox may reach the network; `false` runs it with `--unshare-net`, so `exec_command` has no outbound connectivity |
 | `sandbox_read_paths` | tool caches | Extra read-only mounts, `~` supported; the whole home directory is not mounted by default |
 | `sandbox_writable_roots` | empty | Extra writable paths, resolved relative to the workspace; the workspace itself is always writable |
-| `sandbox_protected_paths` | `.git`, `.eix`, `.agents`, `.codex`, `.aws`, `.ssh` | Workspace paths re-bound read-only after the workspace, so a command cannot rewrite repo metadata or credentials |
+| `sandbox_protected_paths` | `.git`, `.eikasia`, `.agents`, `.codex`, `.aws`, `.ssh` | Workspace paths re-bound read-only after the workspace, so a command cannot rewrite repo metadata or credentials |
 | `sandbox_deny_globs` | empty | Glob patterns (for example `**/.env`, `secrets/**`) whose matches inside the sandbox are masked and made unreadable; relative patterns resolve against the workspace, and `~` / absolute paths are allowed |
 | `env_deny` | `*_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD` | Inherited environment names (case-insensitive globs) removed before `exec_command` starts |
 
@@ -136,7 +136,7 @@ degrading.
 What a backend can actually enforce is reported as capabilities, not assumed from "a sandbox
 exists". On Windows neither file system nor network isolation is available (a Job Object can bound
 CPU and memory but not reach), so `sandbox_network` there means "no network isolation" rather than
-"network allowed". `eix doctor` prints that as a `warn sandbox` line naming the missing
+"network allowed". `e doctor` prints that as a `warn sandbox` line naming the missing
 dimensions.
 
 Toolchain caches (`~/.cargo`, `~/.rustup`, and so on) are invisible by default. Add them to

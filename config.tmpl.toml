@@ -1,7 +1,7 @@
-# eix configuration (TOML)
+# eikasia configuration (TOML)
 #
-# Global:  ~/.config/eix/config.toml
-# Project: <ancestor>/.eix/config.toml (nearest wins; tighten-only)
+# Global:  ~/.config/eikasia/config.toml
+# Project: <ancestor>/.eikasia/config.toml (nearest wins; tighten-only)
 # Placeholders: {env:NAME}, {file:path} (global/explicit layers only)
 #
 # Root keys (no table) must stay above the first [table].
@@ -14,12 +14,12 @@
 #
 # Uncomment all three lines together: a listener with an empty token is
 # rejected at startup, and a `{env:...}` placeholder that names an unset
-# variable fails to load. Export EIX_REMOTE_TOKEN in the environment that
-# starts eixd before enabling the block.
+# variable fails to load. Export EIKASIA_REMOTE_TOKEN in the environment that
+# starts eikasiad before enabling the block.
 # [server]
 # tcp = "0.0.0.0:7420"
 # http = "127.0.0.1:7421"
-# token = "{env:EIX_REMOTE_TOKEN}"
+# token = "{env:EIKASIA_REMOTE_TOKEN}"
 # remote_full = false   # true lets an authenticated remote client use full mode
 #
 # Browser client (owner access). `web_password` is a separate owner credential:
@@ -28,9 +28,9 @@
 # long random secret and TLS (`public_url = "https://..."`) for public access.
 # Requires `http`. `web_dir` accepts `~`, absolute paths, or paths relative to
 # this config file; `make install` copies the built client to
-# ~/.local/share/eix/web, while a checkout can point at "web/dist".
-# web_password = "{env:EIX_WEB_PASSWORD}"
-# web_dir = "~/.local/share/eix/web"
+# ~/.local/share/eikasia/web, while a checkout can point at "web/dist".
+# web_password = "{env:EIKASIA_WEB_PASSWORD}"
+# web_dir = "~/.local/share/eikasia/web"
 
 # --- Providers --------------------------------------------------------------
 # The table key is the model prefix. Exactly one provider sets default = true.
@@ -83,7 +83,7 @@ api_key = ""
 # base_url = "http://localhost:11434/v1"
 # model = "qwen2.5-coder:7b"
 
-# Other OpenAI-compatible hosts. `eix provider presets` lists them all.
+# Other OpenAI-compatible hosts. `e provider presets` lists them all.
 # [providers.moonshot]
 # base_url = "https://api.moonshot.cn/v1"
 # model = "kimi-k2-0905-preview"
@@ -122,11 +122,11 @@ api_key = ""
 # include_models = ["gpt-5*"]
 # exclude_models = ["embed", "whisper", "tts", "dall-e", "moderation"]
 
-# Browser login (`eix auth login <name>`) instead of an API key.
+# Browser login (`e auth login <name>`) instead of an API key.
 # [providers.anthropic.oauth]
 # authorization_endpoint = "https://provider.example/authorize"
 # token_endpoint = "https://provider.example/token"
-# client_id = "eix"
+# client_id = "eikasia"
 # client_secret = ""                 # optional
 # scopes = ["openid", "offline_access"]
 # redirect_uri = "http://127.0.0.1:8765/callback"   # optional
@@ -143,7 +143,7 @@ retry_window_secs = 180          # keep auto-recovering transient failures for 3
 max_output_tokens = 8192         # required by Anthropic / Gemini; per-model
                                  # [[models]] max_output_tokens overrides it
 # context_tokens = 128000
-# system_prompt = "You are eix..."
+# system_prompt = "You are eikasia..."
 # prompt_profile = "concise"         # default | concise
 # persistent_mode = true             # schedules / heartbeats only
 
@@ -206,12 +206,12 @@ snapshot_max_mb = 128
 snapshot_store_mb = 8192
 # sandbox_read_paths = ["~/.cargo", "~/.rustup", "~/.cache", "~/.npm"]
 # sandbox_writable_roots = ["../shared"]
-# sandbox_protected_paths = [".git", ".eix", ".agents", ".codex", ".aws", ".ssh"]
+# sandbox_protected_paths = [".git", ".eikasia", ".agents", ".codex", ".aws", ".ssh"]
 # Glob patterns masked and made unreadable inside the sandbox (applied after every
 # bind, including read-only ones). Relative globs resolve against the workspace.
 # sandbox_deny_globs = ["**/.env", "secrets/**"]
 # env_deny = ["*_KEY", "*_SECRET", "*_TOKEN", "*_PASSWORD"]
-# external_directory = ["/tmp/shared", "~/.cache/eix/**"]
+# external_directory = ["/tmp/shared", "~/.cache/eikasia/**"]
 # network_allow = ["docs.rs", "*.github.com"]   # empty = unrestricted web
 
 # Rules: deny wins, then the most specific ask / allow / sandbox.
@@ -281,7 +281,7 @@ pause_after = 0                      # pause after N failures; 0 = never
 conflict_repair = true               # let the agent repair conflicts/test failures
 
 [worktree]
-# eix never creates or switches a branch on its own. A worktree exists only
+# eikasia never creates or switches a branch on its own. A worktree exists only
 # when you ask for one with `--worktree`, `/new-worktree`, or
 # `session.worktree.create`; this sets the base branch those start from.
 base = "auto"                        # or "main"
@@ -300,7 +300,7 @@ max_resume_attempts = 1
 # Permission mode for new sessions and tasks. `full` is the built-in default:
 # unruled asks run, external writes are allowed, and build commands fall back to
 # unsandboxed execution. There is no key to set it here; set it per session with
-# `eix mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), or per task by
+# `e mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), or per task by
 # passing `mode` to `spawn_task` / `task.create`. A dispatched task inherits the
 # coordinator's mode and may narrow it, never widen it. Existing sessions keep
 # the mode they already had.
@@ -324,7 +324,7 @@ every_turns = 5
 # --- Notifications ----------------------------------------------------------
 # [notifications]
 # bell = false
-# command = 'notify-send eix "$EIX_SESSION_NAME: $EIX_STATUS"'
+# command = 'notify-send eikasia "$EIKASIA_SESSION_NAME: $EIKASIA_STATUS"'
 # cooldown_secs = 10
 
 # --- Context ----------------------------------------------------------------
@@ -383,7 +383,7 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # [plugins.echo]
 # enabled = true
 # lazy = false                 # defer startup until plugin.start / /plugins start
-# manifest = "examples/plugins/echo/eix-plugin.toml"
+# manifest = "examples/plugins/echo/eikasia-plugin.toml"
 # capabilities = ["tools", "commands"]
 # timeout_secs = 30
 # require_signature = false    # refuse unsigned packages / manifests without [package]
@@ -427,7 +427,7 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # events, snapshots, spill files and staged patches. Sessions that own a git
 # worktree are skipped so the worktree is never orphaned; delete those by hand.
 # session_days = 90
-# Rotate <data>/eixd.log once a day and delete rotated copies past this window.
+# Rotate <data>/eikasiad.log once a day and delete rotated copies past this window.
 # The live log is always kept.
 # daemon_log_days = 7
 # Delete <data>/processes/<session>/<id>.log files older than this. A running
@@ -448,8 +448,8 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # stay as the literal `$...$` / `$$...$$` TeX instead of falling back to ASCII.
 # The TUI shells out to `latex`/`dvipng` (or `xelatex` + poppler for CJK).
 # `/math status` reports the detected mode and the reason for a fallback.
-# Rendered PNGs are cached under the OS cache directory (`~/.cache/eix/math`)
-# so reopening a session does not re-run TeX. EIX_MATH_CACHE=0 disables it.
+# Rendered PNGs are cached under the OS cache directory (`~/.cache/eikasia/math`)
+# so reopening a session does not re-run TeX. EIKASIA_MATH_CACHE=0 disables it.
 # [math]
 # images = true
 # dpi = 200
@@ -460,7 +460,7 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # larger values (up to 1.5) make inline math easier to read.
 # inline_scale = 1.15
 # Extra preamble (macros, packages) for formulas. Trusted config only: project
-# layers cannot set it. EIX_MATH_DPI overrides `dpi`.
+# layers cannot set it. EIKASIA_MATH_DPI overrides `dpi`.
 # preamble = "\newcommand{\R}{\mathbb{R}}"
 
 # --- Mermaid ----------------------------------------------------------------
@@ -477,7 +477,7 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # --- LSP --------------------------------------------------------------------
 # Every built-in server is listed here explicitly and enabled. Missing
 # executables are installed on first use (npm, pip, go, rustup, or a GitHub
-# release) into the eix data directory; set auto_install = false to only use
+# release) into the eikasia data directory; set auto_install = false to only use
 # servers already on PATH. Edit an entry or set enabled = false to opt out.
 [lsp]
 auto_install = true
@@ -586,7 +586,7 @@ enabled = true
 
 # --- Theme ------------------------------------------------------------------
 # Presets: light-ayu, dark-ayu, light-delek,
-# dark-desert, dark-dracula, light-eink, light-eix, dark-eix,
+# dark-desert, dark-dracula, light-eink, light-eikasia, dark-eikasia,
 # light-everforest, dark-everforest, light-github, dark-github, light-gruvbox,
 # dark-gruvbox, light-modus, dark-modus, dark-monokai, light-ocean, dark-ocean,
 # light-papercolor, light-peachpuff, dark-ron, light-rose-pine, light-sixteen,
@@ -598,7 +598,7 @@ preset = "inherit"
 
 # Decorative glyphs: "auto" (default), "ascii" or "unicode". Auto picks ASCII
 # when the locale is not UTF-8 (LC_ALL > LC_CTYPE > LANG) or TERM=dumb, and
-# Unicode otherwise. `EIX_GLYPHS=ascii|unicode` overrides this key.
+# Unicode otherwise. `EIKASIA_GLYPHS=ascii|unicode` overrides this key.
 # glyphs = "auto"
 
 # A CJK font renders east-asian-ambiguous characters (─ ● ▸) double-wide.
@@ -756,7 +756,7 @@ max_utterance_ms = 60000  # default: 60000. Hard cap on one utterance
 [voice.local]
 engine = ""               # default: "". Empty picks from the installed models
 threads = 0               # default: 0. Decoder threads; 0 keeps the engine default
-# command, model_dir, args are unset by default: eix finds the helper, picks
+# command, model_dir, args are unset by default: eikasia finds the helper, picks
 # the model and derives the arguments. See docs/voice-setup.md.
 
 # One extra pass over a finished dictation by a chat model; it never summarises.
@@ -774,7 +774,7 @@ provider = "deepgram"     # default: "deepgram". deepgram | openai | transcribe 
 # gateway without one answers 404 on /v1/listen and 502 on the realtime socket.
 # Where only one-shot transcription is routed, use provider = "transcribe".
 # model, endpoint, credential follow the provider unless set; keys live in
-# `eix auth`, not here.
+# `e auth`, not here.
 
 # --- MCP --------------------------------------------------------------------
 # Servers are off by default: enabling one lets a third-party process run

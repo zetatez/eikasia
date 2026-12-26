@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { EixError } from "../../../clients/ts/src/index.ts";
+import { EikasiaError } from "../../../clients/ts/src/index.ts";
 import { WebLoginError } from "../api/web";
 import { LoginPage } from "../auth/LoginPage";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
@@ -8,7 +8,7 @@ import { RuntimeTestProvider, makeRuntime } from "./helpers";
 describe("LoginPage", () => {
   it("shows the friendly incorrect-password error for invalid_credentials", async () => {
     const login = vi.fn(async () => {
-      throw new EixError("invalid web password", 401, "invalid_credentials");
+      throw new EikasiaError("invalid web password", 401, "invalid_credentials");
     });
     render(
       <RuntimeTestProvider runtime={makeRuntime({ login })}>

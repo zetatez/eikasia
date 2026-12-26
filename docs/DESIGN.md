@@ -1,9 +1,9 @@
-# eix — AI Agent 交互设计
+# eikasia — AI Agent 交互设计
 
 > 状态：v0.4（2026-11-06）
 > 定位：面向 vim / dwm / Arch 工作流的 coding agent；本文件是交互与技术契约，随实现修订。
-> 名字：`eix`，取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
-> v0.2 变更：命名统一为 `eix`（`g:eix_prompt` / `:Eix` / `eix pick`）；补充实测的 redraw/linegrid 契约；修正 `<leader>ac` 键位冲突；加入实现状态快照。
+> 名字：`e`，取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
+> v0.2 变更：命名统一为 `e`（`g:eikasia_prompt` / `:Eikasia` / `e pick`）；补充实测的 redraw/linegrid 契约；修正 `<leader>ac` 键位冲突；加入实现状态快照。
 > v0.3 变更：README 收敛为项目级介绍；TUI 完整键位、工具/沙箱参考、扩展系统、HTTP/远程 attach 与实现清单合并为 §19–§20。
 > v0.4 变更：键位、键位文案与配置模板统一到 §7 / §19.1 的单一来源；§16 的四个实现快照压缩为阶段结论表加设计转向；
 > §20 只保留结论并链到细节章节。
@@ -32,7 +32,7 @@
 20. [实现状态](#20-实现状态)
 
 > 阅读顺序：§1–§15 是设计与约束，§16 是里程碑与设计转向记录，§19 是操作 / 配置参考，
-> §20 是当前实现清单与已知限制。三者冲突时以代码和 `crates/eix-core/src/protocol.rs` 为准。
+> §20 是当前实现清单与已知限制。三者冲突时以代码和 `crates/eikasia-core/src/protocol.rs` 为准。
 
 ## 1. 目标与非目标
 
@@ -158,7 +158,7 @@ running 为逐帧旋转的 opencode
 - **诚实性约束**：事件日志不能重放工作区。rewind 是**尽力而为**：返回
   `RewindResult { restored, snapshots, files_restored, files_removed, files_missing, warnings }`，
   `restored = false` 表示有快照恢复失败或文件缺失；被保留策略 prune 的旧快照、快照上限之外的大文件、
-  以及 eix 之外的改动都无法察觉，`warnings` 里逐条说明，绝不假装成功。
+  以及 eikasia 之外的改动都无法察觉，`warnings` 里逐条说明，绝不假装成功。
 - busy 的 session 拒绝 rewind（`session_busy`）。
 - **turn 级 revert**：`session.revert {session_id, at_seq}` 删除 `at_seq` 这一条提问及其回复，
   并只撤销该 turn 引入的文件改动；该 turn 不必是最后一条，后续 turn 及其文件改动全部保留。
@@ -169,29 +169,29 @@ running 为逐帧旋转的 opencode
   写文件前先抓整个工作区快照并记录 undo round，`/redo` 可恢复。旧 turn 的快照被 prune 后无法 revert。
 - `/revert` 打开可搜索的用户输入历史 picker，选中某条后先确认，再调用 `session.revert`。
   包含 commit 的 turn 默认拒绝回退文件（`commit_in_window`），显式 `allow_commit_window` 才只删
-  对话、不动文件；eix 永不改写历史。
+  对话、不动文件；eikasia 永不改写历史。
 - 已实现（2026-10-18）：`session.fork` 仅复制历史，`session.rewind` 组合 fork + 快照回滚；
-  CLI `eix rewind [--session ID] [--at SEQ] [--name NAME]` 走 rewind，`F` / `f` 仍是纯 fork。
+  CLI `e rewind [--session ID] [--at SEQ] [--name NAME]` 走 rewind，`F` / `f` 仍是纯 fork。
   fork 默认共享源工作区；只有显式 `worktree: true` / `--worktree` 才同时起 worktree（见下）。
 
 ### 4.6 worktree
 
-- 默认绑定 cwd 并共享当前工作区。`eix new --worktree` 新建隔离 session；TUI 的
+- 默认绑定 cwd 并共享当前工作区。`e new --worktree` 新建隔离 session；TUI 的
   `<Space>n` 在当前 session 有 worktree 时于同一 worktree 新建 session（新 session 只共享
   目录，不持有 worktree 标记），否则共享其 cwd，不创建新 worktree；`/new-worktree` /
   `<Space>W` 则把**当前 session** 移入
   `.worktrees/<slug>`，已有 worktree 时只提示、不重复创建。
   worktree 从**执行命令时 cwd 所在的分支**拉出，而不是固定从 `master`；`worktree.base`
-  或 per-repo `base` 显式设置时覆盖。**eix 从不自动创建或切换分支**：没有 `worktree.auto`，
+  或 per-repo `base` 显式设置时覆盖。**eikasia 从不自动创建或切换分支**：没有 `worktree.auto`，
   首条 prompt 不会触发创建，`--shared` / 不传 `worktree` 始终共享工作区。
 - repo 内 fork 默认共享源工作区；只有显式 `worktree: true` / `--worktree` 才建 worktree；
-  `eix fork --shared` / `session.fork worktree=false` 显式共享。
+  `e fork --shared` / `session.fork worktree=false` 显式共享。
 - worktree 与 session 生命周期解耦：session 归档不自动删除 worktree，需显式确认。
-- 已实现（2026-10-18）：`eixd/src/worktree.rs` shell out 给 git，`git worktree add -b eix/<slug> .worktrees/<slug>`；
+- 已实现（2026-10-18）：`eikasiad/src/worktree.rs` shell out 给 git，`git worktree add -b eikasia/<slug> .worktrees/<slug>`；
   main repo 用 `git rev-parse --git-common-dir` 解析并 canonicalize（支持 subdir 和 linked worktree），
   `.worktrees` 已在快照排除表里；创建时也会写入 `.git/info/exclude`，避免未提交
   `.gitignore` 的仓库把 worktree 目录显示成 untracked 并卡住合并。删除走
-  `eix worktree remove SESSION [--force]`（`session.worktree.remove`）：
+  `e worktree remove SESSION [--force]`（`session.worktree.remove`）：
   先算出主仓库，`git worktree remove [--force]`，成功后把 session cwd 重置回仓库根并清空 worktree 字段；
   工作区有未提交改动时 git 会拒绝，除非显式 `--force`（dirty 删除返回 `removed:false` 并给出提示）。
 
@@ -199,10 +199,10 @@ running 为逐帧旋转的 opencode
 
 - session 的 `pending → ready → syncing → rebasing → testing → merging → merged` 状态存在
   `session_integrations` 表；`retrying` 带 `next_retry_at` 和指数退避，不设硬 blocked。
-- `eix ready`（`session.ready`）检查：无 turn、worktree 干净；默认
+- `e ready`（`session.ready`）检查：无 turn、worktree 干净；默认
   `auto_commit = true` 会先提交 dirty worktree（设为 false 则要求先手动提交）。如果存在
-  残留 rebase，用户侧 `ready` 会先把冲突/暂存内容备份到 `.git/eix/recovery/`、创建
-  `refs/eix/recovery/<stamp>`，再 abort 并继续；agent turn 内调用 `ready` 且仍有冲突或
+  残留 rebase，用户侧 `ready` 会先把冲突/暂存内容备份到 `.git/eikasia/recovery/`、创建
+  `refs/eikasia/recovery/<stamp>`，再 abort 并继续；agent turn 内调用 `ready` 且仍有冲突或
   暂存修改时则返回明确错误，要求先 `rebase --continue` 或 `rebase --abort`，避免误丢
   正在解决的冲突。agent turn 内也可以用无审批的 `ready` 工具提前置为 ready，队列会等
   turn 结束。
@@ -220,22 +220,22 @@ running 为逐帧旋转的 opencode
   后合并者会 rebase 到包含前者的新 feature HEAD。
 - 队列里程碑写为 `integration` 事件（queued / syncing / rebasing / testing / merging /
   merged / retrying / repairing），包含实际执行的 git / 测试命令和输出尾部；transcript
-  和 `eix log` 可见，不进入 provider 的 chat context。
+  和 `e log` 可见，不进入 provider 的 chat context。
 - rebase 冲突、测试失败、无测试命令、dirty base 或 merge 失败把错误注入 session
-  （`repairing`），agent 在 worktree 内解决、跑测试、再次 `eix ready`，需要人工决定时可用
+  （`repairing`），agent 在 worktree 内解决、跑测试、再次 `e ready`，需要人工决定时可用
   `request_user_input`。失败发生在 agent 当前 turn 尚未结束时先标记 `repair pending`，等 turn 结束后
   再注入。`conflict_repair=false` 时只重试并通知。
 - 连续失败达到 `notify_after` 发 `integration.attention`；`pause_after>0` 时暂停等待
   `integration.continue`；同一错误连续 3 次也会自动暂停，避免重复无效重试。
 - 残留 rebase 是 recoverable 状态，而不是硬 blocked：`ready`、队列尝试、repair watchdog
-  和 daemon 重启都会先备份（patch、变更文件副本、`refs/eix/recovery/<stamp>`）再 abort；
+  和 daemon 重启都会先备份（patch、变更文件副本、`refs/eikasia/recovery/<stamp>`）再 abort；
   `conflict_repair=false` 的冲突重试同样先清理 rebase。daemon 重启时把遗留的 active 行
   恢复成 `retrying`，避免队列永久卡住。
 
 ## 5. 输入层：自研 Vim 风格编辑器
 
-这是交互的核心。输入框**不启动子进程、不加载用户 Neovim 配置**，而是 `eix-tui` 内的
-一个模态编辑器（`crates/eix-tui/src/tui/editor.rs`），按键直接改本地 buffer。只实现写
+这是交互的核心。输入框**不启动子进程、不加载用户 Neovim 配置**，而是 `eikasia-tui` 内的
+一个模态编辑器（`crates/eikasia-tui/src/tui/editor.rs`），按键直接改本地 buffer。只实现写
 prompt 需要的常用 vim 子集，换取零启动成本与零按键往返。
 
 ### 5.1 模式与按键
@@ -300,7 +300,7 @@ prompt 需要的常用 vim 子集，换取零启动成本与零按键往返。
 │                                                           │
 │                                                           │
 ╰───────────────────────────────────────────────────────────╯
- N · Build · ○ · deepseek-v4.1-flash · deepseek · medium     ~/git/eix · master
+ N · Build · ○ · deepseek-v4.1-flash · deepseek · medium     ~/git/eikasia · master
 ```
 
 - 默认 3 行内容 + 上下边框（共 5 行）；短终端优先让给转录区；长草稿最多到 10 行内容
@@ -334,14 +334,14 @@ prompt 需要的常用 vim 子集，换取零启动成本与零按键往返。
 
 ### 5.4 Neovim 插件（外部实现）
 
-eix 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Neovim 插件是普通 daemon client：
+eikasia 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Neovim 插件是普通 daemon client：
 通过 Unix socket（或 TCP + token）说同一套换行 JSON-RPC，自己决定怎么渲染和交互。
 
 - 协议、常用请求/通知、重连补洞和最小 Lua 传输层见 [`docs/nvim.md`](nvim.md)。
 - 插件用 `session.subscribe` 只订阅自己的 session，用 `session.events` 补历史，用
   `message.delta` 做流式刷新；`stream.lagged` 表示需要补拉。
 - 每个 nvim 进程是独立 client，共享同一 daemon；daemon 串行化同一 session 的 turn，忙时拒绝。
-- eix 仓库不再包含 `eix nvim` 命令或内嵌 Lua 前端；是否发布独立插件由插件作者决定。
+- eikasia 仓库不再包含 `e nvim` 命令或内嵌 Lua 前端；是否发布独立插件由插件作者决定。
 
 ## 6. 布局与焦点
 
@@ -483,7 +483,7 @@ eix 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Neovim
     grep 的预览直接使用匹配行（含 `path:line`），查询防抖后由 daemon 做大小写不敏感的字面量搜索。
   - 入口：`<Space>o`（sessions，已打开则聚焦，否则开新 pane）、`<Space>h`（timeline）、
     `<Space>f`（files）、`<Space>s`（grep，文件内容）、`Ctrl-P`（commands，命令面板；转录区、输入框
-    normal 与 insert 模式都可用）、prompt 内 `@`（files）、`/grep [query]`、`Eix pick` 经独立前端选择；
+    normal 与 insert 模式都可用）、prompt 内 `@`（files）、`/grep [query]`、`Eikasia pick` 经独立前端选择；
     git 变更窗口走 `<C-g>`；worktrees / branches picker 没有斜杠命令和默认按键，需要时把
     `git` action 绑到某个键。
   - provider 由 daemon 的 `picker.query {kind}` 提供：`files`（workspace 相对路径）、`images`
@@ -515,7 +515,7 @@ eix 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Neovim
   设置 `default = true`，表名即模型选择前缀。`model.list` 并发拉取每个 provider 的
   `GET /models`，失败只降级为该 provider 的 warning，默认 provider 的 model /
   `[[models]]` 始终保留。健康结果缓存 5 分钟，有失败时 30 秒后重试，`/reload` 清空缓存。
-- 已补（2026-10-28）：`/model global [id]` 与 `eix model use` 设置 **daemon 运行时默认模型**
+- 已补（2026-10-28）：`/model global [id]` 与 `e model use` 设置 **daemon 运行时默认模型**
   （不写回配置），`/model global default` 恢复；原来的 `/model` 仍只 pin 当前 session。
   `model.list` 附带 `default_model` 和每个 provider 的认证来源，前端能在发请求前解释
   “缺少凭据”。
@@ -586,7 +586,7 @@ Ctrl-J/K or j/k select · Enter confirm · 1-9 jump · y/n · x abort
 - `r`：输入拒绝理由，随 `approval.respond` 记录并回传给模型。
 - 风险级别：`exec_command` → `[shell]`，`apply_patch` → `[workspace-write]`，
   `spawn_agent` → `[agent]`，只读工具 → `[read]`。
-- `Space a` 打开跨 session 审批 inbox；`eix approvals [--json]` 是无头等价物。
+- `Space a` 打开跨 session 审批 inbox；`e approvals [--json]` 是无头等价物。
 
 全量 diff 视图（`d`）：
 
@@ -611,7 +611,7 @@ daemon 追加 `input_required` 事件、广播 `input.required`、把 session �
 - 协议：`input.respond {session_id, input_id?, answers: {<question id>: [value]}}`；
   空 `input_id` 表示当前请求，缺答或有未知 id 时返回 `accepted: false` 并保持等待。
   旧的 `option_index`（0 基）仍被接受，只映射到第一个问题。
-  `eix answer <id>=<value>...` 是无头等价物；单问题请求也可用 `eix answer N`。
+  `e answer <id>=<value>...` 是无头等价物；单问题请求也可用 `e answer N`。
 - ACP 没有 tab：按问题顺序逐个发 `session/request_permission`，收齐后一次
   `input.respond`；任一问题取消则取消整个 turn。
 - 子 agent 不能提问（没有 UI，会阻塞父 turn）。
@@ -651,7 +651,7 @@ daemon 追加 `input_required` 事件、广播 `input.required`、把 session �
      显式 `ask` 规则。
    - Agent 不再叠加能力：`AgentSpec` 只有 prompt / model / role，execution capability 只由
      session mode 决定。
-2. **风险分析**：`eix-core/src/risk.rs` 对具体调用分类：`Read` / `SecretRead` / `WriteLocal` /
+2. **风险分析**：`eikasia-core/src/risk.rs` 对具体调用分类：`Read` / `SecretRead` / `WriteLocal` /
    `WriteExternal` / `ExecSafe` / `ExecUnknown` / `ExecSandboxed` / `Destructive` / `Network` /
    `GitPublish` / `GitRewrite` / `McpWrite` / `Privilege` / `SecretExfil`，并给出 low/medium/
    high/critical。shell tokenizer 拆 segment、重定向、wrapper 和嵌套 shell；只读路径、secret
@@ -678,7 +678,7 @@ daemon 追加 `input_required` 事件、广播 `input.required`、把 session �
    "off"` 只决定在哪执行：构建命令默认 sandbox；bwrap 不可用时 auto 降级为强制审批，
    required 直接阻断。
 
-项目层 `.eix/config.toml` 只能收紧：`sandbox = "off"`、
+项目层 `.eikasia/config.toml` 只能收紧：`sandbox = "off"`、
 `sandbox_network = true`、`external_directory`、`network_allow`、额外
 sandbox 只读/可写路径会被忽略；项目 `allow` / `sandbox` 规则降级为 `ask`；
 `snapshots = false` 被忽略。
@@ -699,7 +699,7 @@ sandbox 只读/可写路径会被忽略；项目 `allow` / `sandbox` 规则降�
 ## 10. 自动上下文管理
 
 context ledger 是 daemon 内部机制，不提供用户命令或全屏编辑界面；它按 sector 分组。
-预算由 `BudgetPlan::for_budget`（`crates/eix-core/src/context.rs`）从预算推出，按 128k–1M
+预算由 `BudgetPlan::for_budget`（`crates/eikasia-core/src/context.rs`）从预算推出，按 128k–1M
 分档，而不是一组写死的百分比：固定 sector 用绝对 token 上限（系统提示、AGENTS.md、目录列表
 不会因为模型变大而变长），history 固定 30%，tools 拿剩下的空间：
 
@@ -719,8 +719,8 @@ workspace 8192（0.8%）、environment 4096（0.4%）、memory 16384（1.7%）�
 workspace 1744、environment 872、memory 4096、history 33484、tools 59132。
 
 system 一行是唯一的例外：系统提示**从不截断**。它描述 agent 的工作契约，静默截短会丢掉其中
-一部分而模型无从得知。超过该档位时由 `eix doctor` 报出实际 token 与阈值，提示词仍完整发送。
-上限对齐同行的实际体积：codex 主提示约 5.4–6k token，opencode 各变体 0.6–2.2k；eix 自身
+一部分而模型无从得知。超过该档位时由 `e doctor` 报出实际 token 与阈值，提示词仍完整发送。
+上限对齐同行的实际体积：codex 主提示约 5.4–6k token，opencode 各变体 0.6–2.2k；eikasia 自身
 基座加 directives 加 25 个技能的目录实测约 3.5k。
 
 - 请求布局固定为“稳定前缀 → 历史 → 易变后缀”：system、instructions（含 `<available_skills>`，
@@ -788,7 +788,7 @@ system 一行是唯一的例外：系统提示**从不截断**。它描述 agent
 - `persistent_mode = true` 时追加 codex 的 Proactivity：无新用户消息只做直接支持已完成工作的
   follow-up，先确定范围、目标结果、证据和停止条件；记录目标、最后状态、停止条件和下次检查；
   优先等待机制，否则 1-3 分钟起步并退避，保留用户指定的节奏；需要新授权的外部动作先征求同意。
-  默认关闭，因为 eix 的普通 turn 结束即结束。
+  默认关闭，因为 eikasia 的普通 turn 结束即结束。
 - review 仍默认输出人类可读的 findings-first；需要 CI/机器可读时，内置 `review` skill 要求只输出
   一个 JSON 对象（findings / confidence_score / priority / code_location /
   overall_correctness / overall_confidence_score），并按位置与缺陷去重。
@@ -901,8 +901,8 @@ TCP client 的首个请求必须是 `auth {token}`，通过前不返回数据/�
 `POST /rpc`（Bearer token，单请求单响应）、`GET /events`（SSE，Bearer token，可用
 `?session_id=` 重复/逗号分隔过滤，无 session 的全局 notification 仍送达）。HTTP 与 TCP 共用
 `server.token`（配置了 HTTP/TCP 就必须非空），body 上限 8 MB；所有响应和错误带 CORS 头，
-`OPTIONS` 预检免认证。SSE 直接订阅 `bus`，因此与 Unix/TCP 的广播语义一致；`eix-sdk` 提供
-类型化 Rust client 和 notification stream。Unix 连接视为已认证。CLI/TUI 用 `--tcp` / `--token`（或 `EIX_TCP` / `EIX_TCP_TOKEN`）选择端点；
+`OPTIONS` 预检免认证。SSE 直接订阅 `bus`，因此与 Unix/TCP 的广播语义一致；`eikasia-sdk` 提供
+类型化 Rust client 和 notification stream。Unix 连接视为已认证。CLI/TUI 用 `--tcp` / `--token`（或 `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN`）选择端点；
 TCP/HTTP 端点不会自动拉起本地 daemon。
 
 ## 12. 持久化
@@ -923,7 +923,7 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 - dwmblocks：`agent status --json` 输出 `{running, approval, error}`。
 - 仅在状态跃迁时通知；当前聚焦 session 不通知；冷却时间可配。
 - 外部命令：daemon 在 attention 时以 `sh -c` 执行 `[notifications] command`，并传入
-  `EIX_SESSION_ID` / `EIX_SESSION_NAME` / `EIX_SESSION_CWD` / `EIX_STATUS`；同一 session 在
+  `EIKASIA_SESSION_ID` / `EIKASIA_SESSION_NAME` / `EIKASIA_SESSION_CWD` / `EIKASIA_STATUS`；同一 session 在
   `cooldown_secs` 内不重复触发，TUI 内提醒只显示在右上角浮动通知（`bell = true` 可加响铃）。
 
 ## 14. 安全
@@ -963,7 +963,7 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 **设计转向**
 
 - **2026-10-18 前端形态**：放弃把 Neovim 嵌成前端，改为内置 TUI（自研 Vim 模态输入框，按键
-  零往返）加外部 Neovim 插件走 JSON-RPC；`eix nvim`、内嵌 Lua 前端与 headless e2e 已于
+  零往返）加外部 Neovim 插件走 JSON-RPC；`e nvim`、内嵌 Lua 前端与 headless e2e 已于
   2026-10-27 移除，daemon 保留 `session.subscribe` / `session.events`，见 §5.4。
 - **2026-10-18 布局**：移除左侧常驻 session 栏，pane 占满 body；历史 session 只经浮动 picker
   打开。normal 模式的单键编辑命令全部留给编辑器，TUI 动作一律走 leader（默认 `Space`）。
@@ -1000,30 +1000,26 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 
 ## 18. 命名
 
-**项目名：`eix`**（读作 "eks"）
-
-- 出处：欧拉公式 `e^{ix} = cos x + i·sin x`。实数轴上的一点，乘上虚数单位 `i`，便落到复平面的单位圆上——**换一个维度看同一个东西**，正如在多个 session / 视角之间穿梭。
-- 双关：加泰罗尼亚语中 `eix` =「轴 / 轴线」。
-- 记号也顺：`e`（内核）、`i`（输入）、`x`（可执行文件）。
+**项目名：`eikasia`**
 
 **已知识别冲突**
 
-- Gentoo 有同名工具 `app-portage/eix`（portage 包搜索）。你在 Arch 下基本遇不到，领域也不相干；若哪天在意，可只用 `eix` 作项目名，二进制另起（或 daemon 用 `eixd` 区分）。
+- 若系统里已有同名工具，通常领域不相干；二进制用 `e`（TUI + CLI）和 `eikasiad`（daemon）区分。
 
 **命名约定**
 
-- 仓库 / crate 前缀：`eix-*` → `eix-core`、`eixd`、`eix-tui`。
-- 二进制：`eix`（TUI + CLI）、`eixd`（daemon，通常由 `eix` 自动拉起）。
-- 路径：配置统一 `~/.config/eix/`（macOS 同样；含 `skills/`、`commands/`、`agents/`）；数据在平台
-  data-local 目录下的 `eix/`（Linux 通常 `~/.local/share/eix/`，macOS
-  `~/Library/Application Support/eix/`）；socket 优先 `$XDG_RUNTIME_DIR/eix.sock`，没有 runtime
-  dir 时回退到平台 cache 目录的 `eix/eix.sock`（Linux 通常 `~/.cache/eix/eix.sock`，macOS
-  `~/Library/Caches/eix/eix.sock`）。
+- 仓库 / crate 前缀：`eikasia-*` → `eikasia-core`、`eikasiad`、`eikasia-tui`。
+- 二进制：`e`（TUI + CLI）、`eikasiad`（daemon，通常由 `e` 自动拉起）。
+- 路径：配置统一 `~/.config/eikasia/`（macOS 同样；含 `skills/`、`commands/`、`agents/`）；数据在平台
+  data-local 目录下的 `eikasia/`（Linux 通常 `~/.local/share/eikasia/`，macOS
+  `~/Library/Application Support/eikasia/`）；socket 优先 `$XDG_RUNTIME_DIR/eikasia.sock`，没有 runtime
+  dir 时回退到平台 cache 目录的 `eikasia/eikasia.sock`（Linux 通常 `~/.cache/eikasia/eikasia.sock`，macOS
+  `~/Library/Caches/eikasia/eikasia.sock`）。
 
 ## 19. 实现参考
 
 本节是从 README 合并过来的详细操作与实现参考，补充前文的设计决策；两者冲突时以代码和
-`crates/eix-core/src/protocol.rs` 为准。
+`crates/eikasia-core/src/protocol.rs` 为准。
 
 ### 19.1 prompt 命令与卡片键位
 
@@ -1128,7 +1124,7 @@ normal 模式下的 `:` 命令行接受同样的命令名（不带 `/`），并�
 | `/branch [name]` | 分叉当前 session 并把当前 pane 切到新分支（原 session 保留在 picker） |
 | `/rename <name>` | 重命名当前 session |
 | `/diff [staged]` | 打开 changed-files picker：搜索文件，右侧按 `vim -d` 风格左右分栏预览该文件的 diff（旧行在左、新行在右，两侧各自 syntax highlight；太窄时退回 unified 高亮），`Enter` 在可滚动 overlay 中打开；`staged` 只比较 index 与 HEAD；untracked 文件与截断以 notes 行提示 |
-| `/doctor` | 在 overlay 中显示 daemon socket / data / config、模型、沙箱、snapshot、规则和 session 数；按 paths / runtime / model / tools / context 分区并对齐，与 `eix doctor` 共用渲染 |
+| `/doctor` | 在 overlay 中显示 daemon socket / data / config、模型、沙箱、snapshot、规则和 session 数；按 paths / runtime / model / tools / context 分区并对齐，与 `e doctor` 共用渲染 |
 | `/goal [text\|done\|reopen\|clear]` | 设置一个跨轮持久化并注入上下文的 goal；`done` 后不再注入 |
 | `/loop <interval> <prompt>` | session 空闲时按间隔重复 prompt（`30s` / `10m` / `1h30m`）；`/loop stop` 清除 |
 | `/schedule <+duration\|HH:MM> <prompt>` | 在指定时间运行一次 prompt；`/schedule stop [id]` 清除 |
@@ -1138,8 +1134,8 @@ normal 模式下的 `:` 命令行接受同样的命令名（不带 `/`），并�
 | `/verify [scope]` | 内置 prompt：跑格式化、构建、测试并实际验证改动，要求给出证据 |
 | `/fork [name]` | 不带参数打开用户消息 picker，选中后 fork 到该消息之前（末行可选整段对话）；带名字时 fork 当前 session（默认共享工作区；显式 `--worktree` 才建 worktree） |
 | `/perm` | 弹窗搜索并选择执行模式：`chat` / `plan` / `build` / `auto` / `full`；也可直接 `/perm <mode>` |
-| `/exit` / `/q` | 保存草稿并退出整个 eix 客户端（不关闭 session pane；旧名 `/quit` 仍可用） |
-| `/close` | 保存草稿并关闭当前 session；如果它是最后一个 pane，同时退出 eix |
+| `/exit` / `/q` | 保存草稿并退出整个 eikasia 客户端（不关闭 session pane；旧名 `/quit` 仍可用） |
+| `/close` | 保存草稿并关闭当前 session；如果它是最后一个 pane，同时退出 eikasia |
 
 在 prompt 里以 `!` 开头（例如 `!cargo test`）会直接在当前 session 的 cwd 里执行 shell：走同样的
 沙箱；写命令先抓 tree snapshot，只读 session 只允许风险分析判为只读的命令。命令和输出以 tool
@@ -1157,7 +1153,7 @@ daemon 向模型暴露这些工具。下表的“默认审批”按默认配置�
 | `exec_command` | 在 cwd 内执行命令（默认 `$SHELL -lc`，可传 `shell` / `login: false` / `tty`）；`yield_time_ms` 提前让出输出，`timeout_ms` 是硬超时（到点 kill 进程组），`max_output_tokens` 限制输出；`sandbox_permissions` / `additional_permissions` 可临时放宽沙箱。读文件用 `cat` / `sed -n 'a,bp'` / `nl -ba` / `awk` / `rg -n` / `fd` / `ls`；输出截断时提示从第几行继续，二进制输出改报摘要 | 只读命令放行；构建在沙箱内放行；`require_escalated` 或额外权限强制询问；未知/破坏性命令询问或拒绝 |
 | `write_stdin` | 向仍在运行的 `exec_command` 会话写 stdin；空 `chars` 只轮询增量输出 | 轮询自动放行；写入随原命令审批结果 |
 | `view_image` | 读取工作区图片（png / jpg / jpeg / gif / webp / bmp，≤ 10 MiB），tool result 之后追加一条带图 user message | 自动放行 |
-| `use_skill` | 按名字加载内置或 `.eix/skills` 里的 Markdown skill 正文 | 自动放行 |
+| `use_skill` | 按名字加载内置或 `.eikasia/skills` 里的 Markdown skill 正文 | 自动放行 |
 | `update_plan` | 整表替换当前 session 的计划（`explanation?` + `plan[{step,status}]`，状态 pending / in_progress / completed，最多一个 in_progress） | 自动放行 |
 | `memory` | 读写当前仓库的跨 session 记忆（`add` / `replace`（可带 `old` 做唯一子串替换）/ `clear`）；sub-agent 的 `add` 只写 staging | 自动放行（只改 daemon 数据目录） |
 | `web_fetch` | 抓取 http(s) URL 并转成纯文本（HTML 去标签，约 100 KB 上限） | 默认放行（只读 GET）；配置 `network_allow` 后只放行命中域名 |
@@ -1251,9 +1247,9 @@ echo "$f"; done | sort | head` 可直接放行。
 并硬拒绝。URL 在审批卡片和审计事件里只保留 `?…` 之前的部分。占位符映射只在当前 provider
 进程内保存；本地事件日志和 TUI 仍显示原文，方便审阅。图片内容不做文本脱敏，敏感截图不要上传。
 
-`apply_patch` 会先生成 unified diff 和逐 hunk 预览，TUI 审批卡片、`eix chat` 和 `eix log`
+`apply_patch` 会先生成 unified diff 和逐 hunk 预览，TUI 审批卡片、`e chat` 和 `e log`
 都会显示；在 TUI 里用 `d` 全屏审阅可以按 hunk 选择应用，命令行用
-`eix approve --hunks 0,2`（不带参数或空选择 = 整文件）。策略由 `tools:` 配置控制：
+`e approve --hunks 0,2`（不带参数或空选择 = 整文件）。策略由 `tools:` 配置控制：
 
 ```toml
 [tools]
@@ -1265,7 +1261,7 @@ sandbox_network = true       # false: no outbound connectivity in the jail
 sandbox_read_paths = ["~/.cargo", "~/.rustup", "~/.cache", "~/.npm"]
 sandbox_writable_roots = []
 snapshots = true
-external_directory = ["/tmp/eix-shared", "~/.cache/eix/**"]
+external_directory = ["/tmp/eikasia-shared", "~/.cache/eikasia/**"]
 network_allow = ["docs.rs", "*.github.com"]
 ```
 
@@ -1309,10 +1305,10 @@ action = "allow"
   必须在沙箱内执行，bwrap 不可用时转为 `ask`（只有 `full` 会直接放行）。`action = "deny"` 最先
   扫描所有来源，哪怕更具体的规则是 `allow`。
 - 规则来源优先级为 `session > user > project > builtin`；具体度相同时越靠近当前 session 的
-  来源胜出。项目 `.eix/config.toml` 只能收紧：`sandbox = "off"`、
+  来源胜出。项目 `.eikasia/config.toml` 只能收紧：`sandbox = "off"`、
   `sandbox_network = true`、`external_directory`、`network_allow`、额外
   sandbox 路径会被忽略，`allow` / `sandbox` 规则会降级为 `ask`，并写入
-  `security_warnings`（`eix doctor` 可见）。
+  `security_warnings`（`e doctor` 可见）。
 - 审批卡片上的 `a`（`Always allow`）只在中低风险出现：session scope 只存在内存，user scope
   追加到用户配置；文件工具按路径、shell 按单段 argv 前缀、其它工具按精确参数收窄。`HIGH` /
   `CRITICAL` 不提供 Always，服务端也会拒绝把它升级成持久规则。
@@ -1326,7 +1322,7 @@ action = "allow"
 session workspace 可写；`sandbox_read_paths` 里的工具链缓存逐个只读挂载，整个 `$HOME`
 不再默认暴露。网络默认关闭；`sandbox_writable_roots` 可额外开放工作区外目录。
 `bwrap` 未安装时 `sandbox = "auto"` 会把需要沙箱的命令降级为强制审批，`required` 直接
-阻断，`off` 完全关闭沙箱。`eix doctor` 会显示规则数量、网络和 bwrap 状态。
+阻断，`off` 完全关闭沙箱。`e doctor` 会显示规则数量、网络和 bwrap 状态。
 
 `build` 对未命中规则的默认 `ask` 仍然询问；`auto` 先把这些调用过静态风险筛：低风险 ask
 直接询问，被风险分析器判为 `medium` / `high` 的才交给意图分类器，只有高置信度、与当前请求
@@ -1357,15 +1353,15 @@ daemon 仍保留 staging store，用于读取旧 pending 补丁并支持 `patch.
 - `exec_command`：复制整个 workspace（session 的 `cwd`），因为 shell 能改任何东西。
   `.git`、`target`、`node_modules`、`.venv`、`dist` 等派生目录不复制；单文件 > 8 MB、
   总量 > 200 MB、条目 > 5 万时跳过并计数；符号链接跳过。
-- 每次快照写一条 `snapshot` 事件（`eix log` 显示为 `snap> file before call_1 — 1 file(s),
+- 每次快照写一条 `snapshot` 事件（`e log` 显示为 `snap> file before call_1 — 1 file(s),
   0 skipped`），记录文件数、字节数和跳过数；抓取失败也会记 `ok = false`，并在工具输出里
   附一行 `[snapshot failed: ...]`。每个 session 保留最近 20 份，更早的自动清理。
 - 快照字节只存在 `snapshots/` 目录，事件日志只做索引。`Snapshotter::restore` 已接进
-  `session.rewind`：`eix rewind` 会按 `seq >= at` 倒序恢复快照并返回
+  `session.rewind`：`e rewind` 会按 `seq >= at` 倒序恢复快照并返回
   新 session。回滚是尽力而为的，恢复失败、缺失文件、被 prune 的旧快照都会在结果的
   `warnings` 里列出，`restored = false` 表示工作区没有完全回到切点。
 - 大仓库可以设 `tools.snapshots = false` 关掉；关闭后不再记录 `snapshot` 事件。
-  `eix doctor` 会显示当前开关。
+  `e doctor` 会显示当前开关。
 
 ### 19.3 Provider 自动重试
 
@@ -1389,14 +1385,14 @@ daemon 仍保留 staging store，用于读取旧 pending 补丁并支持 `patch.
 - 重试发生在当前工具轮次内部，不会把整轮对话重新跑一遍；已经进入上下文的事件不变。
 - 如果失败前已经向 TUI 流式输出了部分文本，daemon 会先发 `message.reset` 清掉这部分，
   再发 `turn.retrying` 显示“第几次重试/等待多久”；重试成功后不会重复显示旧内容。
-- 中止（`Esc` / `eix abort`）会立即打断退避等待；重试耗尽后才把 session 标为 error。
+- 中止（`Esc` / `e abort`）会立即打断退避等待；重试耗尽后才把 session 标为 error。
 - `/btw` 和自动摘要目前不参与这套 turn 级重试。
 
 ### 19.4 扩展系统
 
 #### 其他 agent 兼容
 
-默认只读取 eix 自己的 `.eix` / `~/.config/eix`。需要复用其他 agent 的资源时，在
+默认只读取 eikasia 自己的 `.eikasia` / `~/.config/eikasia`。需要复用其他 agent 的资源时，在
 `compations:` 中逐项打开：
 
 | 开关 | 读取内容 |
@@ -1407,19 +1403,19 @@ daemon 仍保留 staging store，用于读取旧 pending 补丁并支持 `patch.
 | `gemini_cli` | `~/.gemini` 与项目 `.gemini` 下的 skills、commands（TOML）、agents，以及 `GEMINI.md`；也读 `.agents/skills` |
 | `pi` | `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）与项目 `.pi` 下的 skills、prompts，以及 `AGENTS.md` / `CLAUDE.md`；也读 `.agents/skills` |
 
-- 同一目录下原生 `.eix` 资源优先；更靠近 cwd 的项目层覆盖外层。
-- 项目 `.eix/config.toml` 只能关闭兼容开关，不能开启；尝试开启会被忽略并写入 `security_warnings`。
+- 同一目录下原生 `.eikasia` 资源优先；更靠近 cwd 的项目层覆盖外层。
+- 项目 `.eikasia/config.toml` 只能关闭兼容开关，不能开启；尝试开启会被忽略并写入 `security_warnings`。
 - 只读取资源文件，不导入其他 agent 的 permissions、hooks、settings、provider 或 MCP 配置。
-- Gemini 的 `{{args}}` 会转换成 eix 的 `$ARGUMENTS`；其他 agent 的命名占位符只保证原样保留。
-- 兼容 agent 定义时只读取 Markdown 正文和 eix 支持的 frontmatter；Claude/Gemini 的工具列表不会被解释成 eix 权限。
+- Gemini 的 `{{args}}` 会转换成 eikasia 的 `$ARGUMENTS`；其他 agent 的命名占位符只保证原样保留。
+- 兼容 agent 定义时只读取 Markdown 正文和 eikasia 支持的 frontmatter；Claude/Gemini 的工具列表不会被解释成 eikasia 权限。
 
 #### Skills
 
-原生和兼容来源如下（越靠近项目越优先；同一目录下 `.eix` > `.opencode` > `.claude`）：
+原生和兼容来源如下（越靠近项目越优先；同一目录下 `.eikasia` > `.opencode` > `.claude`）：
 
 ```text
-~/.config/eix/skills/<name>/SKILL.md          # 始终加载
-<project>/.eix/skills/<name>/SKILL.md         # 始终加载
+~/.config/eikasia/skills/<name>/SKILL.md          # 始终加载
+<project>/.eikasia/skills/<name>/SKILL.md         # 始终加载
 
 ~/.claude/skills/<name>/SKILL.md              # claude_code
 <project>/.claude/skills/<name>/SKILL.md
@@ -1443,7 +1439,7 @@ skill；用户或项目里的同名 skill 会覆盖它们。frontmatter 支持 `
 
 `allowed-tools` 用逗号或空格分隔，支持 `*` / `?` 通配；加载该 skill 后，本 turn 内只允许
 这些工具（多个 skill 的允许列表取并集，`use_skill` 自身始终可用）。Claude 风格的工具名
-（`Read`、`Write`、`Edit`、`Bash`、`Grep`、`Glob`、`Task` 等）会映射到 eix 的对应工具。
+（`Read`、`Write`、`Edit`、`Bash`、`Grep`、`Glob`、`Task` 等）会映射到 eikasia 的对应工具。
 限制在下一轮 user prompt 时清空。TUI 里 `/skills` 打开带正文预览的 picker，选中后插入
 `@skill-name`（不再展开正文）；`/skills <name> [args]` 同样插入 `@name` 和额外参数。
 
@@ -1452,8 +1448,8 @@ skill；用户或项目里的同名 skill 会覆盖它们。frontmatter 支持 `
 原生命令与 agent 始终加载；外部来源由 `compations:` 控制：
 
 ```text
-~/.config/eix/commands/*.md           # 全局命令（旧 cmds/ 目录已不再读取）
-<project>/.eix/commands/*.md          # 项目命令（可嵌套，team/name.md → /team/name）
+~/.config/eikasia/commands/*.md           # 全局命令（旧 cmds/ 目录已不再读取）
+<project>/.eikasia/commands/*.md          # 项目命令（可嵌套，team/name.md → /team/name）
 
 ~/.config/opencode/commands/*.md     # opencode
 ~/.claude/commands/*.md              # claude_code
@@ -1466,8 +1462,8 @@ $PI_CODING_AGENT_DIR/prompts/*.md    # pi
 <project>/.gemini/commands/**/*.toml
 <project>/.pi/prompts/*.md
 
-~/.config/eix/agents/*.md            # 全局 agent
-<project>/.eix/agents/*.md           # 项目 agent
+~/.config/eikasia/agents/*.md            # 全局 agent
+<project>/.eikasia/agents/*.md           # 项目 agent
 ~/.claude/agents/*.md                # claude_code
 <project>/.claude/agents/*.md
 ~/.config/opencode/agents/*.md       # opencode
@@ -1479,7 +1475,7 @@ $PI_CODING_AGENT_DIR/prompts/*.md    # pi
 自定义命令在启动时自动加载一次；修改或新增命令文件后执行 `/reload` 重新加载，不会在每次
 打开命令菜单时扫描磁盘。
 
-命令本质上就是提示词模板：`~/.config/eix/commands/review.md` 会出现在 `/` 命令菜单里，输入
+命令本质上就是提示词模板：`~/.config/eikasia/commands/review.md` 会出现在 `/` 命令菜单里，输入
 `/review <args>` 即展开模板并发送到当前 session。frontmatter 支持 `description`、`agent`、`model`；正文是模板，支持
 `$ARGUMENTS`（全部参数）和 `$1`..`$9`（最高位占位符吃掉剩余参数）。没有占位符时参数
 追加到末尾。例：
@@ -1501,7 +1497,7 @@ subagent-capable agent（模型会在 system prompt 里看到列表）。
 
 #### 图片附件
 
-`eix send --image shot.png "这个报错怎么修"`、TUI 里 `/image shot.png`，或直接把文件拖进
+`e send --image shot.png "这个报错怎么修"`、TUI 里 `/image shot.png`，或直接把文件拖进
 终端 / 粘贴路径后再发送。路径可以是相对/绝对路径、带引号或多个文件，也可以是
 `file://` URI；TUI 只在所有 token 都是存在的图片时才接管粘贴，否则按普通文本处理。
 
@@ -1565,7 +1561,7 @@ resource 只报告 MIME 和大小，不会把 base64 塞进上下文。server �
 
 #### 插件（out-of-process）
 
-插件是独立子进程，不是 Rust `dylib`，因此崩溃或死循环不会拖垮 daemon。`eixd` 通过
+插件是独立子进程，不是 Rust `dylib`，因此崩溃或死循环不会拖垮 daemon。`eikasiad` 通过
 stdin/stdout 的 newline-delimited JSON-RPC 2.0 与插件通信，协议版本是独立的
 `PLUGIN_API_VERSION = 1`。每个 `[plugins.<name>]` 条目最多启动一个 server 进程；
 只有 `[[contributes.commands]]` 的声明式包不启动进程。
@@ -1573,11 +1569,11 @@ stdin/stdout 的 newline-delimited JSON-RPC 2.0 与插件通信，协议版本�
 ```toml
 [plugins.echo]
 enabled = true
-manifest = "examples/plugins/echo/eix-plugin.toml"
+manifest = "examples/plugins/echo/eikasia-plugin.toml"
 timeout_secs = 30
 ```
 
-`manifest` 指向 `eix-plugin.toml`，其中声明 `schema = 1`、`name`、`version`、
+`manifest` 指向 `eikasia-plugin.toml`，其中声明 `schema = 1`、`name`、`version`、
 `api_version = 1`、`capabilities`、`[components.server]` 入口和可选的声明式命令。
 也可以直接写 `command` / `args` 跳过 manifest。manifest 的 capability 是“申请”，
 配置里的 `capabilities` 是“授权”；配置可以收窄，不能扩大 manifest 的申请。没有
@@ -1633,7 +1629,7 @@ manifest 且未写 `capabilities` 时默认只授予 `tools` + `commands`。`sch
 
 ```toml
 [server]
-http = "127.0.0.1:7778"   # 或用 EIX_HTTP
+http = "127.0.0.1:7778"   # 或用 EIKASIA_HTTP
 token = "..."             # 与 TCP 共用；开 http 时必填
 ```
 
@@ -1643,8 +1639,8 @@ token = "..."             # 与 TCP 共用；开 http 时必填
 - `GET /stats`：daemon 统计（version / uptime / sessions / events / db_bytes / blob 数量与
   大小 / skills / MCP server 数 / 默认模型），需要认证。
 - `POST /rpc`：body 是一个 JSON-RPC 请求，返回一个 JSON 响应；认证头为
-  `Authorization: Bearer <token>` 或 `X-Eix-Token: <token>`。
-- `POST /pair`：无需认证，body `{"code":"...","name":"..."}`，把 `eix pair` 生成的一次性配对码
+  `Authorization: Bearer <token>` 或 `X-Eikasia-Token: <token>`。
+- `POST /pair`：无需认证，body `{"code":"...","name":"..."}`，把 `e pair` 生成的一次性配对码
   兑换成持久客户端 token（响应 `{"token":"...","client":{...}}`）。code 忽略大小写和连字符，
   5 分钟有效且只能用一次；daemon 只存 token 的 SHA-256。60 秒窗口内 20 次失败返回 429，
   其余无效/过期 code 返回 401。
@@ -1659,11 +1655,11 @@ token = "..."             # 与 TCP 共用；开 http 时必填
 静态 `server.token` 仍是给脚本/服务端用的共享凭证；交互式客户端走配对更安全：
 
 ```sh
-eix pair --name laptop        # 打印 1a2b-3c4d-... 和到期时间
+e pair --name laptop        # 打印 1a2b-3c4d-... 和到期时间
 curl -s localhost:7778/pair -H 'content-type: application/json' \
   -d '{"code":"1A2B3C4D5E6F7A8B"}'
-eix pair list                 # id / name / created / last used / status
-eix pair revoke <id>          # 立即生效（HTTP 与 TCP 认证都查同一张表）
+e pair list                 # id / name / created / last used / status
+e pair revoke <id>          # 立即生效（HTTP 与 TCP 认证都查同一张表）
 ```
 
 `pair.create` / `pair.list` / `pair.revoke` 只能通过本地 Unix socket 调用；已配对客户端不能
@@ -1674,21 +1670,21 @@ eix pair revoke <id>          # 立即生效（HTTP 与 TCP 认证都查同一�
 
 ```sh
 curl -s localhost:7778/health
-curl -s localhost:7778/stats -H "Authorization: Bearer $EIX_TOKEN"
-curl -s localhost:7778/rpc -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s localhost:7778/stats -H "Authorization: Bearer $EIKASIA_TOKEN"
+curl -s localhost:7778/rpc -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"method":"session.list","params":{}}'
 curl -N "localhost:7778/events?session_id=$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
-Rust 项目可以直接依赖 `crates/eix-sdk`（`eix-sdk`），它封装了 health/stats/session.create/
+Rust 项目可以直接依赖 `crates/eikasia-sdk`（`eikasia-sdk`），它封装了 health/stats/session.create/
 prompt.submit/cancel/approval.respond，并把 `/events` 变成 `Stream<Item = Notification>`：
 
 ```rust
 use futures_util::StreamExt;
 
-let client = eix_sdk::Client::new("http://127.0.0.1:7778", std::env::var("EIX_TOKEN")?);
+let client = eikasia_sdk::Client::new("http://127.0.0.1:7778", std::env::var("EIKASIA_TOKEN")?);
 let stats = client.stats().await?;
 let mut events = client.events(&[session_id.as_str()]).await?;
 while let Some(notification) = events.next().await {
@@ -1703,9 +1699,9 @@ TypeScript / 浏览器侧使用 `clients/ts`（无依赖，`fetch` + 自己解�
 `promptStream` 先订阅 `/events` 再提交 prompt，避免漏掉开头的 delta；`events()` 是
 `AsyncGenerator<Notification>`，可直接配合 `for await`。
 
-浏览器 Web 客户端由 `[server] web_password` + `web_dir` 启用：`eixd` 从 `web_dir` 提供静态
+浏览器 Web 客户端由 `[server] web_password` + `web_dir` 启用：`eikasiad` 从 `web_dir` 提供静态
 SPA，`/web/login` 用独立 owner 密码换取 HttpOnly cookie，`/rpc`、`/api/v1/*`、`/events` 接受
-cookie + CSRF（`X-Eix-Web: 1`）鉴权；Web cookie 等价于 owner，不受 `remote_full` 限制。完整
+cookie + CSRF（`X-Eikasia-Web: 1`）鉴权；Web cookie 等价于 owner，不受 `remote_full` 限制。完整
 配置、反向代理、CSRF/Origin 规则与前端布局见 [`docs/DESIGN-web.md`](./DESIGN-web.md)；HTTP
 路由见 [`docs/http-api.md`](./http-api.md#8-browser-web-client)。
 
@@ -1713,8 +1709,8 @@ cookie + CSRF（`X-Eix-Web: 1`）鉴权；Web cookie 等价于 owner，不受 `r
 
 ```toml
 [server]
-tcp = "127.0.0.1:7777"    # 或用 EIX_TCP
-http = "127.0.0.1:7778"   # 可选；或用 EIX_HTTP
+tcp = "127.0.0.1:7777"    # 或用 EIKASIA_TCP
+http = "127.0.0.1:7778"   # 可选；或用 EIKASIA_HTTP
 token = "..."             # 打开 tcp/http 时必填，非空
 ```
 
@@ -1724,18 +1720,18 @@ token = "..."             # 打开 tcp/http 时必填，非空
 比较不会在第一个不同字节短路。Unix socket 仍然不需要 auth。
 
 ```sh
-eix --tcp 127.0.0.1:7777 --token "$EIX_TOKEN" ls
-eix --tcp 127.0.0.1:7777 --token "$EIX_TOKEN" tui
+e --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" ls
+e --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" tui
 ```
 
-CLI/TUI 的 `--tcp`（或 `EIX_TCP`）会改用 TCP，`--token`（`EIX_TCP_TOKEN`）带上凭证；
-TCP 端点是远端，`eix` 不会尝试在本地拉起 daemon。Unix 连接默认收到所有 session 的广播；
+CLI/TUI 的 `--tcp`（或 `EIKASIA_TCP`）会改用 TCP，`--token`（`EIKASIA_TCP_TOKEN`）带上凭证；
+TCP 端点是远端，`e` 不会尝试在本地拉起 daemon。Unix 连接默认收到所有 session 的广播；
 任何连接（含认证后的 TCP）都可以用 `session.subscribe {session_ids}` 把广播收窄到指定
 session（`null` 恢复全部）；外部 client attach 后应只订阅自己打开的 session。
 
 ### 19.6 Neovim 插件集成
 
-eix 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，通过 Unix socket（或 TCP + token）
+eikasia 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，通过 Unix socket（或 TCP + token）
 使用同一套换行 JSON-RPC；buffer、窗口、键位和 picker 都由插件自己实现。
 
 - 传输、认证、消息格式、常用请求/通知和最小 Lua 传输层见 [`docs/nvim.md`](nvim.md)。
@@ -1746,7 +1742,7 @@ eix 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，通�
 
 ### 19.7 Agent Client Protocol（ACP）
 
-`eix acp` 在 stdio 上实现 ACP v1，编辑器（Zed 等）把它当普通 agent 子进程启动。适配器只做协议
+`e acp` 在 stdio 上实现 ACP v1，编辑器（Zed 等）把它当普通 agent 子进程启动。适配器只做协议
 翻译，session、事件日志、worktree、MCP 和审批仍由 daemon 持有，避免把编辑器状态塞进 daemon：
 
 - session：`session/new` 用 `session.create`（`worktree:false`，cwd 来自客户端），`session/load` 用
@@ -1778,8 +1774,8 @@ eix 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，通�
 `models[]` 并过滤不支持 `generateContent` 的条目。目录失败只产生 warning。
 
 **凭据**：解析顺序为 config 内联 `api_key` → `api_key_env` → `<data_dir>/auth/<provider>.json`。
-凭据文件 0600，写入用临时文件 + rename；daemon 每次请求按需读取，所以 `eix auth login/logout`
-立即生效，不需要重启或 `config.reload`。`eix auth list` 和 `model.list` 只暴露来源标签
+凭据文件 0600，写入用临时文件 + rename；daemon 每次请求按需读取，所以 `e auth login/logout`
+立即生效，不需要重启或 `config.reload`。`e auth list` 和 `model.list` 只暴露来源标签
 （`config` / `env:NAME` / `store:api-key` / `store:oauth` / `missing`），不返回密钥。
 OAuth 为配置驱动：`[providers.<name>.oauth]` 提供 authorization/token endpoint、client id/secret、
 scopes、redirect URI 和额外参数，走 authorization-code + PKCE + loopback 回调；token 响应中的
@@ -1792,18 +1788,18 @@ pin 的 session；`config.reload` 保留覆盖，daemon 重启或 `model.use` �
 ## 20. 实现状态
 
 > 只列结论；实现细节见 §19，阶段计划与设计转向见 §16。这不是稳定 API 承诺，
-> 以代码和 `crates/eix-core/src/protocol.rs` 为准。
+> 以代码和 `crates/eikasia-core/src/protocol.rs` 为准。
 
 | 领域 | 已落地 |
 | --- | --- |
-| 内核与协议 | `eixd` daemon（SQLite 事件日志、attach / detach、广播、被 `eix` 自动拉起）；OpenAI 兼容流式（SSE / 取消 / 错误）；按连接订阅过滤（`session.subscribe`）；TCP + token 远程 attach |
+| 内核与协议 | `eikasiad` daemon（SQLite 事件日志、attach / detach、广播、被 `e` 自动拉起）；OpenAI 兼容流式（SSE / 取消 / 错误）；按连接订阅过滤（`session.subscribe`）；TCP + token 远程 attach |
 | TUI 与输入层 | 多 pane 自动平铺与焦点切换；自研 Vim 输入框（normal / insert / visual、motion + operator + count、undo、复制到剪贴板）；转录 Markdown / 公式 / 图片渲染，选择即复制、块折叠、`gf` / `gx`、revert / rewind / fork 菜单；统一 picker（sessions / files / grep / git / worktrees / branches / images / context）；草稿持久化、`@` 补全、自适应高度；attention 与通知；`[theme]` 与可配置键位；内嵌面板 `/stats`（`<Space>w`）、`/context`、`/timeline`、`/doctor` |
 | 工具、沙箱与审批 | 工具面收敛为 `apply_patch` + `exec_command` + `write_stdin` / `view_image` / `update_plan` / `web_fetch` / `web_search`；workspace 沙箱（`..` / symlink 拒绝、bubblewrap）；审批门禁（mode × rules、风险分析、`auto` 分类器、deny 优先）；side-by-side diff 审批、hunk 勾选、编辑 / 打开 / 拒绝；staging store；执行前快照、写入后 formatter、prompt `!<cmd>` |
 | Session 与上下文 | 五种执行模式；sector 预算与 token 记账、AGENTS.md 注入、自动 drop / pin / compact；fork / rewind / revert / redo 与工作区回滚；git worktree；集成队列（rebase → 测试 → ff merge）；session archive / delete / export / import / timeline / undo / redo；`request_user_input` |
-| 项目与协调者 | `projects` 表与会话归属（`sessions.project_id`，可空，缺省行为不变）；项目根解析（git 归主仓、非 git 目录自身，不向上寻找）；建 session 自动创建只读协调者（Plan 模式、全局列表隐藏）；`project.list` / `project.coordinator` / `project.inbox`（待审批与提问的只读投影，处理复用 `approval.respond` / `input.respond`）；`RiskAssessment::is_read_only` 供并发判定；`.eix/PROJECT.md` 按项目根注入（worktree 内 session 同样生效，`.eix/project.toml` 待做）。设计见 `DESIGN-projects.md` |
+| 项目与协调者 | `projects` 表与会话归属（`sessions.project_id`，可空，缺省行为不变）；项目根解析（git 归主仓、非 git 目录自身，不向上寻找）；建 session 自动创建只读协调者（Plan 模式、全局列表隐藏）；`project.list` / `project.coordinator` / `project.inbox`（待审批与提问的只读投影，处理复用 `approval.respond` / `input.respond`）；`RiskAssessment::is_read_only` 供并发判定；`.eikasia/PROJECT.md` 按项目根注入（worktree 内 session 同样生效，`.eikasia/project.toml` 待做）。设计见 `DESIGN-projects.md` |
 | 任务编排 | `tasks` / `task_leases` / `path_owners` 三张表；`task.create` / `task.list` / `task.assign` / `task.cancel`；派发按「同需求分组 → 写集（路径 + 行区间）」判冲突，候选按 idle ↓ / affinity ↓ / locality ↓ / load ↑ / session_id ↑ 全序挑选，派发只是放置，不预留文件：与某运行中任务的写集重叠就投给同一个 worker 排队（冲突任务跑完再执行），写集不相交则交给空闲 worker 并行，全部忙碌且互不重叠时开同目录 sibling session 并行（不建 worktree/branch），都不满足就继续排队、从不报错；`apply_patch` 成功后记录 `path_owners` 供 affinity/locality 排序；文件锁按单个文件在写入前取得、写入结束（成功、失败、取消）立即释放，锁内只做这一次写入；多文件一次全取或全不取（不会持有一半再等另一半），同一持有者重入只加引用计数；每把锁带 TTL，超时由后台 reaper 或下一次取锁就地回收并记录持有者，任务落到终态或会话消失时立即释放，因此某个持有者死掉最多让该文件短暂不可写；按 worktree 的 `index_lock` 只串行化改写索引的 git 命令（`add` / `commit` / `checkout` / `reset` / `restore` / `stash` / `rebase` / `merge` / `worktree add\|remove\|prune`），其余 git 读命令保持并行；`task.assign` 真正提交 turn（写集作为边界写进 prompt），turn 结束按成功/取消/失败把任务置 done/failed 并释放租约 |
-| 扩展系统 | 子 agent（`spawn_agent`）；Skills（原生 + 五种兼容）；Markdown 命令与 agent；MCP（stdio + HTTP、OAuth、`mcp__*` 审批）；外部插件（`eix-plugin.toml`、`plugin__*`、插件存储）；编辑器插件协议（`session.subscribe` / `session.events`）；LSP diagnostics；图片附件 |
-| Provider 与模型 | 多 provider 命名 endpoint 与 `/models` 自动拉取；`openai` / `anthropic` / `gemini` 原生协议；`eix auth` 与 OAuth 凭据（0600）；`model.use` 运行时默认模型（`ArcSwap`） |
+| 扩展系统 | 子 agent（`spawn_agent`）；Skills（原生 + 五种兼容）；Markdown 命令与 agent；MCP（stdio + HTTP、OAuth、`mcp__*` 审批）；外部插件（`eikasia-plugin.toml`、`plugin__*`、插件存储）；编辑器插件协议（`session.subscribe` / `session.events`）；LSP diagnostics；图片附件 |
+| Provider 与模型 | 多 provider 命名 endpoint 与 `/models` 自动拉取；`openai` / `anthropic` / `gemini` 原生协议；`e auth` 与 OAuth 凭据（0600）；`model.use` 运行时默认模型（`ArcSwap`） |
 | 客户端、API 与集成 | CLI 子命令族；HTTP API（`/health`、`/openapi.json`、`/pair`、`/stats`、`POST /rpc`、SSE `/events`）；客户端配对与撤销；SDK（Rust / TypeScript）；ACP 适配器；Neovim 插件文档 |
 | 工程 | 配置分层 + 占位符 + 热重载 + `cli.json`；日志脱敏；GitHub Actions CI（fmt / clippy `-D warnings` / test） |
 

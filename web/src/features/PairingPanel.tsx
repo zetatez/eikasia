@@ -91,7 +91,7 @@ export function PairingPanel() {
       }
     >
       <p className="muted small">
-        Web sign-in uses its own password cookie session. Pairing is for the TUI and other eix clients; the code is entered in the client's pairing screen.
+        Web sign-in uses its own password cookie session. Pairing is for the TUI and other eikasia clients; the code is entered in the client's pairing screen.
       </p>
       <ErrorNote message={formError ?? error} />
       <section className="panel-section">

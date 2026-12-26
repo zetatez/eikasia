@@ -1,11 +1,11 @@
 /**
- * Dependency-free TypeScript/JavaScript SDK for eix server plugins (API v1).
+ * Dependency-free TypeScript/JavaScript SDK for eikasia server plugins (API v1).
  *
  * The daemon frames JSON-RPC 2.0 as one JSON object per line on stdin/stdout.
  * `Plugin` owns framing, dispatch and host calls; handlers may be sync or async.
  *
  * ```js
- * import { Plugin, text } from "eix-plugin";
+ * import { Plugin, text } from "eikasia-plugin";
  *
  * const plugin = new Plugin({ name: "hello" });
  * plugin.tool("echo", { description: "Echo a string." }, (args) => text(args.text));
@@ -263,7 +263,7 @@ export class Plugin {
     try {
       message = JSON.parse(line);
     } catch {
-      process.stderr.write(`eix-plugin[${this.name}]: invalid JSON frame\n`);
+      process.stderr.write(`eikasia-plugin[${this.name}]: invalid JSON frame\n`);
       return;
     }
     if (!message || typeof message !== "object") return;
@@ -296,7 +296,7 @@ export class Plugin {
       if (error instanceof MethodNotFound) {
         this.reply(id, undefined, { code: METHOD_NOT_FOUND, message: error.message });
       } else {
-        process.stderr.write(`eix-plugin[${this.name}]: ${error?.stack ?? error}\n`);
+        process.stderr.write(`eikasia-plugin[${this.name}]: ${error?.stack ?? error}\n`);
         this.reply(id, undefined, { code: INTERNAL, message: String(error?.message ?? error) });
       }
     }
@@ -349,7 +349,7 @@ export class Plugin {
     }
     if (!handler) return;
     Promise.resolve(handler(params, new Context(this, params))).catch((error) => {
-      process.stderr.write(`eix-plugin[${this.name}]: event ${method}: ${error}\n`);
+      process.stderr.write(`eikasia-plugin[${this.name}]: event ${method}: ${error}\n`);
     });
   }
 

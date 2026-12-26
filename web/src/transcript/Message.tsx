@@ -102,7 +102,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   return (
     <article className={`msg msg-assistant ${cancelled ? "cancelled" : ""}`}>
       <header className="msg-head">
-        <span className="msg-author">eix</span>
+        <span className="msg-author">eikasia</span>
         {phase === "commentary" ? <span className="msg-phase muted tiny">commentary</span> : null}
         {cancelled ? <span className="badge badge-warn">partial</span> : null}
         {payload.model ? <span className="msg-model mono tiny muted">{payload.model}</span> : null}
@@ -139,7 +139,7 @@ export function LiveAssistant({
   return (
     <article className="msg msg-assistant msg-live" aria-live="polite">
       <header className="msg-head">
-        <span className="msg-author">eix</span>
+        <span className="msg-author">eikasia</span>
         <span className="live-dot" aria-hidden="true" />
         <span className="muted tiny">{running ? "working" : "streaming"}</span>
       </header>

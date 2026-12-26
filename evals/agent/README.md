@@ -1,10 +1,10 @@
-# eix agent eval
+# eikasia agent eval
 
-A small, deterministic benchmark for measuring how well the eix agent finishes
+A small, deterministic benchmark for measuring how well the eikasia agent finishes
 real coding tasks, and how efficiently it does so.
 
 The harness drives the same binaries users run. It creates a throwaway git
-repository per task, starts an isolated `eixd`, gives the agent full mode, then
+repository per task, starts an isolated `eikasiad`, gives the agent full mode, then
 applies hidden tests and records quality and cost metrics from the event log.
 
 ## Task layout
@@ -213,8 +213,8 @@ Useful flags: `--bin-dir`, `--config`, `--timeout`, `--workdir`, `--output`,
 `--repeats`.
 
 The harness uses the provider and credentials from the config (by default
-`~/.config/eix/config.toml`). It never reads or prints the API key. Each run
-gets its own `EIX_DATA_DIR` and Unix socket under `/tmp/eix-agent-eval`.
+`~/.config/eikasia/config.toml`). It never reads or prints the API key. Each run
+gets its own `EIKASIA_DATA_DIR` and Unix socket under `/tmp/eikasia-agent-eval`.
 
 Outputs:
 
@@ -247,7 +247,7 @@ Quality:
 
 Speed:
 
-- `duration_s`: wall time of `eix send`, including every model/tool round
+- `duration_s`: wall time of `e send`, including every model/tool round
 - `model_steps`: assistant messages, i.e. requests sent to the model
 - `tool_calls`: tool calls the agent made
 - `verify_duration_s`: verification time, reported separately from agent time

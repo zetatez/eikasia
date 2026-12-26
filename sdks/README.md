@@ -1,13 +1,13 @@
-# eix plugin SDKs
+# eikasia plugin SDKs
 
-Language bindings for [eix server plugins](../docs/plugins.md) (plugin API v1).
+Language bindings for [eikasia server plugins](../docs/plugins.md) (plugin API v1).
 All SDKs are dependency-free relative to their language and speak JSON-RPC 2.0
 over NDJSON on stdin/stdout.
 
 | SDK | Entry point | Test |
 | --- | --- | --- |
-| Rust | `crates/eix-plugin-sdk` | `cargo test -p eix-plugin-sdk` |
-| Python | `sdks/python/eix_plugin.py` | `python3 sdks/python/tests/test_conformance.py` |
+| Rust | `crates/eikasia-plugin-sdk` | `cargo test -p eikasia-plugin-sdk` |
+| Python | `sdks/python/eikasia_plugin.py` | `python3 sdks/python/tests/test_conformance.py` |
 | TypeScript / JavaScript | `sdks/typescript/index.js` + `index.d.ts` | `node sdks/typescript/test/conformance.mjs` |
 
 The shared harness exercises a spawned plugin end to end:

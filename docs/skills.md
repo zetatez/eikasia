@@ -14,8 +14,8 @@ requires a rebuild. What differs is how they reach the model.
 
 ### Locations and precedence
 
-Global: `~/.config/eix/skills/<name>/SKILL.md` (respects `EIX_CONFIG_DIR`). Project:
-`.eix/skills/`. On a name clash the project copy overrides the global one, and user files override
+Global: `~/.config/eikasia/skills/<name>/SKILL.md` (respects `EIKASIA_CONFIG_DIR`). Project:
+`.eikasia/skills/`. On a name clash the project copy overrides the global one, and user files override
 built-ins.
 
 Built-in skills such as `frontend` ship with the binary. You can use them as-is or shadow one with
@@ -45,7 +45,7 @@ skill. Leaving it empty means no restriction. `*` and `?` wildcards are supporte
 
 ### How the catalog enters context
 
-eix never puts every skill body into the request. It emits one `<available_skills>` catalog with a
+eikasia never puts every skill body into the request. It emits one `<available_skills>` catalog with a
 name and description per skill; bodies stay on disk until `use_skill` reads them.
 
 The catalog itself costs budget: it is capped at 2% of the context window and at most 8 KiB. Past
@@ -61,8 +61,8 @@ all, so tighter descriptions beat more entries.
 
 | Location | Purpose |
 | --- | --- |
-| `~/.config/eix/commands/` | Global commands |
-| `<project>/.eix/commands/` | Project commands; subdirectories group them |
+| `~/.config/eikasia/commands/` | Global commands |
+| `<project>/.eikasia/commands/` | Project commands; subdirectories group them |
 | `<project>/.opencode/commands/` | OpenCode-compatible directory |
 
 The old `cmds/` directory name is not read; a file there is ignored, so put every command
@@ -97,7 +97,7 @@ Both are optional.
 
 ### Definition
 
-In `~/.config/eix/agents/*.md` or the project's `.eix/agents/*.md`:
+In `~/.config/eikasia/agents/*.md` or the project's `.eikasia/agents/*.md`:
 
 ```markdown
 ---
@@ -137,7 +137,7 @@ same-named file replaces the earlier one wholesale.
 
 ## 4. Compatibility with other tools
 
-Beyond the directories above, eix can read resources from other harnesses, gated per source in
+Beyond the directories above, eikasia can read resources from other harnesses, gated per source in
 config: `claude_code`, `opencode`, `codex_cli`, `gemini_cli`, `pi`.
 
 When enabled, the matching locations are scanned too, for example Claude Code's `~/.claude` and the

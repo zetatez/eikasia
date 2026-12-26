@@ -1,10 +1,10 @@
-# Maintainer: eix contributors
-pkgname=eix
+# Maintainer: eikasia contributors
+pkgname=eikasia
 pkgver=$(cd "$startdir" && git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 pkgrel=1
 pkgdesc='Coding agent with a multi-session TUI and editor plugin support'
 arch=('x86_64' 'aarch64')
-url='https://github.com/zetatez/eix'
+url='https://github.com/zetatez/eikasia'
 license=('custom')
 # makepkg's -flto=auto breaks the bundled SQLite static link.
 options=('!lto' '!debug')
@@ -23,14 +23,14 @@ build() {
 
 package() {
   cd "$startdir"
-  install -Dm755 "$startdir/target/release/eix" "$pkgdir/usr/bin/eix"
-  install -Dm755 "$startdir/target/release/eixd" "$pkgdir/usr/bin/eixd"
+  install -Dm755 "$startdir/target/release/e" "$pkgdir/usr/bin/e"
+  install -Dm755 "$startdir/target/release/eikasiad" "$pkgdir/usr/bin/eikasiad"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 docs/DESIGN.md "$pkgdir/usr/share/doc/$pkgname/DESIGN.md"
   install -Dm644 docs/nvim.md "$pkgdir/usr/share/doc/$pkgname/docs/nvim.md"
   if [ -d web/dist ]; then
-    install -d "$pkgdir/usr/share/eix/web"
-    cp -R web/dist/. "$pkgdir/usr/share/eix/web/"
+    install -d "$pkgdir/usr/share/eikasia/web"
+    cp -R web/dist/. "$pkgdir/usr/share/eikasia/web/"
   fi
 }

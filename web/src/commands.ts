@@ -79,7 +79,7 @@ function builtin(input: BuiltinInput): CommandDef {
   };
 }
 
-/** TUI built-ins in menu order, matching crates/eix-tui builtin_commands(). */
+/** TUI built-ins in menu order, matching crates/eikasia-tui builtin_commands(). */
 export const BUILTIN_COMMANDS: CommandDef[] = [
   builtin({ name: "help", args: "[query]", description: "search the key and command reference", label: "Help", keys: "F1" }),
   builtin({ name: "new", description: "create an empty session and open it in a new pane", label: "New thread", keys: "Ctrl+N" }),
@@ -141,8 +141,8 @@ export const BUILTIN_COMMANDS: CommandDef[] = [
   builtin({ name: "perm", args: "[chat|plan|build|auto|full]", description: "choose the session permission mode in a search picker", label: "Mode" }),
   builtin({ name: "fork", args: "[name]", description: "fork this session; empty opens a picker to fork before a user message", label: "Fork thread" }),
   builtin({ name: "branch", args: "[name]", description: "fork this session and switch this pane to the new branch", label: "Branch thread" }),
-  builtin({ name: "exit", description: "save the draft and quit eix", label: "Exit" }),
-  builtin({ name: "q", description: "save the draft and quit eix", label: "Quit" }),
+  builtin({ name: "exit", description: "save the draft and quit eikasia", label: "Exit" }),
+  builtin({ name: "q", description: "save the draft and quit eikasia", label: "Quit" }),
   builtin({ name: "close", description: "save the draft and close this session (quits on the last pane)", label: "Close pane" }),
 ];
 
@@ -454,7 +454,7 @@ export function findCommand(name: string): CommandDef | null {
   return findCommandInCatalog(COMMANDS, name);
 }
 
-/** Expand `$ARGUMENTS` and `$1`..`$9`, matching eix_core::expand_command. */
+/** Expand `$ARGUMENTS` and `$1`..`$9`, matching eikasia_core::expand_command. */
 export function expandTemplate(template: string, args: string): string {
   const tokens = tokenizeArguments(args);
   let highest = 0;

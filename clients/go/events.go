@@ -1,4 +1,4 @@
-package eix
+package eikasia
 
 import (
 	"bufio"
@@ -117,7 +117,7 @@ func decodeNotification(data []string) (*Notification, error) {
 	}
 	var notification Notification
 	if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &notification); err != nil {
-		return nil, fmt.Errorf("eix: decode event: %w", err)
+		return nil, fmt.Errorf("eikasia: decode event: %w", err)
 	}
 	return &notification, nil
 }

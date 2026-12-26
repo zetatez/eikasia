@@ -1,18 +1,18 @@
 # Neovim
 
-The Neovim frontend is [`eix.nvim`](https://github.com/zetatez/eix.nvim). It follows
+The Neovim frontend is [`eikasia.nvim`](https://github.com/zetatez/eikasia.nvim). It follows
 [opencode.nvim](https://github.com/nickjvandyke/opencode.nvim): keep the agent's own terminal UI and
 add the editor glue around it.
 
-`eix.nvim` never draws a chat transcript and never embeds a terminal. `eixd` owns sessions, the event
+`eikasia.nvim` never draws a chat transcript and never embeds a terminal. `eikasiad` owns sessions, the event
 log, tools, approvals and context; the TUI owns streaming, diffs and approval review. Neovim is one
 more daemon client: it submits prompts, forwards attention events to `vim.notify`, and opens the real
-`eix` TUI in its own terminal window.
+`e` TUI in its own terminal window.
 
 ```text
 Neovim ──(JSON-RPC, one connection)──┐
-                                     ├── eixd ── SQLite event log ── providers / tools
-eix TUI ─(newline JSON-RPC)──────────┘
+                                     ├── eikasiad ── SQLite event log ── providers / tools
+eikasia TUI ─(newline JSON-RPC)──────────┘
 ```
 
 Because the daemon is shared, a prompt sent from Neovim shows up in the TUI window mid-turn, and a
@@ -23,11 +23,11 @@ daemon and a running turn alone.
 
 | Action                             | Effect                                                                 |
 | ---                                | ---                                                                    |
-| `:EixAsk` / `<Plug>(EixAsk)`       | Floating prompt at the cursor, context placeholders expanded on submit |
-| `:EixSelect` / `<Plug>(EixSelect)` | Picker: common prompts, free-form ask, or open the TUI                 |
-| `:Eix` / `<Plug>(EixToggle)`       | Open the TUI in a terminal window, or close that window again          |
-| `<Plug>(EixOperator)`              | `g@` operator that sends the motion/visual range as `@this`            |
-| statusline                         | `icon eix · session · mode · model`                                    |
+| `:EikasiaAsk` / `<Plug>(EikasiaAsk)`       | Floating prompt at the cursor, context placeholders expanded on submit |
+| `:EikasiaSelect` / `<Plug>(EikasiaSelect)` | Picker: common prompts, free-form ask, or open the TUI                 |
+| `:Eikasia` / `<Plug>(EikasiaToggle)`       | Open the TUI in a terminal window, or close that window again          |
+| `<Plug>(EikasiaOperator)`              | `g@` operator that sends the motion/visual range as `@this`            |
+| statusline                         | `icon eikasia · session · mode · model`                                    |
 | notifications                      | Approvals, questions, turn errors and stream gaps go to `vim.notify`   |
 
 Approvals, models, agents, modes, forks, rewind and background processes stay in the TUI. The plugin
@@ -36,28 +36,28 @@ does not duplicate those pickers; it tells you that something is waiting.
 ## 2. Requirements
 
 - Neovim 0.11 or newer.
-- `eix` on `PATH`, or `eix_cmd` configured.
-- A daemon. With `auto_start` (default) the plugin runs `eix status --json`, which starts the daemon
+- `e` on `PATH`, or `eikasia_cmd` configured.
+- A daemon. With `auto_start` (default) the plugin runs `e status --json`, which starts the daemon
   when it is not already running.
 - A terminal emulator (`st`, `kitty`, `ghostty`, `wezterm`, `alacritty`, `foot`, `konsole`,
   `gnome-terminal`, `xterm`) or `tmux`, for the TUI window.
 - Optional: `fzf` plus `fzf-lua` for a fuzzy `select()`; otherwise `vim.ui.select` is used.
-- Optional on X11: `wmctrl`, so `:Eix` can find the TUI window by title and close it. Without it
-  `:Eix` only ever opens a new window. `xdotool` is a fallback for closing a window whose TUI
+- Optional on X11: `wmctrl`, so `:Eikasia` can find the TUI window by title and close it. Without it
+  `:Eikasia` only ever opens a new window. `xdotool` is a fallback for closing a window whose TUI
   process cannot be found.
 
 ## 3. Setup and keymaps
 
 ```lua
 {
-  "zetatez/eix.nvim",
+  "zetatez/eikasia.nvim",
   config = function()
-    require("eix").setup()
+    require("eikasia").setup()
   end,
   keys = {
-    { "<leader>s", "<Plug>(EixAsk)", mode = { "n", "x" }, desc = "Ask eix…" },
-    { "<leader>o", "<Plug>(EixSelect)", mode = { "n", "x" }, desc = "Select eix…" },
-    { "<leader>t", "<Plug>(EixToggle)", desc = "Toggle eix TUI" },
+    { "<leader>s", "<Plug>(EikasiaAsk)", mode = { "n", "x" }, desc = "Ask eikasia…" },
+    { "<leader>o", "<Plug>(EikasiaSelect)", mode = { "n", "x" }, desc = "Select eikasia…" },
+    { "<leader>t", "<Plug>(EikasiaToggle)", desc = "Toggle eikasia TUI" },
   },
 }
 ```
@@ -66,19 +66,19 @@ Commands and `<Plug>` mappings exist without `setup()`; `setup()` only merges op
 
 | Mapping               | Mode | Effect                                           |
 | ---                   | ---  | ---                                              |
-| `<Plug>(EixAsk)`      | n    | Ask about the current line, pre-filled `@this: ` |
-| `<Plug>(EixAsk)`      | x    | Leave visual mode, ask about the selection       |
-| `<Plug>(EixSelect)`   | n, x | Prompt picker                                    |
-| `<Plug>(EixToggle)`   | n    | Toggle the TUI window                            |
-| `<Plug>(EixOperator)` | n    | `g@` operator, sends `@this`                     |
+| `<Plug>(EikasiaAsk)`      | n    | Ask about the current line, pre-filled `@this: ` |
+| `<Plug>(EikasiaAsk)`      | x    | Leave visual mode, ask about the selection       |
+| `<Plug>(EikasiaSelect)`   | n, x | Prompt picker                                    |
+| `<Plug>(EikasiaToggle)`   | n    | Toggle the TUI window                            |
+| `<Plug>(EikasiaOperator)` | n    | `g@` operator, sends `@this`                     |
 
-`<Plug>(EixAsk)` pre-fills `@this: `, so the current line or visual range is attached unless you
+`<Plug>(EikasiaAsk)` pre-fills `@this: `, so the current line or visual range is attached unless you
 delete it. `<CR>` submits, `<Esc>` and `<C-c>` cancel.
 
 To send a range without the float:
 
 ```lua
-vim.keymap.set("n", "<leader>go", "<Plug>(EixOperator)", { desc = "Send range to eix" })
+vim.keymap.set("n", "<leader>go", "<Plug>(EikasiaOperator)", { desc = "Send range to eikasia" })
 -- then <leader>go ip, <leader>go G, <leader>go i{
 ```
 
@@ -86,29 +86,29 @@ Use the API when the prompt is not `@this`:
 
 ```lua
 vim.keymap.set("n", "go", function()
-  return require("eix").operator("Explain @this")
-end, { expr = true, desc = "Explain range with eix" })
+  return require("eikasia").operator("Explain @this")
+end, { expr = true, desc = "Explain range with eikasia" })
 ```
 
 ## 4. Commands
 
 | Command             | Description                                      |
 | ---                 | ---                                              |
-| `:Eix [session_id]` | Toggle the TUI window; with an id, that session. |
-| `:EixAsk [text]`    | Open the ask float, optionally pre-filled.       |
-| `:EixSelect`        | Open the prompt picker.                          |
+| `:Eikasia [session_id]` | Toggle the TUI window; with an id, that session. |
+| `:EikasiaAsk [text]`    | Open the ask float, optionally pre-filled.       |
+| `:EikasiaSelect`        | Open the prompt picker.                          |
 
-`:EixAsk` is range-aware:
+`:EikasiaAsk` is range-aware:
 
 ```vim
-:'<,'>EixAsk
-:10,20EixAsk why is this slow?
+:'<,'>EikasiaAsk
+:10,20EikasiaAsk why is this slow?
 ```
 
 The text reaches the float unchanged except for one rule: a non-empty argument that does not contain
 an `@` is prefixed with `@this: `, so the command range (or the current line) gets attached. With no
 argument the float opens with `@this: ` already in the buffer. To send a prompt without context,
-delete the prefix or call `require("eix").prompt(text, { context = false })`.
+delete the prefix or call `require("eikasia").prompt(text, { context = false })`.
 
 ## 5. The ask float
 
@@ -120,22 +120,22 @@ current [workspace](#7-workspace). Called while a float is already open, `ask()`
 context is captured from the editor window, not from the float.
 
 ```lua
-require("eix").ask("@this: what does this do?")
-require("eix").ask() -- empty prompt
+require("eikasia").ask("@this: what does this do?")
+require("eikasia").ask() -- empty prompt
 ```
 
 Overlapping turns are handled at two levels. When the daemon accepts a prompt behind a running turn
 it answers `queued: true` with an empty `turn_id`; the run folds it in at its next step or starts it
 when the turn ends, and the plugin opens the TUI window (once per session) while the turn streams.
 When the daemon answers `busy` instead (an integration owns the session, for example) the plugin
-keeps a per-session queue and reports `eix: queued · N prompt(s) waiting`. That queue is flushed one
+keeps a per-session queue and reports `eikasia: queued · N prompt(s) waiting`. That queue is flushed one
 prompt at a time on `turn.completed`, on `session.updated` with no status or `idle`, and after a
 reconnect. `session.deleted` drops it, and a prompt that can never be delivered is dropped with an
 error instead of stalling the queue. `prompt()` and the operator mapping share this path.
 
 ## 6. The TUI terminal
 
-`eix` is a full-screen TUI, so it runs in its own terminal window rather than inside Neovim. The
+`e` is a full-screen TUI, so it runs in its own terminal window rather than inside Neovim. The
 launcher is picked in this order:
 
 1. `terminal.cmd`, when configured. Forces that terminal.
@@ -147,7 +147,7 @@ launcher is picked in this order:
 Pin an order when detection does not fit:
 
 ```lua
-require("eix").setup({
+require("eikasia").setup({
   terminal = { prefer = { "kitty", "st" } }, -- first installed wins
 })
 ```
@@ -155,7 +155,7 @@ require("eix").setup({
 `terminal.cmd` is a command prefix followed by `sh -c <script>`, so any terminal works:
 
 ```lua
-require("eix").setup({
+require("eikasia").setup({
   terminal = { cmd = { "ghostty", "-e" } },
 })
 ```
@@ -163,15 +163,15 @@ require("eix").setup({
 The spawned command carries the daemon flags the plugin resolved, then the session:
 
 ```sh
-st -T 'eix · project' -e sh -c "cd /path/to/project && printf '\033]2;eix · project\007' && exec eix --socket /run/user/1000/eix.sock tui --session <id>"
+st -T 'e · project' -e sh -c "cd /path/to/project && printf '\033]2;e · project\007' && exec e --socket /run/user/1000/eikasia.sock tui --session <id>"
 ```
 
 Consequences worth knowing:
 
 - **Same daemon, same directory.** The window starts in the session's `cwd` and is pointed at the
   same endpoint (`--socket`, or `--tcp` + `--token`), so the TUI and Neovim see one session.
-- **Toggle, not launcher.** The window title is `eix · <session name>`, falling back to the directory
-  name (then `eix`). `:Eix` matches titles with `tmux list-windows` inside tmux, otherwise with
+- **Toggle, not launcher.** The window title is `e · <session name>`, falling back to the directory
+  name (then `e`). `:Eikasia` matches titles with `tmux list-windows` inside tmux, otherwise with
   `wmctrl -l`; a match is closed, otherwise a window is spawned. Closing runs `tmux kill-window`, or
   sends `kill -TERM` to the TUI processes behind the window, falling back to `xdotool windowclose`
   / `wmctrl -i -c` when no TUI process is found. Only the TUI goes away: the daemon and a running turn keep
@@ -192,7 +192,7 @@ working directory:
 - file outside git: the file's own directory
 - no file, or a buffer with a `buftype` (scratch, terminal, help): Neovim's working directory
 
-So `:Eix` from `lua/eix/ui/ask.lua` starts eix at the repository root even if Neovim was started
+So `:Eikasia` from `lua/eikasia/ui/ask.lua` starts eikasia at the repository root even if Neovim was started
 elsewhere. The plugin reuses the most recently updated session whose `cwd` matches; when there is
 none it creates one named after the directory. Pass `cwd` to `prompt()` or `open()` to override,
 `force_new = true` to skip session reuse, and `session` as an id or a session table to target one.
@@ -216,7 +216,7 @@ Each expansion is capped by `context.max_lines` (300) and `context.max_bytes` (6
 with:
 
 ```lua
-require("eix").setup({
+require("eikasia").setup({
   context = { placeholders = { ["@diff"] = false } },
 })
 ```
@@ -226,16 +226,16 @@ Context always comes from the window you are editing, never from the TUI.
 ## 9. Statusline and notifications
 
 ```lua
-vim.o.statusline = "%{%v:lua.eix_statusline()%} " .. vim.o.statusline
+vim.o.statusline = "%{%v:lua.eikasia_statusline()%} " .. vim.o.statusline
 ```
 
-Renders `<icon> eix <name> <mode> · <model>`, and nothing while disconnected or before a session
+Renders `<icon> eikasia <name> <mode> · <model>`, and nothing while disconnected or before a session
 is active. The icon follows the session status: `○` idle, `●` running, `⚠` awaiting approval,
 `◐` awaiting input, `✗` error, `◌` paused.
 
-Highlight groups: `EixStatusIdle` (Comment), `EixStatusRunning` (DiagnosticOk),
-`EixStatusAttention` (DiagnosticWarn, shared by approval and input), `EixStatusError`
-(DiagnosticError), `EixStatusPaused` (DiagnosticInfo), `EixStatusName` (Title), `EixStatusMeta`
+Highlight groups: `EikasiaStatusIdle` (Comment), `EikasiaStatusRunning` (DiagnosticOk),
+`EikasiaStatusAttention` (DiagnosticWarn, shared by approval and input), `EikasiaStatusError`
+(DiagnosticError), `EikasiaStatusPaused` (DiagnosticInfo), `EikasiaStatusName` (Title), `EikasiaStatusMeta`
 (Comment). They are re-applied on `ColorScheme`.
 
 `vim.notify` reports `tool.approval_required` and `patch.proposed` (WARN, naming the tool or path and
@@ -247,17 +247,17 @@ silences all of it.
 ## 10. Lua API
 
 ```lua
-local eix = require("eix")
+local eikasia = require("eikasia")
 
-eix.setup(opts)              -- merge options; safe to call again
-eix.ask(default?, range?)    -- floating prompt, submits through prompt()
-eix.prompt(text, opts?)      -- expand placeholders, then prompt.submit
-eix.operator(text)           -- returns "g@"; sets operatorfunc
-eix.operator_range(kind?)    -- range covered by the last g@ motion
-eix.select()
-eix.open(opts?, cb?)         -- always spawn a terminal
-eix.toggle(opts?, cb?)       -- open, or close the existing window
-eix.statusline()
+eikasia.setup(opts)              -- merge options; safe to call again
+eikasia.ask(default?, range?)    -- floating prompt, submits through prompt()
+eikasia.prompt(text, opts?)      -- expand placeholders, then prompt.submit
+eikasia.operator(text)           -- returns "g@"; sets operatorfunc
+eikasia.operator_range(kind?)    -- range covered by the last g@ motion
+eikasia.select()
+eikasia.open(opts?, cb?)         -- always spawn a terminal
+eikasia.toggle(opts?, cb?)       -- open, or close the existing window
+eikasia.statusline()
 ```
 
 `prompt()` options: `session` (id or table), `cwd`, `force_new`, `range`, `context = false` to skip
@@ -267,9 +267,9 @@ the motion marked no range; `kind` is `char` (default), `line` or `block`. `open
 `toggle()`'s callback gets `(err?, closed?)`.
 
 ```lua
-eix.prompt("@this: extract this into a function", { range = eix.operator_range("line") })
-eix.prompt("run the test suite", { open = false })
-eix.open({ cwd = "~/src/other-project" })
+eikasia.prompt("@this: extract this into a function", { range = eikasia.operator_range("line") })
+eikasia.prompt("run the test suite", { open = false })
+eikasia.open({ cwd = "~/src/other-project" })
 ```
 
 Without `session`, the newest session whose `cwd` matches the workspace is reused, and one is
@@ -278,7 +278,7 @@ created when there is none.
 ## 11. Events and autocmds
 
 ```lua
-local events = require("eix.events")
+local events = require("eikasia.events")
 
 local off = events.on("turn.completed", function(params) end)
 events.on("message.delta", function(params) end)
@@ -295,20 +295,20 @@ off()
 | `lagged`                             | `stream.lagged` params               |
 | `session:active` / `session:created` | a session table                      |
 
-`User` autocmds fire for everything except token deltas, with `data = {method, params}`: `EixEvent`
-(all), `EixTurnCompleted`, `EixApprovalRequired`, `EixPatchProposed`, `EixInputRequired`,
-`EixSessionUpdated`, `EixStreamLagged`, `EixSessionEvent`. Use `events.on("message.delta", …)`
+`User` autocmds fire for everything except token deltas, with `data = {method, params}`: `EikasiaEvent`
+(all), `EikasiaTurnCompleted`, `EikasiaApprovalRequired`, `EikasiaPatchProposed`, `EikasiaInputRequired`,
+`EikasiaSessionUpdated`, `EikasiaStreamLagged`, `EikasiaSessionEvent`. Use `events.on("message.delta", …)`
 for streaming.
 
 ## 12. Configuration
 
 ```lua
-require("eix").setup({
-  eix_cmd = "eix",        -- string or argv table
+require("eikasia").setup({
+  eikasia_cmd = "e",        -- string or argv table
   endpoint = nil,         -- unix path or "tcp://host:port"
   socket = nil,           -- explicit unix socket; wins over endpoint
   token = nil,            -- token for a TCP endpoint
-  auto_start = true,      -- discover/start through `eix status --json`
+  auto_start = true,      -- discover/start through `e status --json`
   auto_reconnect = true,  -- 500 ms → 30 s backoff
   request_timeout = 0,    -- milliseconds; 0 disables
   auto_open = true,       -- open the TUI after a prompt (once per session)
@@ -323,20 +323,20 @@ require("eix").setup({
 Options are merged into the defaults, and `select.prompts`, `context.placeholders` and `terminal` merge
 key by key. The built-in prompts are `Add tests`, `Document this`, `Explain this`, `Fix diagnostics`,
 `Implement this`, `Optimize this` and `Review this`; the picker adds `Ask freely…` first and
-`Open eix` last, and sorts the prompts by name.
+`Open eikasia` last, and sorts the prompts by name.
 
-Endpoint resolution order: `socket`, `endpoint`, `EIX_TCP`, `EIX_SOCKET`, the default socket
-(`$XDG_RUNTIME_DIR/eix.sock`, `~/Library/Caches/eix/eix.sock` on macOS, `~/.cache/eix/eix.sock`,
-then `/tmp/eix-<user>.sock`), then `eix status --json`. For a remote daemon:
+Endpoint resolution order: `socket`, `endpoint`, `EIKASIA_TCP`, `EIKASIA_SOCKET`, the default socket
+(`$XDG_RUNTIME_DIR/eikasia.sock`, `~/Library/Caches/eikasia/eikasia.sock` on macOS, `~/.cache/eikasia/eikasia.sock`,
+then `/tmp/eikasia-<user>.sock`), then `e status --json`. For a remote daemon:
 
 ```lua
-require("eix").setup({
+require("eikasia").setup({
   endpoint = "tcp://127.0.0.1:7420",
-  token = "<token from `eix pair`>",
+  token = "<token from `e pair`>",
 })
 ```
 
-The token from configuration or `EIX_TCP_TOKEN` is also forwarded to the spawned TUI. After a reconnect
+The token from configuration or `EIKASIA_TCP_TOKEN` is also forwarded to the spawned TUI. After a reconnect
 the plugin re-runs `hello` and `session.subscribe`; it never retries after a manual close. Older
 configurations with `chat = { auto_open = … }` or `window = { … }` are migrated: `chat.auto_open` becomes
 `auto_open` and the rest is dropped.
@@ -344,33 +344,33 @@ configurations with `chat = { auto_open = … }` or `window = { … }` are migra
 ## 13. Health and tests
 
 ```sh
-:checkhealth eix
-tests/run.sh                 # EIX_BIN=/path/to/eix tests/run.sh
+:checkhealth eikasia
+tests/run.sh                 # EIKASIA_BIN=/path/to/e tests/run.sh
 ```
 
-`checkhealth` covers the Neovim version, the `eix` binary, the resolved endpoint, the chosen
-terminal, whether `:Eix` can close a window (tmux or `wmctrl`), `eix status --json` (daemon endpoint,
+`checkhealth` covers the Neovim version, the `e` binary, the resolved endpoint, the chosen
+terminal, whether `:Eikasia` can close a window (tmux or `wmctrl`), `e status --json` (daemon endpoint,
 pid, version, protocol), a live `hello` handshake and the plugin's own connection state.
 `tests/run.sh` runs headless unit tests and an integration test that boots an isolated daemon
-(`EIX_SOCKET`, `EIX_DATA_DIR`, `EIX_CONFIG` in a temp dir), connects, creates a session, builds and
+(`EIKASIA_SOCKET`, `EIKASIA_DATA_DIR`, `EIKASIA_CONFIG` in a temp dir), connects, creates a session, builds and
 spawns the TUI launcher with a stand-in terminal, then deletes the session.
 
 ## 14. Writing another client
 
-Everything below is the daemon contract for editors other than Neovim. `eix.nvim` is the reference:
-`lua/eix/rpc.lua` (transport), `lua/eix/discovery.lua` (endpoint), `lua/eix/client.lua` (connection
-state), `lua/eix/queue.lua` (busy fallback).
+Everything below is the daemon contract for editors other than Neovim. `eikasia.nvim` is the reference:
+`lua/eikasia/rpc.lua` (transport), `lua/eikasia/discovery.lua` (endpoint), `lua/eikasia/client.lua` (connection
+state), `lua/eikasia/queue.lua` (busy fallback).
 
 ### 14.1 Endpoint and transport
 
 One connection per editor process. Newline-delimited JSON, UTF-8, one object per line; never send
 multi-line JSON. Unix sockets are authenticated by filesystem permissions; TCP needs a token.
 
-The default socket is `eix_core::config::socket_path()`: `$EIX_SOCKET`, then
-`$XDG_RUNTIME_DIR/eix.sock`, then the platform cache dir (`~/Library/Caches/eix/eix.sock` on macOS),
-then `$TMPDIR/eix-<user>.sock`. `eix status --json` connects to (starting it if needed) and reports
+The default socket is `eikasia_core::config::socket_path()`: `$EIKASIA_SOCKET`, then
+`$XDG_RUNTIME_DIR/eikasia.sock`, then the platform cache dir (`~/Library/Caches/eikasia/eikasia.sock` on macOS),
+then `$TMPDIR/eikasia-<user>.sock`. `e status --json` connects to (starting it if needed) and reports
 the live value as `daemon.endpoint` — a path or `tcp://<addr>` — so that command alone is enough for
-discovery. `EIX_TCP` / `EIX_TCP_TOKEN` mirror `eix --tcp <addr> --token <token>`.
+discovery. `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN` mirror `e --tcp <addr> --token <token>`.
 
 ```toml
 [server]
@@ -384,8 +384,8 @@ token = "<shared secret>"
 
 `auth` must be the first request on a TCP connection. Success returns
 `{"id":0,"result":{"authenticated":true}}`; failure returns `unauthorized` and closes the connection.
-The token is `server.token` or a per-client token minted by exchanging an `eix pair` code (the
-daemon stores only its SHA-256; `eix pair list`, `eix pair revoke <id>`). HTTP/SSE is the other
+The token is `server.token` or a per-client token minted by exchanging an `e pair` code (the
+daemon stores only its SHA-256; `e pair list`, `e pair revoke <id>`). HTTP/SSE is the other
 transport; see [DESIGN.md](DESIGN.md) §19.4.
 
 ### 14.2 Message format
@@ -455,7 +455,7 @@ which is why the plugin keeps a small fallback queue.
 | `mcp.list` / `mcp.set_enabled`                     | `null` / `{name, enabled}`                                                  | MCP servers                                                                                 |
 
 Parameter structs are authoritative in
-[`crates/eix-core/src/protocol.rs`](../crates/eix-core/src/protocol.rs), together with
+[`crates/eikasia-core/src/protocol.rs`](../crates/eikasia-core/src/protocol.rs), together with
 `PROTOCOL_VERSION`; never depend on rendered text. Remote connections may not call `shell.run`,
 create a `full`-mode session, or switch a session to `full` (they get `forbidden`).
 
@@ -486,7 +486,7 @@ create a `full`-mode session, or switch a session to `full` (they get `forbidden
 `input_required`, `input_answered`, `snapshot`, `process_started`, `process_exited`,
 `status_changed`, `context_compacted`, `context_pinned`, `context_dropped`, `context_cleared`,
 `mode`, `permission_evaluated`, `integration`, `error`. Payload structs live in
-[`crates/eix-core/src/event.rs`](../crates/eix-core/src/event.rs). Session status values: `idle`,
+[`crates/eikasia-core/src/event.rs`](../crates/eikasia-core/src/event.rs). Session status values: `idle`,
 `running`, `awaiting_approval`, `awaiting_input`, `error`, `paused`.
 
 ### 14.6 Building a transcript
@@ -510,7 +510,7 @@ create a `full`-mode session, or switch a session to `full` (they get `forbidden
 
 ### 14.8 Minimal Lua transport
 
-Same shape as `lua/eix/rpc.lua`, transport only:
+Same shape as `lua/eikasia/rpc.lua`, transport only:
 
 ```lua
 local uv = vim.uv or vim.loop
@@ -526,7 +526,7 @@ function Client.new(path, on_notification)
   self.pipe = uv.new_pipe(false)
   self.pipe:connect(path, function(err)
     if err then
-      vim.schedule(function() vim.notify("eix: " .. tostring(err), vim.log.levels.ERROR) end)
+      vim.schedule(function() vim.notify("eikasia: " .. tostring(err), vim.log.levels.ERROR) end)
       return
     end
     -- Requests made before the socket was ready are replayed in order.
@@ -577,7 +577,7 @@ return Client
 ```
 
 ```lua
-local Client = require("eix.rpc")
+local Client = require("eikasia.rpc")
 local rpc = Client.new(socket_path, function(message)
   if message.method == "session.event" then
     -- message.params.seq / message.params.kind / message.params.payload
@@ -598,4 +598,4 @@ end)
 ```
 
 For TCP, use `uv.new_tcp`, connect to host and port, send `auth` first, and wait for its response
-before flushing the queue, as `lua/eix/rpc.lua` does.
+before flushing the queue, as `lua/eikasia/rpc.lua` does.

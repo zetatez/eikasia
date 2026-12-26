@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the offline eval stub provider and task checks.
 
-No eix/eixd binaries and no provider credentials: only the Python stub math,
+No e/eikasiad binaries and no provider credentials: only the Python stub math,
 the scripted branch selection, the check evaluation and the exit-code rule.
 
     python3 evals/agent/test_offline_eval.py
@@ -183,7 +183,7 @@ class CheckTests(unittest.TestCase):
 class SessionSelectionTests(unittest.TestCase):
     def test_latest_session_prefers_exact_name_over_newer_coordinator(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "eix.sqlite3"
+            db = Path(tmp) / "eikasia.sqlite3"
             conn = sqlite3.connect(db)
             conn.execute(
                 "CREATE TABLE sessions (id TEXT, name TEXT, status TEXT, mode TEXT, "

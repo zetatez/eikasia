@@ -1,13 +1,13 @@
 # Worktrees
 
-By default every eix session shares its `cwd` with all the others. To let two sessions change the
+By default every eikasia session shares its `cwd` with all the others. To let two sessions change the
 same repository without stepping on each other, give a session a **git worktree**: its own
 directory, its own branch, with commits merged back through git.
 
 ```console
-$ eix new --worktree fix-login   # create the worktree now; the session runs inside it
-$ eix worktree list              # which sessions have a worktree, and does the directory exist
-$ eix ready                      # queue for integration (or press /ready in the TUI)
+$ e new --worktree fix-login   # create the worktree now; the session runs inside it
+$ e worktree list              # which sessions have a worktree, and does the directory exist
+$ e ready                      # queue for integration (or press /ready in the TUI)
 ```
 
 ## Directory and branch conventions
@@ -16,14 +16,14 @@ Worktrees are always created under the **main repository**:
 
 ```
 <repo>/.worktrees/<slug>   directory
-eix/<slug>                 branch
+eikasia/<slug>                 branch
 ```
 
 - `<slug>` comes from the session name (or `--name`, or an auto-generated short name) and is
   converted into a legal branch fragment.
 - If the name or branch already exists, a `-2`, `-3` … suffix is appended; an existing directory or
   branch is never silently reused.
-- eix appends `.worktrees/` to `.git/info/exclude` and **never touches your `.gitignore`**, so it
+- eikasia appends `.worktrees/` to `.git/info/exclude` and **never touches your `.gitignore`**, so it
   does not show up in `git status` and cannot be committed.
 - Paths are canonicalised absolute paths, so `cwd` stays stable when the repository sits behind a
   symlink.
@@ -36,16 +36,16 @@ eix/<slug>                 branch
 
 ## Three ways to create one
 
-eix only creates a worktree when you explicitly ask for one. There is no automatic mode: creating
+eikasia only creates a worktree when you explicitly ask for one. There is no automatic mode: creating
 or forking a session, submitting a prompt, and routing a task all leave you in the shared
 directory.
 
 ### 1. Command line
 
 ```console
-eix new --worktree              # repository of the current directory; worktree named after the session
-eix new --worktree --name feat-x # explicit name
-eix new --shared                # the explicit opposite: share the current directory, no worktree
+e new --worktree              # repository of the current directory; worktree named after the session
+e new --worktree --name feat-x # explicit name
+e new --shared                # the explicit opposite: share the current directory, no worktree
 ```
 
 `--worktree` and `--shared` are mutually exclusive and error out when combined. On success the CLI
@@ -73,23 +73,23 @@ to give the fork its own branch and checkout; `worktree: false` (CLI `--shared`)
 default explicitly.
 
 ```console
-eix fork --at 12 --name spike --worktree   # fresh branch + checkout for the fork
-eix fork --at 12 --shared                  # explicitly share the source workspace
+e fork --at 12 --name spike --worktree   # fresh branch + checkout for the fork
+e fork --at 12 --shared                  # explicitly share the source workspace
 ```
 
 Two details worth remembering:
 
 - With a worktree the CLI notes `files are shared through git only`: the forked directory is a
   **fresh checkout** and uncommitted changes are not copied. To roll files back, use
- `eix rewind`.
+ `e rewind`.
 - When sharing, the note reads `the workspace is shared; files were not rolled back`.
 - A forked worktree branches from the **source session's base branch**, not from its temporary
- `eix/<name>` branch.
+ `eikasia/<name>` branch.
 
 ## Listing and switching
 
 ```console
-$ eix worktree list
+$ e worktree list
 ● fix-login   3f2a91c4   ok      /home/me/repo/.worktrees/fix-login
 ○ spike       9b1e0077   missing /home/me/repo/.worktrees/spike
 ```
@@ -109,11 +109,11 @@ Commits made inside a worktree do not return to `main` on their own. The integra
 that:
 
 ```console
-eix ready                  # mark the current directory's session worktree as ready
-eix ready <SESSION_ID>     # explicit session (id or id prefix only, not a name)
-eix integrate status       # queue state
-eix integrate retry        # requeue
-eix integrate continue     # same, used after conflicts are repaired
+e ready                  # mark the current directory's session worktree as ready
+e ready <SESSION_ID>     # explicit session (id or id prefix only, not a name)
+e integrate status       # queue state
+e integrate retry        # requeue
+e integrate continue     # same, used after conflicts are repaired
 ```
 
 `retry` and `continue` are the same code path and both call `integration.continue` to requeue; the
@@ -134,7 +134,7 @@ The TUI equivalents are `/ready` and `/integrate`.
 4. `git rebase <base>` inside the worktree.
 5. Run the test command (`auto` by default, which detects the right command for Cargo, npm, Go, and
   Python repositories).
-6. `git merge --ff-only eix/<name>` in the base worktree.
+6. `git merge --ff-only eikasia/<name>` in the base worktree.
 7. Skip pushing when `push = false`; it **never force pushes**.
 
 The switches for steps 3, 5, and 7 all come from `[integration]`: `test`, `timeout_secs`,
@@ -168,27 +168,27 @@ a concrete branch name. You can also override it per repository with `base` in
 
 ### Your work survives a rebase conflict
 
-When conflict repair fails, eix backs up first and then runs `git rebase --abort` to return the
-branch to its pre-rebase state. Backups live in the **main repository's** `.git/eix/recovery/`
+When conflict repair fails, eikasia backs up first and then runs `git rebase --abort` to return the
+branch to its pre-rebase state. Backups live in the **main repository's** `.git/eikasia/recovery/`
 (linked worktrees write there too, because the common git dir outlives the worktree):
 
 ```
-.git/eix/recovery/<stamp>.patch    index + working tree diff, binaries included
-.git/eix/recovery/<stamp>-files/   one copy per conflicted or changed file
-.git/eix/recovery/<stamp>.txt      metadata: branch, HEAD, onto, conflicted file list
-refs/eix/recovery/<stamp>          a ref pointing at the original HEAD
+.git/eikasia/recovery/<stamp>.patch    index + working tree diff, binaries included
+.git/eikasia/recovery/<stamp>-files/   one copy per conflicted or changed file
+.git/eikasia/recovery/<stamp>.txt      metadata: branch, HEAD, onto, conflicted file list
+refs/eikasia/recovery/<stamp>          a ref pointing at the original HEAD
 ```
 
 Untracked files are neither patched nor copied (so a build directory is not duplicated wholesale);
 they are only recorded in the metadata, since `--abort` does not delete them anyway. If `--abort`
-fails, eix falls back to `--quit` and restores the branch explicitly.
+fails, eikasia falls back to `--quit` and restores the branch explicitly.
 
 ## Removing
 
 ```console
-eix worktree list            # get the session id first
-eix worktree rm 3f2a91c4     # refused by git when there are uncommitted changes
-eix worktree rm 3f2a91c4 --force   # discard uncommitted files
+e worktree list            # get the session id first
+e worktree rm 3f2a91c4     # refused by git when there are uncommitted changes
+e worktree rm 3f2a91c4 --force   # discard uncommitted files
 ```
 
 The positional argument goes through `resolve_session`, so it matches only a session id or id
@@ -198,14 +198,14 @@ name**.
 The implementation runs `git worktree remove [--force] <path>` followed by `git worktree prune`.
 Three things to know:
 
-- **The `eix/<name>` branch is not deleted**; clean it up yourself with `git branch -d`.
+- **The `eikasia/<name>` branch is not deleted**; clean it up yourself with `git branch -d`.
 - If the directory was already deleted by hand, `remove` fails; running `git worktree prune`
   directly is easier.
 - On success the session still exists: `cwd` moves back to the **main repository root**, the
  `worktree` field is cleared, and integration state resets to `pending`. In other words, moving a
   session back to the shared directory is a supported path.
 - While the session is running a turn, or its integration is active, `remove` is refused (`busy`);
-  wait for the turn to end or run `eix integrate continue`.
+  wait for the turn to end or run `e integrate continue`.
 
 ## Interaction with other mechanisms
 
@@ -213,10 +213,10 @@ Three things to know:
   (alongside `.git`, `target`, and `node_modules`), so rolling back a session in one worktree never
   touches another. Snapshots inside a single worktree still skip `.git`, `target`, and the rest.
 - **Fork and rewind semantics are unchanged.** A fork with a worktree is a fresh checkout; use
- `eix rewind` to roll files back.
+ `e rewind` to roll files back.
 - **HTTP/SDK clients** use the same `session.create { worktree: true }` and
   `session.worktree.create` / `session.worktree.remove`; fields are defined in
-  [`crates/eix-core/src/protocol.rs`](../crates/eix-core/src/protocol.rs).
+  [`crates/eikasia-core/src/protocol.rs`](../crates/eikasia-core/src/protocol.rs).
 
 ## Configuration reference
 
@@ -235,7 +235,7 @@ pull_base = true        # fetch and pull --ff-only the base before rebasing
 push = false            # push the remote after a local fast-forward
 retry_max_secs = 300    # maximum backoff for transient failures
 notify_after = 3        # notify after this many consecutive failures; 0 = never
-pause_after = 0         # pause after this many consecutive failures, awaiting `eix integrate continue`; 0 = never
+pause_after = 0         # pause after this many consecutive failures, awaiting `e integrate continue`; 0 = never
 conflict_repair = true  # let the agent try to repair conflicts and test failures
 
 #[integration.repos."/abs/path"]
@@ -258,17 +258,17 @@ executable policy.
 `--cwd` (or the daemon's cwd) is not inside a git repository. Run `git init` first, or change
 directory.
 
-**The directory was created by `--worktree` but `eix worktree list` does not show it**
+**The directory was created by `--worktree` but `e worktree list` does not show it**
 The list shows only sessions that have a worktree. When the worktree was added but the session
 failed to be created, that `git worktree add` is not rolled back; confirm with `git worktree list`
 and remove it by hand.
 
 **A session should return to the shared directory**
-`eix worktree rm <SESSION_ID>` deletes the worktree directory and moves the session's `cwd` back to
+`e worktree rm <SESSION_ID>` deletes the worktree directory and moves the session's `cwd` back to
 the main repository root (not to the subdirectory it started in). To keep the directory, create a
 new session without `--worktree` instead.
 
 **Integration keeps failing**
-Start with `eix integrate status`. After repairing conflict failures as the message suggests, run
-`eix integrate continue`; when the base is dirty, commit or clean the base worktree by hand and
-then run `eix integrate retry`.
+Start with `e integrate status`. After repairing conflict failures as the message suggests, run
+`e integrate continue`; when the base is dirty, commit or clean the base worktree by hand and
+then run `e integrate retry`.

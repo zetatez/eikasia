@@ -251,7 +251,7 @@ export function useCommandRunner() {
             const sid = requireSession();
             if (!sid || !session) return;
             const result = await rpc<{ json: string }>("session.export", { session_id: sid });
-            const safe = session.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eix-session";
+            const safe = session.name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "eikasia-session";
             downloadText(`${safe}.json`, result.json);
             toast("success", "Thread exported");
             return;

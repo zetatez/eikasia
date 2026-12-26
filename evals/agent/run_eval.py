@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run eix on a small, deterministic coding benchmark.
+"""Run eikasia on a small, deterministic coding benchmark.
 
 The harness owns the whole loop: it creates a throwaway git repo per task,
-starts an isolated daemon, lets eix work in full mode, then applies hidden
+starts an isolated daemon, lets eikasia work in full mode, then applies hidden
 tests and records quality/efficiency metrics.
 
 It never reads the provider API key: the daemon and CLI load the user's
@@ -36,7 +36,7 @@ import score as scoring
 
 ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = Path(__file__).resolve().parent / "tasks"
-DEFAULT_CONFIG = Path.home() / ".config" / "eix" / "config.toml"
+DEFAULT_CONFIG = Path.home() / ".config" / "eikasia" / "config.toml"
 
 # Commands that create throwaway files or delete things the task didn't ask
 # about. They are not fatal, but they burn steps, so the score counts them.
@@ -131,9 +131,9 @@ def copy_tree(source: Path, target: Path) -> None:
 def git_init(repo: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(
-        ["git", "config", "user.email", "eval@eix.local"], cwd=repo, check=True
+        ["git", "config", "user.email", "eval@eikasia.local"], cwd=repo, check=True
     )
-    subprocess.run(["git", "config", "user.name", "eix eval"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "eikasia eval"], cwd=repo, check=True)
     subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
     subprocess.run(
         ["git", "commit", "-qm", "seed", "--allow-empty"], cwd=repo, check=True
@@ -556,15 +556,15 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
     root = Path(args.workdir) / run_id
     repo = root / "repo"
     data_dir = root / "data"
-    socket_path = root / "eix.sock"
+    socket_path = root / "eikasia.sock"
     root.mkdir(parents=True, exist_ok=True)
     repo.mkdir(parents=True)
     copy_tree(task_dir / "template", repo)
     git_init(repo)
 
-    eix = Path(args.bin_dir) / "eix"
-    eixd = Path(args.bin_dir) / "eixd"
-    if not eix.exists() or not eixd.exists():
+    eikasia = Path(args.bin_dir) / "e"
+    eikasiad = Path(args.bin_dir) / "eikasiad"
+    if not eikasia.exists() or not eikasiad.exists():
         raise RuntimeError(
             f"missing binaries in {args.bin_dir}: build with `cargo build`"
         )
@@ -572,18 +572,18 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
     env = os.environ.copy()
     env.update(
         {
-            "EIX_SOCKET": str(socket_path),
-            "EIX_DATA_DIR": str(data_dir),
-            "EIX_CONFIG": str(Path(args.config).expanduser()),
+            "EIKASIA_SOCKET": str(socket_path),
+            "EIKASIA_DATA_DIR": str(data_dir),
+            "EIKASIA_CONFIG": str(Path(args.config).expanduser()),
             "NO_COLOR": "1",
             "TERM": "dumb",
         }
     )
 
-    daemon_log = open(root / "eixd.log", "w")
+    daemon_log = open(root / "eikasiad.log", "w")
     daemon = subprocess.Popen(
         [
-            str(eixd),
+            str(eikasiad),
             "--socket",
             str(socket_path),
             "--data-dir",
@@ -623,7 +623,7 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
         wait_for_socket(socket_path, timeout=args.daemon_timeout)
         create = run(
             [
-                str(eix),
+                str(eikasia),
                 "new",
                 "--shared",
                 "--mode",
@@ -641,14 +641,14 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
             result["send"] = {"phase": "new", **create}
             return result
 
-        session = latest_session(data_dir / "eix.sqlite3", repo)
+        session = latest_session(data_dir / "eikasia.sqlite3", repo)
         if not session:
             result["send"] = {"phase": "new", "error": "session was not persisted"}
             return result
         result["session"] = session
 
         send = run(
-            [str(eix), "send", "--session", session["id"], meta["prompt"]],
+            [str(eikasia), "send", "--session", session["id"], meta["prompt"]],
             cwd=repo,
             env=env,
             timeout=args.timeout,
@@ -657,7 +657,7 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
         result["changes"] = git_changes(repo)
         result["duration_s"] = send["duration_s"]
 
-        events = read_events(data_dir / "eix.sqlite3", session["id"])
+        events = read_events(data_dir / "eikasia.sqlite3", session["id"])
         result["metrics"] = summarize_events(events)
         result["model"] = result["metrics"].get("model") or session.get("model")
         # Structural checks look at the agent's own output, so they must run
@@ -712,7 +712,7 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
             daemon.kill()
             daemon.wait(timeout=5)
         daemon_log.close()
-        log_path = root / "eixd.log"
+        log_path = root / "eikasiad.log"
         if log_path.exists():
             result["daemon_log"] = log_path.read_text(errors="replace")[-6000:]
         # Each run leaves a repo plus its cargo target behind. At 50+ tasks
@@ -796,7 +796,7 @@ def markdown_report(
     results: list[dict], summary: dict, args: argparse.Namespace
 ) -> str:
     lines = [
-        "# eix agent eval",
+        "# eikasia agent eval",
         "",
         f"- model: `{results[0].get('model') if results else '?'}`",
         f"- binary: `{args.bin_dir}`",
@@ -907,7 +907,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--bin-dir", default=str(ROOT / "target" / "debug"))
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
-    parser.add_argument("--workdir", default="/tmp/eix-agent-eval")
+    parser.add_argument("--workdir", default="/tmp/eikasia-agent-eval")
     parser.add_argument(
         "--output",
         default=str(ROOT / "evals" / "agent" / "reports" / "latest.json"),

@@ -1,1 +1,1 @@
-"""Harbor adapters for the eix coding agent (see eix_agent.py)."""
+"""Harbor adapters for the eikasia coding agent (see eikasia_agent.py)."""

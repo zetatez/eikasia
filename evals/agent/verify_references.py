@@ -292,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
 
     coverage = coverage_summary(all_tasks)
     results = []
-    with tempfile.TemporaryDirectory(prefix="eix-ref-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="eikasia-ref-") as tmp:
         for task in selected:
             result = check_task(task, Path(tmp))
             results.append(result)

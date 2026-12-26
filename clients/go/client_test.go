@@ -1,4 +1,4 @@
-package eix
+package eikasia
 
 import (
 	"context"

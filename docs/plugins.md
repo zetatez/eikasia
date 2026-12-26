@@ -1,17 +1,17 @@
-# eix plugin system design
+# eikasia plugin system design
 
 - Status: the kernel, hooks, UI view tree, inter-plugin RPC, fine-grained allowlists,
   lifecycle management, pack/verify/lockfile, and the Python and TypeScript SDKs are implemented. WASM and a
   hosted runtime remain future milestones.
 - Native dylib extensions: see [`plugin-dylib.md`](plugin-dylib.md). P1 has landed: the `DylibBackend`
   loader plus `describe`, `tool.call`, and `command.run`.
-- Scope: `eixd` (host), `eix-core` (protocol, manifest, packaging), and `eix-tui` (UI rendering
+- Scope: `eikasiad` (host), `eikasia-core` (protocol, manifest, packaging), and `eikasia-tui` (UI rendering
   and CLI).
-- Related code: `crates/eix-core/src/plugin.rs`, `crates/eix-core/src/plugin_package.rs`,
- `crates/eixd/src/plugin/`, `crates/eixd/src/server.rs`, `crates/eix-tui/src/tui/app/`, and
- `crates/eix-tui/src/main.rs`.
+- Related code: `crates/eikasia-core/src/plugin.rs`, `crates/eikasia-core/src/plugin_package.rs`,
+ `crates/eikasiad/src/plugin/`, `crates/eikasiad/src/server.rs`, `crates/eikasia-tui/src/tui/app/`, and
+ `crates/eikasia-tui/src/main.rs`.
 
-This document describes the eix plugin system: contribution points, hooks, UI, and fine-grained
+This document describes the eikasia plugin system: contribution points, hooks, UI, and fine-grained
 authorization, then the architecture, protocol, security boundaries, and implementation status.
 
 ## 0. Current implementation status
@@ -35,15 +35,15 @@ Implemented:
 | Settings | Manifest `settings = "schema.json"` must be in-package, `type: object`, and at most 256 KiB; `plugin.settings.set` validates, writes back, and notifies the plugin |
 | UI view tree | `ui/render`, `ui/action`, `ui/pick`; `UiNode` supports text/markdown/heading/divider/list/table/form/actions/picker/group; the TUI renders into a text overlay and prints a `/plugins act` hint |
 | Observability | 500-line ring buffer per plugin, `plugin.logs {name, since, limit}`, `plugin.logs.clear`, `plugin.doctor`; TUI `/plugins logs|doctor` and a statusline health marker |
-| Distribution | `eix plugin pack/verify/install/update/uninstall/trust/untrust`; detached Ed25519 plus SHA-256 checksums, `plugins.lock`, `require_signature`, `min_host_version`, `target`/`artifact` |
-| SDKs | `eix-plugin-sdk` (Rust), `sdks/python`, `sdks/typescript`; `sdks/conformance/run.py` runs the protocol conformance suite |
+| Distribution | `e plugin pack/verify/install/update/uninstall/trust/untrust`; detached Ed25519 plus SHA-256 checksums, `plugins.lock`, `require_signature`, `min_host_version`, `target`/`artifact` |
+| SDKs | `eikasia-plugin-sdk` (Rust), `sdks/python`, `sdks/typescript`; `sdks/conformance/run.py` runs the protocol conformance suite |
 | Example | `examples/plugins/echo/` demonstrates tools, an action command, events, and storage |
 
 Not yet implemented:
 
 - Host API coverage for dylib plugins is limited to the synchronous-safe surface
  (`log/info/ping/notify/storage.*/secrets.get/fs.*/session.*/blob.*`); `net`, `ui`, `rpc`, and `jobs` still return
- `EIX_ERR_DENIED`. See [`plugin-dylib.md`](plugin-dylib.md).
+ `EIKASIA_ERR_DENIED`. See [`plugin-dylib.md`](plugin-dylib.md).
 - Editing settings inside the TUI; `plugin.settings.set` works, but the TUI only displays values.
 - A registry, automatic upgrades, and the WASM or hosted runtime.
 
@@ -77,7 +77,7 @@ Solved in later milestones:
 9. Lifecycle: `lazy`, backoff restart, config-diff reload, ring-buffer logs, and `plugin.doctor`.
 10. Security: `require_signature`, `min_host_version`, platform `target`/`artifact`, and an opt-in Linux
    sandbox.
-11. SDKs: Rust `eix-plugin-sdk`, the Python and TypeScript SDKs, and a shared conformance harness.
+11. SDKs: Rust `eikasia-plugin-sdk`, the Python and TypeScript SDKs, and a shared conformance harness.
 
 Still open:
 
@@ -130,7 +130,7 @@ Still open:
 ## 3. Architecture
 
 ```text
-eixd
+eikasiad
    turn / tool / prompt / approval pipeline
    ExtensionRegistry
     tools · commands · hooks · events · ui · themes · rpc · jobs
@@ -148,7 +148,7 @@ eixd
 | Form           | Needs a process         | Good for                                                                     | Capabilities                         |
 | ---            | ---                     | ---                                                                          | ---                                  |
 | Service        | yes                     | Tools, hooks, events, RPC, network, files, secrets, background work          | Host API                             |
-| Native (dylib) | no (loaded into `eixd`) | Performance-sensitive tools and commands, first-party deep extensions        | ABI v1 plus the synchronous host API |
+| Native (dylib) | no (loaded into `eikasiad`) | Performance-sensitive tools and commands, first-party deep extensions        | ABI v1 plus the synchronous host API |
 | UI             | yes                     | Text panels, status, pickers, notifications, view trees                      | Declarative surfaces plus `UiNode`   |
 | Declarative    | no                      | Commands, skills, agents, themes, keybindings, MCP servers, permission rules | Static contributions                 |
 
@@ -173,12 +173,12 @@ checks, same hook routing, same UI model.
 
 ### 4.1 Directory layout
 
-A package is a directory containing `eix-plugin.toml`, an optional settings schema, and either a
+A package is a directory containing `eikasia-plugin.toml`, an optional settings schema, and either a
 server entry point or a dylib:
 
 ```text
 plugins/acme/
-   eix-plugin.toml
+   eikasia-plugin.toml
    settings.schema.json
    libacme.so
 ```
@@ -210,11 +210,11 @@ args = ["server.py"]
 # [components.ui]
 # entry = "ui.json"
 
-# Optional: distribution metadata. `eix plugin pack` generates checksums, and the signature covers it.
+# Optional: distribution metadata. `e plugin pack` generates checksums, and the signature covers it.
 # [package]
 # publisher = "acme"
-# signature = "eix-plugin.sig"
-# checksums = "eix-plugin.sums"
+# signature = "eikasia-plugin.sig"
+# checksums = "eikasia-plugin.sums"
 
 [[contributes.commands]]
 name = "sync"
@@ -312,7 +312,7 @@ Runtime commands may carry `action` too:
 ```toml
 [plugins.acme]
 enabled = true
-manifest = "plugins/acme/eix-plugin.toml"
+manifest = "plugins/acme/eikasia-plugin.toml"
 timeout_secs = 30
 capabilities = ["tools", "commands", "hooks", "network", "secrets", "storage"]
 allowed_tools = ["search_*"]
@@ -399,7 +399,7 @@ NDJSON over stdio, with explicit constraints:
   "protocol_version": 1,
   "api_version": 1,
   "plugin": {"name":"acme","version":"2.1.0"},
-  "host": {"name":"eixd","version":"0.9.0"},
+  "host": {"name":"eikasiad","version":"0.9.0"},
   "features": [
     "content_blocks","cancel","hooks","ui","rpc","jobs",
     "fs","net","secrets","session_read","blobs","command_actions"
@@ -684,7 +684,7 @@ A plugin declares `settings = "settings.schema.json"` in its manifest:
  | Tier                  | Default                      | Notes                                                                                   |
  | ---                   | ---                          | ---                                                                                     |
  | Built-in tools        | Trusted                      | Existing risk classification                                                            |
- | dylib plugins         | Fully trusted                | Run in the `eixd` address space; only signed or explicitly trusted libraries are loaded |
+ | dylib plugins         | Fully trusted                | Run in the `eikasiad` address space; only signed or explicitly trusted libraries are loaded |
  | Declarative plugins   | Trusted but path-constrained | Static content only                                                                     |
  | Service plugins       | Untrusted                    | Tools need approval by default; hooks cannot approve                                    |
  | UI plugins            | Untrusted                    | Host-rendered, bounded nodes                                                            |
@@ -743,16 +743,16 @@ require_signature = true
 
 ### 10.5 Supply chain
 
-- `eix plugin pack <dir>` writes `eix-plugin.sums`: one `<sha256>\t<relative/path>` line per file,
+- `e plugin pack <dir>` writes `eikasia-plugin.sums`: one `<sha256>\t<relative/path>` line per file,
   covering everything except the checksums and signature files.
-- `eix plugin verify <dir> [--allow-unsigned]` checks the sums and, when `eix-plugin.sig` exists,
+- `e plugin verify <dir> [--allow-unsigned]` checks the sums and, when `eikasia-plugin.sig` exists,
   verifies the detached Ed25519 signature against the trust store.
-- The signature covers the raw bytes of `eix-plugin.sums`; the default signature file is
- `eix-plugin.sig`, overridable in `[package] signature`.
-- `eix plugin trust <publisher> <base64-public-key>` and `untrust` manage the global
+- The signature covers the raw bytes of `eikasia-plugin.sums`; the default signature file is
+ `eikasia-plugin.sig`, overridable in `[package] signature`.
+- `e plugin trust <publisher> <base64-public-key>` and `untrust` manage the global
  `plugin-trust.toml`.
-- `eix plugin install <dir> [--force] [--allow-unsigned]` verifies first, copies into
- `~/.config/eix/plugins/<name>`, then writes `[plugins.<name>]` into the config.
+- `e plugin install <dir> [--force] [--allow-unsigned]` verifies first, copies into
+ `~/.config/eikasia/plugins/<name>`, then writes `[plugins.<name>]` into the config.
 - `--allow-unsigned` backfills `[package]` for a local directory and repacks it, which helps during
   development; production distribution should still be signed.
 - `target` (aliases such as `linux-x86_64`, `x86_64-unknown-linux-gnu`, `amd64`) together with `artifact` and `path`
@@ -760,10 +760,10 @@ require_signature = true
 - `min_host_version` in the manifest is enforced when the daemon loads it; the host version is
   exposed through `PLUGIN_HOST_VERSION`.
 - Installation refuses symlinks, path escapes, and extra files absent from the checksums.
-- `~/.config/eix/plugins/plugins.lock` records version, publisher, and checksums of installed
-  plugins; `eix plugin verify-lock` (library function `verify_lock`) detects drift and exits
+- `~/.config/eikasia/plugins/plugins.lock` records version, publisher, and checksums of installed
+  plugins; `e plugin verify-lock` (library function `verify_lock`) detects drift and exits
   non-zero on failure.
-- There is no registry and no automatic upgrade yet; `eix plugin update <dir>` re-verifies and
+- There is no registry and no automatic upgrade yet; `e plugin update <dir>` re-verifies and
   overwrites the install, then writes the config back.
 
 ---
@@ -837,8 +837,8 @@ pub struct PluginManifest {
 
 pub struct PluginPackage {
   pub publisher: Option<String>,
-  pub signature: Option<PathBuf>,     // defaults to eix-plugin.sig
-  pub checksums: Option<PathBuf>,     // defaults to eix-plugin.sums
+  pub signature: Option<PathBuf>,     // defaults to eikasia-plugin.sig
+  pub checksums: Option<PathBuf>,     // defaults to eikasia-plugin.sums
 }
 
 pub struct PluginContributions {
@@ -911,7 +911,7 @@ methods come back from `initialize`.
 - `require_signature`: refuse unsigned packages or packages without `[package]`; default false.
 - `sandbox`: enable no_new_privs, PDEATHSIG, rlimits, and Landlock on Linux; a no-op elsewhere.
   Default false.
-- `manifest`: `eix-plugin.toml`, resolved relative to the config cwd; its `name` must match the
+- `manifest`: `eikasia-plugin.toml`, resolved relative to the config cwd; its `name` must match the
   config key. A manifest with `components.dylib` is equivalent to configuring `library`.
 - `capabilities`: can only narrow the manifest's request; empty means adopt the request or
  `[tools, commands]`.
@@ -958,17 +958,17 @@ Project-level configuration still cannot add or modify plugins.
 
 ### 13.2 Development
 
-- `eix plugin new <name> [--python|--dylib]` scaffolds a Python plugin or a dylib manifest;
- `eix plugin run` runs it in the foreground, and `eix plugin test` performs a 10 s initialize
+- `e plugin new <name> [--python|--dylib]` scaffolds a Python plugin or a dylib manifest;
+ `e plugin run` runs it in the foreground, and `e plugin test` performs a 10 s initialize
   handshake check.
-- `eix plugin pack/verify/install/update/uninstall/verify-lock/trust/untrust` are implemented;
+- `e plugin pack/verify/install/update/uninstall/verify-lock/trust/untrust` are implemented;
   install and update write `[plugins.<name>]` and `plugins.lock` directly.
-- SDKs: `crates/eix-plugin-sdk` (Rust), `sdks/python/eix_plugin.py`, and `sdks/typescript/`
-  (ESM plus `.d.ts`). Note that `eix-sdk` is the daemon HTTP client, not a plugin SDK.
+- SDKs: `crates/eikasia-plugin-sdk` (Rust), `sdks/python/eikasia_plugin.py`, and `sdks/typescript/`
+  (ESM plus `.d.ts`). Note that `eikasia-sdk` is the daemon HTTP client, not a plugin SDK.
 - Conformance: `sdks/conformance/run.py` starts a plugin and covers initialize, tools/call,
   commands/run, hooks/run, ui/render, and shutdown. The Python and TypeScript fixtures both have
   entry points; see each SDK README.
-- Documentation: this file plus the type definitions in `crates/eix-core/src/plugin.rs`.
+- Documentation: this file plus the type definitions in `crates/eikasia-core/src/plugin.rs`.
 - Examples: `examples/plugins/echo/` covers tools, commands, actions, events, and storage;
  `sdks/*/examples/` covers the SDKs.
 
@@ -998,13 +998,13 @@ Project-level configuration still cannot add or modify plugins.
 - Split `PluginManager` into `mod`, `client`, and `host_api`.
 - Unify the tools, commands, and events registries with startup validation.
 - Add state enums, declarative commands, tool-name filtering, and event subscriptions.
-- Acceptance: `cargo test -p eixd plugin` and the plugin e2e suite cover the new protocol.
+- Acceptance: `cargo test -p eikasiad plugin` and the plugin e2e suite cover the new protocol.
 
 ### Phase 1: protocol and SDKs (done)
 
 - JSON-RPC 2.0 frames, multiplexing, cancellation, and content blocks have landed.
 - The Python and TypeScript SDKs plus the shared conformance harness have landed; Rust uses
- `eix-plugin-sdk`.
+ `eikasia-plugin-sdk`.
 - Acceptance: a slow tool does not block a second call on the same plugin, and cancellation works.
 
 ### Phase 2: hooks, declarative plugins, action commands (core done)
@@ -1069,21 +1069,21 @@ Project-level configuration still cannot add or modify plugins.
 
 | Location | Status |
 | --- | --- |
-| `crates/eix-core/src/plugin.rs` | Manifest, config, JSON-RPC, content blocks, hooks/ui/rpc, `UiNode`, action and settings types |
-| `crates/eix-core/src/plugin_package.rs` | `pack` / `verify` / `install` / `update`, checksums, Ed25519, trust store, `plugins.lock` / `verify_lock` |
-| `crates/eixd/src/plugin/mod.rs` | `PluginManager`, registry, lifecycle and supervisor, logs/doctor, hook pipeline, RPC routing, declarative and action commands, UI rendering, backend selection, `degraded` counters, settings writes |
-| `crates/eixd/src/plugin/logs.rs` | 500-line ring buffer per plugin, seq paging, redaction, error_count and last |
-| `crates/eixd/src/plugin/backend.rs` | `ExtensionBackend` trait and `BackendFuture` |
-| `crates/eixd/src/plugin/process.rs` | `ProcessBackend`: the JSON-RPC child-process adapter |
-| `crates/eixd/src/plugin/dylib.rs` | `DylibBackend`, ABI checks, method translation, timeouts, dylib host API |
-| `crates/eixd/src/plugin/client.rs` | Process spawn, sandbox, writer/reader, request multiplexing, timeout cancellation, event delivery, features |
-| `crates/eixd/src/plugin/host_api.rs` | `HostContext`, shared `WorkspaceFs`/blob, fs/net/secrets/session/ui/rpc/job, capability checks |
-| `crates/eixd/src/server.rs` | `plugin.command.run`, `plugin.settings[.set]`, `plugin.ui.list|render|action|pick`, `plugin.logs[.clear]`, `plugin.doctor`, watcher self-write suppression, turn/tool/prompt hook wiring |
-| `crates/eixd/src/classifier.rs` | `RiskCategory::Plugin` retained; plugin tools need approval by default |
-| `crates/eix-tui/src/main.rs` | `eix plugin new/run/test/pack/verify/install/update/uninstall/trust/untrust` CLI |
-| `crates/eix-tui/src/tui/app/` | `/plugins [name|logs|doctor|start|stop|restart|enable|disable|uninstall|set|open|action|act|pick]`, `plugin.ui.*`, and view-tree rendering in `plugin_ui.rs` |
-| `crates/eix-core/src/config.rs` | `plugins` parsing and allowlist validation, `register_plugin` / `remove_plugin_config`; a project-level `plugins` table is still dropped |
-| `crates/eix-plugin-sdk/` | The Rust plugin SDK |
+| `crates/eikasia-core/src/plugin.rs` | Manifest, config, JSON-RPC, content blocks, hooks/ui/rpc, `UiNode`, action and settings types |
+| `crates/eikasia-core/src/plugin_package.rs` | `pack` / `verify` / `install` / `update`, checksums, Ed25519, trust store, `plugins.lock` / `verify_lock` |
+| `crates/eikasiad/src/plugin/mod.rs` | `PluginManager`, registry, lifecycle and supervisor, logs/doctor, hook pipeline, RPC routing, declarative and action commands, UI rendering, backend selection, `degraded` counters, settings writes |
+| `crates/eikasiad/src/plugin/logs.rs` | 500-line ring buffer per plugin, seq paging, redaction, error_count and last |
+| `crates/eikasiad/src/plugin/backend.rs` | `ExtensionBackend` trait and `BackendFuture` |
+| `crates/eikasiad/src/plugin/process.rs` | `ProcessBackend`: the JSON-RPC child-process adapter |
+| `crates/eikasiad/src/plugin/dylib.rs` | `DylibBackend`, ABI checks, method translation, timeouts, dylib host API |
+| `crates/eikasiad/src/plugin/client.rs` | Process spawn, sandbox, writer/reader, request multiplexing, timeout cancellation, event delivery, features |
+| `crates/eikasiad/src/plugin/host_api.rs` | `HostContext`, shared `WorkspaceFs`/blob, fs/net/secrets/session/ui/rpc/job, capability checks |
+| `crates/eikasiad/src/server.rs` | `plugin.command.run`, `plugin.settings[.set]`, `plugin.ui.list|render|action|pick`, `plugin.logs[.clear]`, `plugin.doctor`, watcher self-write suppression, turn/tool/prompt hook wiring |
+| `crates/eikasiad/src/classifier.rs` | `RiskCategory::Plugin` retained; plugin tools need approval by default |
+| `crates/eikasia-tui/src/main.rs` | `e plugin new/run/test/pack/verify/install/update/uninstall/trust/untrust` CLI |
+| `crates/eikasia-tui/src/tui/app/` | `/plugins [name|logs|doctor|start|stop|restart|enable|disable|uninstall|set|open|action|act|pick]`, `plugin.ui.*`, and view-tree rendering in `plugin_ui.rs` |
+| `crates/eikasia-core/src/config.rs` | `plugins` parsing and allowlist validation, `register_plugin` / `remove_plugin_config`; a project-level `plugins` table is still dropped |
+| `crates/eikasia-plugin-sdk/` | The Rust plugin SDK |
 | `sdks/python/`, `sdks/typescript/` | Python and TS/JS plugin SDKs, examples, and tests |
 | `sdks/conformance/` | The shared protocol conformance harness |
 | `examples/plugins/echo/` | An example covering JSON-RPC 2.0, content blocks, storage, events, and an action |

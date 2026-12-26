@@ -1,16 +1,16 @@
-// Package eix is a dependency-free Go client for the eix daemon HTTP API.
+// Package eikasia is a dependency-free Go client for the eikasia daemon HTTP API.
 //
-// The daemon must expose HTTP (`[server] http` / `EIX_HTTP`) and a bearer
+// The daemon must expose HTTP (`[server] http` / `EIKASIA_HTTP`) and a bearer
 // token. Create a client with New and call the typed helpers:
 //
-//	client := eix.New("http://127.0.0.1:7778", token)
-//	session, err := client.CreateSession(ctx, eix.CreateSessionParams{Name: "task"})
+//	client := eikasia.New("http://127.0.0.1:7778", token)
+//	session, err := client.CreateSession(ctx, eikasia.CreateSessionParams{Name: "task"})
 //	if err != nil { ... }
-//	_, err = client.SetInterrupt(ctx, session.ID, eix.InterruptNever)
+//	_, err = client.SetInterrupt(ctx, session.ID, eikasia.InterruptNever)
 //
 // Every helper is a thin wrapper over POST /rpc; RPC escapes to any method the
 // daemon exposes.
-package eix
+package eikasia
 
 import (
 	"bytes"
@@ -34,13 +34,13 @@ type Error struct {
 func (e *Error) Error() string {
 	switch {
 	case e.Code != "" && e.Message != "":
-		return fmt.Sprintf("eix: %s (%s, HTTP %d)", e.Message, e.Code, e.Status)
+		return fmt.Sprintf("eikasia: %s (%s, HTTP %d)", e.Message, e.Code, e.Status)
 	case e.Message != "":
-		return fmt.Sprintf("eix: %s (HTTP %d)", e.Message, e.Status)
+		return fmt.Sprintf("eikasia: %s (HTTP %d)", e.Message, e.Status)
 	case e.Code != "":
-		return fmt.Sprintf("eix: %s (HTTP %d)", e.Code, e.Status)
+		return fmt.Sprintf("eikasia: %s (HTTP %d)", e.Code, e.Status)
 	default:
-		return fmt.Sprintf("eix: HTTP %d", e.Status)
+		return fmt.Sprintf("eikasia: HTTP %d", e.Status)
 	}
 }
 
@@ -111,7 +111,7 @@ func (c *Client) RPC(ctx context.Context, method string, params, out any) error 
 		Params:  params,
 	})
 	if err != nil {
-		return fmt.Errorf("eix: encode %s: %w", method, err)
+		return fmt.Errorf("eikasia: encode %s: %w", method, err)
 	}
 	resp, err := c.do(ctx, http.MethodPost, "/rpc", payload, true)
 	if err != nil {
@@ -123,7 +123,7 @@ func (c *Client) RPC(ctx context.Context, method string, params, out any) error 
 	}
 	var envelope rpcResponse
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return fmt.Errorf("eix: decode %s response: %w", method, err)
+		return fmt.Errorf("eikasia: decode %s response: %w", method, err)
 	}
 	if envelope.ID != id {
 		return &Error{
@@ -143,7 +143,7 @@ func (c *Client) RPC(ctx context.Context, method string, params, out any) error 
 		return nil
 	}
 	if err := json.Unmarshal(envelope.Result, out); err != nil {
-		return fmt.Errorf("eix: decode %s result: %w", method, err)
+		return fmt.Errorf("eikasia: decode %s result: %w", method, err)
 	}
 	return nil
 }
@@ -196,7 +196,7 @@ func (c *Client) Pair(ctx context.Context, code, name string) (*PairResult, erro
 	}
 	var out PairResult
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, fmt.Errorf("eix: decode pairing response: %w", err)
+		return nil, fmt.Errorf("eikasia: decode pairing response: %w", err)
 	}
 	if out.Token == "" {
 		return nil, &Error{Status: resp.StatusCode, Code: "bad_response", Message: "malformed pairing response"}
@@ -413,7 +413,7 @@ func (c *Client) getJSON(ctx context.Context, path string, authenticated bool, o
 		return decodeHTTPError(resp)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("eix: decode %s: %w", path, err)
+		return fmt.Errorf("eikasia: decode %s: %w", path, err)
 	}
 	return nil
 }

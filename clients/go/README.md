@@ -1,6 +1,6 @@
-# eix Go client
+# eikasia Go client
 
-Dependency-free Go client for the eix daemon HTTP API. It speaks JSON-RPC 2.0
+Dependency-free Go client for the eikasia daemon HTTP API. It speaks JSON-RPC 2.0
 over `POST /rpc` and reads the `/events` SSE stream with the standard library.
 
 The daemon must expose HTTP:
@@ -8,7 +8,7 @@ The daemon must expose HTTP:
 ```toml
 [server]
 http = "127.0.0.1:7778"
-token = "{env:EIX_TOKEN}"
+token = "{env:EIKASIA_TOKEN}"
 ```
 
 ```sh
@@ -16,7 +16,7 @@ cd clients/go
 go test ./...
 ```
 
-The module path is `github.com/zetatez/eix/clients/go`; depend on it with a
+The module path is `github.com/zetatez/eikasia/clients/go`; depend on it with a
 local `replace` while the package is unpublished.
 
 ## Quick start
@@ -29,12 +29,12 @@ import (
 	"fmt"
 	"log"
 
-	eix "github.com/zetatez/eix/clients/go"
+	eikasia "github.com/zetatez/eikasia/clients/go"
 )
 
 func main() {
 	ctx := context.Background()
-	client := eix.New("http://127.0.0.1:7778", "your-token")
+	client := eikasia.New("http://127.0.0.1:7778", "your-token")
 
 	health, err := client.Health(ctx)
 	if err != nil {
@@ -42,7 +42,7 @@ func main() {
 	}
 	fmt.Println(health.Version)
 
-	session, err := client.CreateSession(ctx, eix.CreateSessionParams{
+	session, err := client.CreateSession(ctx, eikasia.CreateSessionParams{
 		Name: "task",
 		Cwd:  "/repo",
 	})
@@ -51,11 +51,11 @@ func main() {
 	}
 
 	// Cards only pull focus in the pane the user is reading.
-	if _, err := client.SetInterrupt(ctx, session.ID, eix.InterruptFocused); err != nil {
+	if _, err := client.SetInterrupt(ctx, session.ID, eikasia.InterruptFocused); err != nil {
 		log.Fatal(err)
 	}
 	// Let the agent work unattended: no cards, no question tool.
-	if _, err := client.SetInterrupt(ctx, session.ID, eix.InterruptNever); err != nil {
+	if _, err := client.SetInterrupt(ctx, session.ID, eikasia.InterruptNever); err != nil {
 		log.Fatal(err)
 	}
 
@@ -63,7 +63,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	result, err := client.Wait(ctx, session.ID, eix.WaitOptions{TurnID: started.TurnID})
+	result, err := client.Wait(ctx, session.ID, eikasia.WaitOptions{TurnID: started.TurnID})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -77,12 +77,12 @@ A browser or another machine should not copy the daemon's static token. Mint a
 one-time code locally and redeem it over HTTP:
 
 ```sh
-eix pair --name laptop
+e pair --name laptop
 # pairing code: 1a2b-3c4d-5e6f-7a8b
 ```
 
 ```go
-anonymous := eix.New("http://127.0.0.1:7778", "")
+anonymous := eikasia.New("http://127.0.0.1:7778", "")
 paired, err := anonymous.Pair(ctx, "1a2b-3c4d-5e6f-7a8b", "laptop")
 if err != nil {
 	log.Fatal(err)
@@ -91,8 +91,8 @@ client := anonymous.WithToken(paired.Token)
 ```
 
 ```sh
-eix pair list
-eix pair revoke <id>
+e pair list
+e pair revoke <id>
 ```
 
 ## Sessions and turns
@@ -156,7 +156,7 @@ for {
 			Risk       string `json:"risk"`
 		}
 		_ = notification.Decode(&approval)
-		_, _ = client.Approve(ctx, session.ID, approval.ApprovalID, eix.ApprovalChoice{})
+		_, _ = client.Approve(ctx, session.ID, approval.ApprovalID, eikasia.ApprovalChoice{})
 	}
 }
 ```
@@ -184,14 +184,14 @@ for {
 
 ## Errors
 
-Failures are `*eix.Error`:
+Failures are `*eikasia.Error`:
 
 ```go
-var e *eix.Error
+var e *eikasia.Error
 if errors.As(err, &e) {
 	fmt.Println(e.Status, e.Code, e.Message)
 }
-if eix.IsUnauthorized(err) {
+if eikasia.IsUnauthorized(err) {
 	// The token is missing, revoked or wrong.
 }
 ```

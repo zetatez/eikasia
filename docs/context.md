@@ -63,7 +63,7 @@ at `clamp(budget/32, 4096, 16384)` tokens.
 | `tool_output_tokens` | Cap on a single tool result entering the request. `0` (default) follows the window: a sixty-fourth of the budget, between 4,000 and 16,000. The full output stays in the event log |
 | `image_tokens` | Conservative per-image estimate, since vision pricing varies by model; overridable |
 
-The cut point is token-based: eix walks backwards until it has kept roughly
+The cut point is token-based: eikasia walks backwards until it has kept roughly
 the retention window of the newest conversation, and always keeps the newest user turn. There is no
 separate minimum-turn setting. When the whole conversation is one turn that outgrew the budget, the
 middle of that turn is summarized instead and the instruction plus the newest steps are kept, so a
@@ -90,17 +90,17 @@ budget; the others are protected and dropped only when the request cannot fit at
 Two rows are exceptions to "cap": the `system` and `instructions` sectors are **never truncated**.
 The system prompt states how the agent works, and instruction files state the user's own policy;
 cutting either silently drops part of what the model is meant to follow, and it cannot tell which
-part went missing. When either exceeds its row's value, `eix doctor` reports the measured size and
+part went missing. When either exceeds its row's value, `e doctor` reports the measured size and
 the threshold, and the text still goes out whole. Shorten `provider_runtime.system_prompt`, the
 `AGENTS.md` chain, or the installed skills instead.
 
 The system ceiling matches what comparable harnesses ship (codex's main prompt is ~5.4-6k tokens,
-opencode's variants 0.6-2.2k); eix's own base plus directives plus a 25-skill catalog measures ~3.5k.
+opencode's variants 0.6-2.2k); eikasia's own base plus directives plus a 25-skill catalog measures ~3.5k.
 
 ## 3. Instruction files
 
 `instructions_files` is a list of workspace-relative paths; missing files are skipped. In
-addition, `AGENTS.md` is read once from the eix config directory (`~/.config/eix/AGENTS.md`).
+addition, `AGENTS.md` is read once from the eikasia config directory (`~/.config/eikasia/AGENTS.md`).
 
 Precedence matches the usual agent convention: the closer a file is to the current directory, the
 later it is appended, and on conflict the later file wins. Put general preferences in the global
@@ -133,7 +133,7 @@ replaying the whole session. Each automatic attempt also folds at most about a q
 call. The first compaction still sends the live conversation. Automatic attempts are not time
 limited: if a summary frees little or fails, it is retried as soon as new messages or tool results
 arrive; `/compact` and context-length recovery run immediately regardless. When the provider cannot
-produce a usable summary, eix writes a deterministic rollover note instead, so the request shrinks
+produce a usable summary, eikasia writes a deterministic rollover note instead, so the request shrinks
 without another failing summary call on every round; the full text stays in the event log.
 
 Both automatic and manual compaction are **asynchronous**. The turn keeps running while the summary
@@ -155,7 +155,7 @@ with a 128k or 1M model instead of compacting at a fixed 32k ceiling. The effect
 window minus a fixed `reserve_tokens` (16,384 by default), so a 200k model gets 183,616 tokens and
 a 1M model gets 983,616. The window comes from the model entry,
 `[provider_runtime].context_tokens`, or a provider catalog entry that has already been fetched, so
-the budget adapts to each model's maximum. When the window is unknown, eix starts from a
+the budget adapts to each model's maximum. When the window is unknown, eikasia starts from a
 conservative 32k fallback and learns the route's real budget from the task's own traffic: a
 successful request whose prompt approaches the current budget raises it by 1.5x (one step per
 request, never a jump to the untrimmed backlog), and a context-length error lowers it (using a limit
@@ -165,7 +165,7 @@ reuse it. A small task never approaches the budget, so it neither grows the budg
 separate probe request. Set an explicit `budget_tokens` to cap spending or to compact earlier; a
 value above the window is clamped automatically. An explicit budget or a reported window still wins
 over the learned value, but a budget learned from a real context-length failure is always applied as
-a ceiling: a provider that reports a window it does not actually accept therefore cannot make eix
+a ceiling: a provider that reports a window it does not actually accept therefore cannot make eikasia
 repeat the same overflow every turn.
 
 Auto-compaction compares the **untrimmed** request size with the effective budget. With the default
@@ -219,7 +219,7 @@ Put hard constraints in `AGENTS.md`, which compaction leaves untouched.
 
 **Compaction fires after a few messages.** Check whether the model declares `context_tokens`,
 whether an explicit `budget_tokens` is set below the real window, and whether
-`auto_compact_threshold` is too small. With an unknown window eix stays at 32k until a real request
+`auto_compact_threshold` is too small. With an unknown window eikasia stays at 32k until a real request
 needs more, then caches the learned budget in `<data>/model_limits.json`; opening `/model` once
 fetches the provider catalog, which can supply the window for listed models directly.
 

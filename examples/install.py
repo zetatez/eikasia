@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Copy the example agents, skills, commands, plugin and MCP server into the
-eix config directory. Nothing is overwritten unless --force is given.
+eikasia config directory. Nothing is overwritten unless --force is given.
 
-    ./examples/install.py              # into ${EIX_CONFIG_DIR:-~/.config/eix}
+    ./examples/install.py              # into ${EIKASIA_CONFIG_DIR:-~/.config/eikasia}
     ./examples/install.py --force      # replace existing files
     ./examples/install.py --dry-run    # print what would happen
 """
@@ -14,9 +14,9 @@ from pathlib import Path
 
 USAGE = """\
 Copy the example agents, skills, commands, plugin and MCP server into the
-eix config directory. Nothing is overwritten unless --force is given.
+eikasia config directory. Nothing is overwritten unless --force is given.
 
-    ./examples/install.py              # into ${EIX_CONFIG_DIR:-~/.config/eix}
+    ./examples/install.py              # into ${EIKASIA_CONFIG_DIR:-~/.config/eikasia}
     ./examples/install.py --force      # replace existing files
     ./examples/install.py --dry-run    # print what would happen
 """
@@ -40,12 +40,12 @@ def parse_args(argv):
 
 
 def config_dir():
-    """The directory the daemon reads, matching `eix_core::config::config_dir`."""
-    override = os.environ.get("EIX_CONFIG_DIR")
+    """The directory the daemon reads, matching `eikasia_core::config::config_dir`."""
+    override = os.environ.get("EIKASIA_CONFIG_DIR")
     if override:
         return Path(override)
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "eix"
+    return Path(base) / "eikasia"
 
 
 def copy_tree(src, dst, force, dry_run):
@@ -104,8 +104,8 @@ Files are in place. Two config blocks still have to be added to
 
 Then reload the daemon and check what loaded:
 
-  eix plugin test {target}/plugins/repo-guard
-  eix doctor""")
+  e plugin test {target}/plugins/repo-guard
+  e doctor""")
     return 0
 
 

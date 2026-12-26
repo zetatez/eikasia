@@ -1,16 +1,16 @@
 # LSP and language servers
 
-eix treats language servers as a **diagnostics source**, not as an IDE backend. After a file is
+eikasia treats language servers as a **diagnostics source**, not as an IDE backend. After a file is
 written it fetches compile and type errors once, and it exposes an `lsp` tool the model can call on
 demand for diagnostics or read-only navigation (`definition`, `references`, `hover`,
 `document_symbols`). There is no completion, rename, code action, or edit.
 
 Configuration lives under `[lsp.servers.<name>]` (see `config.tmpl.toml`); the implementation is in
-`crates/eixd/src/lsp.rs`.
+`crates/eikasiad/src/lsp.rs`.
 
 ## 1. What it actually does
 
-Each server is a stdio child process speaking over stdin/stdout. eix consumes exactly one
+Each server is a stdio child process speaking over stdin/stdout. eikasia consumes exactly one
 notification, `textDocument/publishDiagnostics`, and sends only read-only navigation requests
 (`definition`, `references`, `hover`, `documentSymbol`). Completion, rename, code actions and edits
 are out of scope.
@@ -37,12 +37,12 @@ landed.
   server's job.
 - **Narrow `initialize` capabilities.** Only `textDocument.publishDiagnostics` is declared, and both
   `workspace.configuration` and `workspaceFolders` are `false`. When a server sends a
-  `workspace/configuration` reverse request, eix answers `null`; every other reverse request
+  `workspace/configuration` reverse request, eikasia answers `null`; every other reverse request
    gets `null` as well.
 - **Timeouts.** A single-file collection window is `min(timeout_secs, 2s)` and stops after 500 ms of
   silence; a workspace scan is `min(timeout_secs, 5s)` with 800 ms of silence. `timeout_secs`
   itself is clamped to `1..=120`.
-- **Installs what is missing.** When the executable is not on `PATH`, eix installs it into its own
+- **Installs what is missing.** When the executable is not on `PATH`, eikasia installs it into its own
   data directory in the background (see section 7), and the server works once that finishes.
 - **Failure caching.** A server that is definitively unusable (no install recipe, install failed)
   goes into `missing` and is not respawned; other startup failures go into `failures`. Both mean
@@ -158,7 +158,7 @@ timeout_secs = 60
 env = { PYRIGHT_PYTHON_FORCE_VERSION = "latest" }
 ```
 
-**`[lsp]` belongs in the global config only.** A project config (`.eix/config.toml` inside a
+**`[lsp]` belongs in the global config only.** A project config (`.eikasia/config.toml` inside a
 repository) that sets `[lsp]` has the whole table dropped, with a warning reading
 `project config cannot set [lsp]; use the global config`. The table can spawn arbitrary processes,
 which makes it executable policy.
@@ -166,7 +166,7 @@ which makes it executable policy.
 ## 7. Installing servers per language
 
 With the default `auto_install = true`, a missing built-in server is installed in the background
-into eix's data directory (`eix/lsp` under `EIX_DATA_DIR` or the system data directory, with
+into eikasia's data directory (`eikasia/lsp` under `EIKASIA_DATA_DIR` or the system data directory, with
 executables in `lsp/bin`; on Windows, directly in `lsp`). It needs no sudo and writes nothing
 outside that directory.
 
@@ -303,7 +303,7 @@ go install github.com/sqls-server/sqls@latest
 brew install marksman
 ```
 
-The built-in argument is `server`. Link and anchor checking is marksman's main job; eix does not
+The built-in argument is `server`. Link and anchor checking is marksman's main job; eikasia does not
 duplicate it.
 
 ### Checking your installation
@@ -321,7 +321,7 @@ done
 ## 8. What diagnostics look like
 
 Single-file results are one line each as `path:line:column: severity: message`, with lines and
-columns starting at 1 (LSP is 0-based; eix adds one):
+columns starting at 1 (LSP is 0-based; eikasia adds one):
 
 ```
 /home/me/proj/src/main.rs:12:9: error: mismatched types
@@ -343,7 +343,7 @@ Limits: the first 50 entries for a single file; 2000 after aggregating a workspa
 | `servers` | output | Names of the servers that ran |
 | `skipped` | output | Files not opened because the cap was hit |
 
-The scan skips `.git`, `.hg`, `.svn`, `.eix`, `.opencode`, `node_modules`, `target`, `dist`, `build`,
+The scan skips `.git`, `.hg`, `.svn`, `.eikasia`, `.opencode`, `node_modules`, `target`, `dist`, `build`,
 `.venv`, `venv`, and `__pycache__`. Directory listings are cached for 30 seconds, up to 8 entries,
 and cleared on config reload.
 
@@ -367,7 +367,7 @@ server that never responds usually has wrong arguments; for example, `marksman` 
 `server` argument exits immediately, which surfaces as a closed connection.
 
 **`lsp server closed the connection`**
-The child exited. Run `command` plus `args` by hand to read its stderr; eix wires the server's
+The child exited. Run `command` plus `args` by hand to read its stderr; eikasia wires the server's
 stderr to `/dev/null`, so it never appears in tool output.
 
 **`lsp message is too large`**
@@ -381,7 +381,7 @@ install already in progress, a missing server with `auto_install = false`, and l
 nothing.
 
 **Diagnostics for an extension never change**
-Servers are long-lived, and `didChange` is only sent when eix itself writes the file again. External
+Servers are long-lived, and `didChange` is only sent when eikasia itself writes the file again. External
 edits (`git checkout`, another editor) are never pushed to it; reloading the config drops the
 client so the next request rebuilds it.
 

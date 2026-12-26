@@ -647,7 +647,7 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
         plugins.loading && !plugins.data ? <LoadingRow /> : (
           <>
             {plugins.data?.plugins.length === 0 ? (
-              <EmptyState title="No plugins installed" body="Add plugins to your eix config or install them under the plugins directory." />
+              <EmptyState title="No plugins installed" body="Add plugins to your eikasia config or install them under the plugins directory." />
             ) : null}
             <div className="list">
               {(plugins.data?.plugins ?? []).map((row) => (

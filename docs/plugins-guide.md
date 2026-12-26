@@ -1,4 +1,4 @@
-# eix 插件体系：使用与开发
+# eikasia 插件体系：使用与开发
 
 本文面向两类读者：想把插件用起来的用户，和想写一个插件的开发者。设计依据与论文对照见
 [`plugin-composability.md`](plugin-composability.md)，逐字段的协议规范见
@@ -14,7 +14,7 @@
 | 形态           | 需要独立进程             | 适合                                              |
 | ---            | ---                      | ---                                               |
 | 服务型（进程） | 是                       | 工具、钩子、事件、RPC、网络、文件、密钥、后台任务 |
-| 原生（dylib）  | 否，载入 `eixd` 地址空间 | 追求性能的工具/命令、深度扩展                     |
+| 原生（dylib）  | 否，载入 `eikasiad` 地址空间 | 追求性能的工具/命令、深度扩展                     |
 | UI 型（进程）  | 是                       | 面板、状态、选择器、通知、视图树                  |
 | 声明式         | 否                       | 命令、技能、子代理、主题、键位、MCP、权限规则     |
 
@@ -29,12 +29,12 @@
 
 ### 2.1 启用一个现成的包
 
-在全局配置 `~/.config/eix/config.toml` 里加一段：
+在全局配置 `~/.config/eikasia/config.toml` 里加一段：
 
 ```toml
 [plugins.echo]
 enabled = true
-manifest = "examples/plugins/echo/eix-plugin.toml"
+manifest = "examples/plugins/echo/eikasia-plugin.toml"
 capabilities = ["tools", "commands", "events", "storage"]
 ```
 
@@ -97,7 +97,7 @@ TUI 里：
 
 ```
 examples/plugins/echo/
-├── eix-plugin.toml
+├── eikasia-plugin.toml
 └── plugin.py
 ```
 
@@ -105,7 +105,7 @@ examples/plugins/echo/
 schema = 1
 name = "echo"                    # 必须与 config 里的 [plugins.<name>] 一致
 version = "0.1.0"
-description = "Example eix server plugin."
+description = "Example eikasia server plugin."
 api_version = 1                  # 宿主只接受 1
 capabilities = ["tools", "commands", "events", "storage"]
 
@@ -274,13 +274,13 @@ main()
 
 ## 8. 开发 dylib 插件
 
-原生插件跑在 `eixd` 地址空间，**完全可信**：一次崩溃会拖垮守护进程，能力系统只约束 `host.*`
+原生插件跑在 `eikasiad` 地址空间，**完全可信**：一次崩溃会拖垮守护进程，能力系统只约束 `host.*`
 调用，不管直接 `libc`。只在确有性能需求时使用。
 
-用 `eix-plugin-sdk` 只需实现 `Plugin` trait 并挂上宏：
+用 `eikasia-plugin-sdk` 只需实现 `Plugin` trait 并挂上宏：
 
 ```rust
-use eix_plugin_sdk::prelude::*;
+use eikasia_plugin_sdk::prelude::*;
 
 #[derive(Default)]
 struct Hello;
@@ -310,7 +310,7 @@ impl Plugin for Hello {
     }
 }
 
-eix_plugin!(Hello);
+eikasia_plugin!(Hello);
 ```
 
 可选实现的 trait 方法：`initialize`、`call_tool`、`run_command`、`run_hook`、`rpc`、
@@ -321,7 +321,7 @@ eix_plugin!(Hello);
 
 ```toml
 [plugins.hello-dylib]
-library = "target/release/libeix_plugin_hello_dylib.so"
+library = "target/release/libeikasia_plugin_hello_dylib.so"
 capabilities = ["tools", "commands"]
 ```
 
@@ -397,7 +397,7 @@ command = "python3"          # 或 library / manifest
 args = ["plugin.py"]
 env = { KEY = "value" }
 cwd = "plugins"
-manifest = "eix-plugin.toml"
+manifest = "eikasia-plugin.toml"
 library = "libfoo.so"
 capabilities = ["tools"]     # 只能收窄 manifest 的请求
 timeout_secs = 30

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Reference eix plugin built with the Python SDK.
+"""Reference eikasia plugin built with the Python SDK.
 
-Used by ``sdks/conformance/run.py`` and by ``eix plugin new --python`` style
+Used by ``sdks/conformance/run.py`` and by ``e plugin new --python`` style
 packages as a starting point. Run it directly for a manual smoke test; the
 daemon normally spawns it.
 """
@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from eix_plugin import Context, Plugin, text
+from eikasia_plugin import Context, Plugin, text
 
 plugin = Plugin("sdk-echo", version="0.1.0")
 

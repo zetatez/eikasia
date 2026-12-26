@@ -1,10 +1,10 @@
 //! Minimal dylib plugin for the proposed ABI v1.
 //!
-//! Build with `cargo build -p eix-plugin-hello-dylib --release` and load
-//! `target/release/libeix_plugin_hello_dylib.so` through the future
+//! Build with `cargo build -p eikasia-plugin-hello-dylib --release` and load
+//! `target/release/libeikasia_plugin_hello_dylib.so` through the future
 //! `DylibBackend`.
 
-use eix_plugin_sdk::prelude::*;
+use eikasia_plugin_sdk::prelude::*;
 
 #[derive(Default)]
 struct HelloDylib;
@@ -56,4 +56,4 @@ impl Plugin for HelloDylib {
     }
 }
 
-eix_plugin!(HelloDylib);
+eikasia_plugin!(HelloDylib);

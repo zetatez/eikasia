@@ -14,7 +14,7 @@ interface TerminalRun {
 
 function loadHistory(sessionId: string): TerminalRun[] {
   try {
-    const raw = localStorage.getItem(`eix.web.terminal.${sessionId}`);
+    const raw = localStorage.getItem(`eikasia.web.terminal.${sessionId}`);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as TerminalRun[];
     return Array.isArray(parsed) ? parsed.slice(-30) : [];
@@ -25,7 +25,7 @@ function loadHistory(sessionId: string): TerminalRun[] {
 
 function saveHistory(sessionId: string, runs: TerminalRun[]) {
   try {
-    localStorage.setItem(`eix.web.terminal.${sessionId}`, JSON.stringify(runs.slice(-30)));
+    localStorage.setItem(`eikasia.web.terminal.${sessionId}`, JSON.stringify(runs.slice(-30)));
   } catch {
     // Storage may be read-only; terminal output stays in memory.
   }

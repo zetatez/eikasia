@@ -1,16 +1,16 @@
-# eix — Project 设计（提案）
+# eikasia — Project 设计（提案）
 
 > 状态：**P0–P4 已实现**（`projects` 表与根解析、`sessions.project_id` / `role`、
 > `/projects` 按真项目分组、协调者自动创建、`project.inbox` 投影、`tasks` / `task_leases` /
 > `path_owners`、`task.*` 派发与租约、per-worktree `index_lock`、路由排序与自动 fork、
-> `task.assign` 真正提交 turn、`.eix/PROJECT.md` 按项目根注入、`.eix/project.toml` 的
+> `task.assign` 真正提交 turn、`.eikasia/PROJECT.md` 按项目根注入、`.eikasia/project.toml` 的
 > `write_owners` / `test_command` / `shared_target`、非 git 目录的按文件并发、协调者工具面
 > `spawn_task` / `route_task` / `cancel_task` / `report`、`/tasks` 任务板、`project.*` 与 `task.*` 的 REST 路由）。
 > 未实现见 §11 末尾。行号引用以写作时的 `master` 为准。
 
 ## 1. 目标
 
-给 eix 增加一个**以 project 为第一视角**的交互层：
+给 eikasia 增加一个**以 project 为第一视角**的交互层：
 
 1. 用户向 project 发送任务，project 自动决定由哪个 session 执行。
 2. 同一 project 下多 session 并发写、并发读，写入不互相破坏。
@@ -60,9 +60,9 @@ async fn resolve_root(cwd: &Path) -> Option<ProjectRoot> {
 
 规则：
 
-1. git 仓库（含 linked worktree）一律归到 `main_repo()`，因此 `~/git/eix`、`~/git/eix/src`、
-   `~/git/eix/.worktrees/feat` 是**同一个** project。
-2. 非 git 目录**就是它自己**，绝不向上寻找 `AGENTS.md` 或 `.eix/`：隐式上溯会让项目边界不可预测。
+1. git 仓库（含 linked worktree）一律归到 `main_repo()`，因此 `~/git/eikasia`、`~/git/eikasia/src`、
+   `~/git/eikasia/.worktrees/feat` 是**同一个** project。
+2. 非 git 目录**就是它自己**，绝不向上寻找 `AGENTS.md` 或 `.eikasia/`：隐式上溯会让项目边界不可预测。
 3. 符号链接、相对路径、`~/x` 一律 `canonicalize()`，避免同一个目录出现两个 project。
 
 `projects.root` 为 `UNIQUE`，`id` 用短 hash（`prj_xxxx`）便于日志与 URL。
@@ -323,7 +323,7 @@ struct Task {
   `$$...$$` display math，最后精确陈述结论，不把问题路由给 worker。简单的结构关系用
   `mermaid` fenced block 或 TikZ/pgfplots 的 `$$...$$` display-math block，由 TUI 渲染成图片。需要真实数据、计算图或
   自定义 raster 时，协调者不写文件也不跑渲染器，而是建**一个**小任务：在 task body 里给出
-  `.eix/figures/` 下的精确输出路径、数据/规格和渲染器，把同一路径放进 write set，要求 worker
+  `.eikasia/figures/` 下的精确输出路径、数据/规格和渲染器，把同一路径放进 write set，要求 worker
   验证 PNG 可解码并报告相对路径；本轮先解释概念，wake 携带报告时在**同一条汇总**里用
   `![alt](relative/path.png)` 贴出图片并配一行 caption。协调者不默认退化成 ASCII 图，
   也不把“描述图片”当成“交付图片”；内联 TikZ 要短，否则会先耗尽输出预算、在闭合前被截断。
@@ -390,18 +390,18 @@ struct Task {
 ## 9. 项目约定
 
 复用现有指令层级（`context.rs:1894`，从仓库根逐层加载 `AGENTS.md`），不新造机制。
-新增一个文件名 **`.eix/PROJECT.md`**，加入默认 `instructions_files` 列表：
+新增一个文件名 **`.eikasia/PROJECT.md`**，加入默认 `instructions_files` 列表：
 
 | 层级 | 文件 | 作用域 |
 | --- | --- | --- |
-| 全局 | `~/.config/eix/AGENTS.md` | 所有项目 |
-| **项目** | `<root>/.eix/PROJECT.md` | 协调者 + 该项目全部 session（含 worktree 内） |
+| 全局 | `~/.config/eikasia/AGENTS.md` | 所有项目 |
+| **项目** | `<root>/.eikasia/PROJECT.md` | 协调者 + 该项目全部 session（含 worktree 内） |
 | 子目录 | `<sub>/AGENTS.md` | 该目录下的 session |
 
 关键：`PROJECT.md` 按 **project root** 注入，不按 session cwd，这样 worktree 里的 session 也能拿到；
 协调者 cwd 就是 root，天然命中。
 
-机器可读部分放 `.eix/project.toml`（可选）：
+机器可读部分放 `.eikasia/project.toml`（可选）：
 
 ```toml
 shared_target = true
@@ -438,7 +438,7 @@ test_command  = "cargo test"
 | P1 | `project.inbox` 投影 + 协调者自动创建 + 项目视图 | 低（复用现有审批） |
 | P2 | `tasks` 表 + 手动派发 + 租约 + `index_lock` | 中 |
 | P3 | 路由算法 + `path_owners` + 自动 fork | 中高 |
-| P4 | `.eix/PROJECT.md` 按项目根注入；`.eix/project.toml` 的 `write_owners`（默认 conflict_group）、`test_command`、`shared_target`（`CARGO_TARGET_DIR`） | 低 |
+| P4 | `.eikasia/PROJECT.md` 按项目根注入；`.eikasia/project.toml` 的 `write_owners`（默认 conflict_group）、`test_command`、`shared_target`（`CARGO_TARGET_DIR`） | 低 |
 
 已落地但超出原表的部分：非 git 目录的兄弟会话并发（`sibling_worker_for_task`）+ 按文件写锁
 （`command_lock_paths`）、协调者工具面收窄、`/tasks` 任务板、`/projects` 行计数、

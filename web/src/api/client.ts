@@ -1,4 +1,4 @@
-import { EixClient, EixError } from "../../../clients/ts/src/index.ts";
+import { EikasiaClient, EikasiaError } from "../../../clients/ts/src/index.ts";
 
 /** Base URL of the daemon under the page that serves the SPA (reverse-proxy safe). */
 export function baseUrl(): string {
@@ -18,7 +18,7 @@ export function webFetch(input: string, init: RequestInit = {}): Promise<Respons
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (method !== "GET" && method !== "HEAD") {
-    headers.set("X-Eix-Web", "1");
+    headers.set("X-Eikasia-Web", "1");
   }
   return fetch(input, {
     ...init,
@@ -27,14 +27,14 @@ export function webFetch(input: string, init: RequestInit = {}): Promise<Respons
   });
 }
 
-let shared: EixClient | null = null;
+let shared: EikasiaClient | null = null;
 
-export function api(): EixClient {
+export function api(): EikasiaClient {
   if (!shared) {
-    shared = new EixClient({ baseUrl: baseUrl(), fetch: webFetch });
+    shared = new EikasiaClient({ baseUrl: baseUrl(), fetch: webFetch });
   }
   return shared;
 }
 
-export { EixError };
-export type { EixClient };
+export { EikasiaError };
+export type { EikasiaClient };

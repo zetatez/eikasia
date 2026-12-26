@@ -1,10 +1,10 @@
-# eix Python plugin SDK
+# eikasia Python plugin SDK
 
-Dependency-free Python binding for eix server plugins (API v1). It uses only the
+Dependency-free Python binding for eikasia server plugins (API v1). It uses only the
 standard library and runs on Python 3.9+.
 
 ```python
-from eix_plugin import Plugin, text
+from eikasia_plugin import Plugin, text
 
 plugin = Plugin("hello", version="0.1.0")
 

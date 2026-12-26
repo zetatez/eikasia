@@ -8,10 +8,10 @@ mod tests {
 
     #[test]
     fn parses_simple_entries() {
-        let entries = parse_config("name = eix\n\nvalue=42\n").unwrap();
+        let entries = parse_config("name = eikasia\n\nvalue=42\n").unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].key, "name");
-        assert_eq!(entries[0].value, "eix");
+        assert_eq!(entries[0].value, "eikasia");
         assert_eq!(entries[1].value, "42");
     }
 }

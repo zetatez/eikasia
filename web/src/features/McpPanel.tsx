@@ -68,7 +68,7 @@ export function McpPanel() {
       </p>
       {loading && !data ? <LoadingRow /> : null}
       {data && data.servers.length === 0 ? (
-        <EmptyState title="No MCP servers configured" body="Add [mcp.servers.<name>] entries to your eix config, then reload." />
+        <EmptyState title="No MCP servers configured" body="Add [mcp.servers.<name>] entries to your eikasia config, then reload." />
       ) : null}
       <div className="list">
         {(data?.servers ?? []).map((row) => (

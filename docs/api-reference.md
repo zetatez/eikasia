@@ -1,9 +1,9 @@
 # API reference
 
-Everything a client can call on an `eixd` daemon: the four transports, how a request is
+Everything a client can call on an `eikasiad` daemon: the four transports, how a request is
 authenticated, how errors are reported, and every RPC method with its parameter and result shape.
 
-The authoritative types live in `crates/eix-core/src/protocol.rs`. This page mirrors them; when the
+The authoritative types live in `crates/eikasia-core/src/protocol.rs`. This page mirrors them; when the
 two disagree the code wins. `GET /api/v1/methods` serves the same inventory at runtime, including a
 ready-to-send example body per method.
 
@@ -27,7 +27,7 @@ One request/response protocol, four ways to reach it.
 
 | Transport | Address | Framing | Auth |
 | --- | --- | --- | --- |
-| Unix socket | `$EIX_SOCKET`, else `$XDG_RUNTIME_DIR/eix.sock` | newline-delimited JSON | filesystem permissions |
+| Unix socket | `$EIKASIA_SOCKET`, else `$XDG_RUNTIME_DIR/eikasia.sock` | newline-delimited JSON | filesystem permissions |
 | TCP | `[server] tcp`, e.g. `127.0.0.1:7420` | newline-delimited JSON | `auth` request first |
 | HTTP `/rpc` | `[server] http`, e.g. `127.0.0.1:7421` | one JSON document per POST | `Authorization` header |
 | HTTP `/api/v1` | same listener | REST resources over the same methods | `Authorization` header |
@@ -57,7 +57,7 @@ Two headers are accepted and mean the same thing:
 
 ```http
 Authorization: Bearer <token>
-X-Eix-Token: <token>
+X-Eikasia-Token: <token>
 ```
 
 `<token>` is either the configured `[server] token` (the owner credential, always `full`) or a
@@ -242,8 +242,8 @@ prompt twice. The key is scoped to method plus path, and at most 4096 results ar
 Two routes make the API self-describing.
 
 ```bash
-curl -s localhost:7421/api/v1/methods -H "X-Eix-Token: $EIX_TOKEN"
-curl -s localhost:7421/api/v1/methods/prompt.submit -H "X-Eix-Token: $EIX_TOKEN"
+curl -s localhost:7421/api/v1/methods -H "X-Eikasia-Token: $EIKASIA_TOKEN"
+curl -s localhost:7421/api/v1/methods/prompt.submit -H "X-Eikasia-Token: $EIKASIA_TOKEN"
 ```
 
 `GET /api/v1/methods` returns `{count, documented, methods, rest, detail, rpc}`. `?prefix=session.`
@@ -262,8 +262,8 @@ Every method below is called the same way: one `POST /rpc` with the method name 
 object. Two variables keep the commands copy-pasteable:
 
 ```bash
-export EIX=http://127.0.0.1:7421
-export EIX_TOKEN=$(cat ~/.config/eix/token 2>/dev/null || echo "$EIX_TCP_TOKEN")
+export EIKASIA=http://127.0.0.1:7421
+export EIKASIA_TOKEN=$(cat ~/.config/eikasia/token 2>/dev/null || echo "$EIKASIA_TCP_TOKEN")
 ```
 
 Each section shows the request, the parameters, the response, and the REST route when one
@@ -275,8 +275,8 @@ exists. Values in the `params` examples are the minimum that satisfies the schem
 Handshake: protocol version, daemon version, pid, model and session count. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"hello","params":{}}'
 ```
@@ -297,8 +297,8 @@ _No parameters._
 **REST**: `GET /api/v1/projects/{project_id}/inbox` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/projects/$PROJECT_ID/inbox" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/projects/$PROJECT_ID/inbox" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `ping`
@@ -306,8 +306,8 @@ curl -s -X GET "$EIX/api/v1/projects/$PROJECT_ID/inbox" \
 Liveness of one connection; answers `{pong, ts}`. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"ping","params":{}}'
 ```
@@ -330,8 +330,8 @@ _No parameters._
 Aggregate daemon statistics. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"stats","params":{}}'
 ```
@@ -351,8 +351,8 @@ _No parameters._
 **REST**: `GET /api/v1/stats` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/stats" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/stats" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.list`
@@ -360,8 +360,8 @@ curl -s -X GET "$EIX/api/v1/stats" \
 Sessions, archived ones only when asked. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.list","params":{"include_archived":false}}'
 ```
@@ -398,8 +398,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/sessions` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/sessions" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/sessions" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `project.list`
@@ -407,8 +407,8 @@ curl -s -X GET "$EIX/api/v1/sessions" \
 Projects, newest activity first. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"project.list","params":{}}'
 ```
@@ -435,8 +435,8 @@ _No parameters._
 **REST**: `GET /api/v1/projects` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/projects" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/projects" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `project.delete`
@@ -444,8 +444,8 @@ curl -s -X GET "$EIX/api/v1/projects" \
 Delete a project's grouping row only; its threads and files stay. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"project.delete","params":{"project_id":"string"}}'
 ```
@@ -467,8 +467,8 @@ curl -s "$EIX/rpc" \
 **REST**: `DELETE /api/v1/projects/{project_id}` → `200`
 
 ```bash
-curl -s -X DELETE "$EIX/api/v1/projects/$PROJECT_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X DELETE "$EIKASIA/api/v1/projects/$PROJECT_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `project.coordinator`
@@ -476,8 +476,8 @@ curl -s -X DELETE "$EIX/api/v1/projects/$PROJECT_ID" \
 Return the project's coordinator session, creating it when missing. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"project.coordinator","params":{"project_id":"string"}}'
 ```
@@ -510,8 +510,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/projects/{project_id}/coordinator` → `200`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/projects/$PROJECT_ID/coordinator" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X POST "$EIKASIA/api/v1/projects/$PROJECT_ID/coordinator" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `project.open`
@@ -519,8 +519,8 @@ curl -s -X POST "$EIX/api/v1/projects/$PROJECT_ID/coordinator" \
 Resolve the project for a working directory and return its coordinator, creating both when missing. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"project.open","params":{"cwd":"string"}}'
 ```
@@ -555,8 +555,8 @@ curl -s "$EIX/rpc" \
 Pending approvals, staged writes and questions across a project. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"project.inbox","params":{"project_id":"string"}}'
 ```
@@ -585,8 +585,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/projects/{project_id}/tasks` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/projects/$PROJECT_ID/tasks" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/projects/$PROJECT_ID/tasks" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `task.create`
@@ -594,8 +594,8 @@ curl -s -X GET "$EIX/api/v1/projects/$PROJECT_ID/tasks" \
 Queue a unit of work in a project. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"task.create","params":{"project_id":"string","title":"string"}}'
 ```
@@ -628,8 +628,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/projects/{project_id}/tasks` → `201`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/projects/$PROJECT_ID/tasks" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X POST "$EIKASIA/api/v1/projects/$PROJECT_ID/tasks" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"title":"string"}'
 ```
@@ -639,8 +639,8 @@ curl -s -X POST "$EIX/api/v1/projects/$PROJECT_ID/tasks" \
 Tasks and held write leases of a project. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"task.list","params":{"project_id":"string"}}'
 ```
@@ -678,8 +678,8 @@ curl -s "$EIX/rpc" \
 Dispatch a queued task to a worker, taking write leases for its paths. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"task.assign","params":{"session_id":"string","task_id":"string"}}'
 ```
@@ -707,8 +707,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/tasks/{task_id}/assign` → `200`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/tasks/$TASK_ID/assign" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X POST "$EIKASIA/api/v1/tasks/$TASK_ID/assign" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"session_id":"string"}'
 ```
@@ -718,8 +718,8 @@ curl -s -X POST "$EIX/api/v1/tasks/$TASK_ID/assign" \
 Cancel a task and release its leases. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"task.cancel","params":{"task_id":"string"}}'
 ```
@@ -746,8 +746,8 @@ curl -s "$EIX/rpc" \
 **REST**: `DELETE /api/v1/tasks/{task_id}` → `200`
 
 ```bash
-curl -s -X DELETE "$EIX/api/v1/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X DELETE "$EIKASIA/api/v1/tasks/$TASK_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.get`
@@ -755,8 +755,8 @@ curl -s -X DELETE "$EIX/api/v1/tasks/$TASK_ID" \
 One session by id. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.get","params":{"session_id":"string"}}'
 ```
@@ -783,8 +783,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/sessions/{session_id}` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/sessions/$SESSION_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.create`
@@ -792,8 +792,8 @@ curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID" \
 Create a session, optionally in a fresh git worktree. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.create","params":{}}'
 ```
@@ -825,8 +825,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/sessions` → `201`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/sessions" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X POST "$EIKASIA/api/v1/sessions" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.delete`
@@ -834,8 +834,8 @@ curl -s -X POST "$EIX/api/v1/sessions" \
 Delete a session and its events; fails with `busy` while a turn runs. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.delete","params":{"session_id":"string"}}'
 ```
@@ -857,8 +857,8 @@ curl -s "$EIX/rpc" \
 **REST**: `DELETE /api/v1/sessions/{session_id}` → `204`
 
 ```bash
-curl -s -X DELETE "$EIX/api/v1/sessions/$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X DELETE "$EIKASIA/api/v1/sessions/$SESSION_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.delete_if_empty`
@@ -866,8 +866,8 @@ curl -s -X DELETE "$EIX/api/v1/sessions/$SESSION_ID" \
 Delete a session only when it has no messages. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.delete_if_empty","params":{"session_id":"string"}}'
 ```
@@ -891,8 +891,8 @@ curl -s "$EIX/rpc" \
 Rename a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.rename","params":{"name":"string","session_id":"string"}}'
 ```
@@ -920,8 +920,8 @@ curl -s "$EIX/rpc" \
 **REST**: `PATCH /api/v1/sessions/{session_id}` → `200`
 
 ```bash
-curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X PATCH "$EIKASIA/api/v1/sessions/$SESSION_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"name":"string"}'
 ```
@@ -931,8 +931,8 @@ curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
 Change the execution mode (capability ceiling) of a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.mode","params":{"mode":"string","session_id":"string"}}'
 ```
@@ -961,8 +961,8 @@ curl -s "$EIX/rpc" \
 **REST**: `PATCH /api/v1/sessions/{session_id}` → `200`
 
 ```bash
-curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X PATCH "$EIKASIA/api/v1/sessions/$SESSION_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"mode":"string"}'
 ```
@@ -972,8 +972,8 @@ curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
 Choose how eagerly the agent may ask or interrupt the user; never disables both. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.interrupt","params":{"policy":"string","session_id":"string"}}'
 ```
@@ -1001,8 +1001,8 @@ curl -s "$EIX/rpc" \
 **REST**: `PATCH /api/v1/sessions/{session_id}` → `200`
 
 ```bash
-curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X PATCH "$EIKASIA/api/v1/sessions/$SESSION_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"policy":"string"}'
 ```
@@ -1012,8 +1012,8 @@ curl -s -X PATCH "$EIX/api/v1/sessions/$SESSION_ID" \
 Pin the model for normal turns; omit to fall back to config. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.model","params":{"model":"string","session_id":"string"}}'
 ```
@@ -1043,8 +1043,8 @@ curl -s "$EIX/rpc" \
 Pin the model used for Plan-mode turns. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.plan_model","params":{"model":"string","session_id":"string"}}'
 ```
@@ -1074,8 +1074,8 @@ curl -s "$EIX/rpc" \
 Choose the session's primary agent; omit for the default prompt. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.agent","params":{"agent":"string","session_id":"string"}}'
 ```
@@ -1105,8 +1105,8 @@ curl -s "$EIX/rpc" \
 Move a session to another working directory. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.cd","params":{"path":"string","session_id":"string"}}'
 ```
@@ -1136,8 +1136,8 @@ curl -s "$EIX/rpc" \
 Hide a session from the default list, keeping its events. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.archive","params":{"archived":false,"session_id":"string"}}'
 ```
@@ -1167,8 +1167,8 @@ curl -s "$EIX/rpc" \
 Copy a session's history into a new session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.fork","params":{"session_id":"string"}}'
 ```
@@ -1200,8 +1200,8 @@ curl -s "$EIX/rpc" \
 Fork the session and restore the workspace to a point in its history. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.rewind","params":{"session_id":"string"}}'
 ```
@@ -1232,88 +1232,88 @@ curl -s "$EIX/rpc" \
 Roll back to just before a visible user turn. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.rewind_to","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/protocol.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/protocol.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/protocol.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/protocol.rs`; fetch it with the method or read the module.
 
 ### `session.revert`
 
 Remove one user turn, roll back only its file changes, and return the message for editing; later turns stay untouched. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.revert","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/protocol.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/protocol.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/protocol.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/protocol.rs`; fetch it with the method or read the module.
 
 ### `session.undo`
 
 Undo the last turn, restoring snapshot files. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.undo","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/protocol.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/protocol.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/protocol.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/protocol.rs`; fetch it with the method or read the module.
 
 ### `session.redo`
 
 Re-apply a turn undone by `session.undo`. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.redo","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/protocol.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/protocol.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/protocol.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/protocol.rs`; fetch it with the method or read the module.
 
 ### `session.todos`
 
 The model-managed todo list. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.todos","params":{"session_id":"string"}}'
 ```
@@ -1342,8 +1342,8 @@ curl -s "$EIX/rpc" \
 Compact seq/kind/preview timeline for the session. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.timeline","params":{"session_id":"string"}}'
 ```
@@ -1372,8 +1372,8 @@ curl -s "$EIX/rpc" \
 The workspace diff, optionally index against HEAD. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.diff","params":{"session_id":"string","staged":false}}'
 ```
@@ -1398,8 +1398,8 @@ curl -s "$EIX/rpc" \
 A self-contained JSON document accepted by `session.import`. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.export","params":{"session_id":"string"}}'
 ```
@@ -1423,8 +1423,8 @@ curl -s "$EIX/rpc" \
 Create a session from an exported document. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.import","params":{"json":"string"}}'
 ```
@@ -1455,8 +1455,8 @@ curl -s "$EIX/rpc" \
 Persisted events, newest page first. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.events","params":{"session_id":"string"}}'
 ```
@@ -1484,8 +1484,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/sessions/{session_id}/events` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID/events" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/sessions/$SESSION_ID/events" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.wait`
@@ -1493,8 +1493,8 @@ curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID/events" \
 Block until the session settles, times out, or needs a human. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.wait","params":{"session_id":"string"}}'
 ```
@@ -1524,8 +1524,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/sessions/{session_id}/wait` → `200`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/wait" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X POST "$EIKASIA/api/v1/sessions/$SESSION_ID/wait" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `session.attach`
@@ -1533,8 +1533,8 @@ curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/wait" \
 Replay a session: the session, newest events and queued prompts. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.attach","params":{"session_id":"string","tail":"string"}}'
 ```
@@ -1572,8 +1572,8 @@ curl -s "$EIX/rpc" \
 Earlier user messages in this session, newest first. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.input_history","params":{"session_id":"string","since":0}}'
 ```
@@ -1603,8 +1603,8 @@ curl -s "$EIX/rpc" \
 Read or update the session goal: set an objective, pause/resume it, or clear it. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.goal","params":{"session_id":"string"}}'
 ```
@@ -1632,8 +1632,8 @@ curl -s "$EIX/rpc" \
 A one-off side question answered in a throwaway context. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.btw","params":{"question":"string","session_id":"string"}}'
 ```
@@ -1658,8 +1658,8 @@ curl -s "$EIX/rpc" \
 Cancel the side question running in a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"btw.cancel","params":{"session_id":"string"}}'
 ```
@@ -1683,8 +1683,8 @@ curl -s "$EIX/rpc" \
 Submit a user message; starts a turn or queues behind the running one. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"prompt.submit","params":{"session_id":"string","text":"string"}}'
 ```
@@ -1715,8 +1715,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/sessions/{session_id}/prompts` → `202`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/prompts" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X POST "$EIKASIA/api/v1/sessions/$SESSION_ID/prompts" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"text":"string"}'
 ```
@@ -1726,8 +1726,8 @@ curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/prompts" \
 Cancel the running turn and drop queued prompts. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"prompt.cancel","params":{"session_id":"string"}}'
 ```
@@ -1749,8 +1749,8 @@ curl -s "$EIX/rpc" \
 **REST**: `DELETE /api/v1/sessions/{session_id}/prompts` → `200`
 
 ```bash
-curl -s -X DELETE "$EIX/api/v1/sessions/$SESSION_ID/prompts" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X DELETE "$EIKASIA/api/v1/sessions/$SESSION_ID/prompts" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `approval.list`
@@ -1758,8 +1758,8 @@ curl -s -X DELETE "$EIX/api/v1/sessions/$SESSION_ID/prompts" \
 Pending approvals, for one session or all of them. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"approval.list","params":{"session_id":"string"}}'
 ```
@@ -1788,8 +1788,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/sessions/{session_id}/approvals` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID/approvals" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/sessions/$SESSION_ID/approvals" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `approval.respond`
@@ -1797,8 +1797,8 @@ curl -s -X GET "$EIX/api/v1/sessions/$SESSION_ID/approvals" \
 Answer a pending approval card. Scope: `approve`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"approval.respond","params":{"approval_id":"string","decision":"string","session_id":"string"}}'
 ```
@@ -1825,8 +1825,8 @@ curl -s "$EIX/rpc" \
 **REST**: `POST /api/v1/sessions/{session_id}/approvals/{approval_id}` → `200`
 
 ```bash
-curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/approvals/$APPROVAL_ID" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s -X POST "$EIKASIA/api/v1/sessions/$SESSION_ID/approvals/$APPROVAL_ID" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"decision":"string"}'
 ```
@@ -1836,8 +1836,8 @@ curl -s -X POST "$EIX/api/v1/sessions/$SESSION_ID/approvals/$APPROVAL_ID" \
 Answer the model's `request_user_input` questions. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"input.respond","params":{"session_id":"string"}}'
 ```
@@ -1864,8 +1864,8 @@ curl -s "$EIX/rpc" \
 Read a staged write so it can be edited before approval. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"patch.get","params":{"patch_id":"string","session_id":"string"}}'
 ```
@@ -1893,8 +1893,8 @@ curl -s "$EIX/rpc" \
 Apply a staged write, optionally only some hunks. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"patch.apply","params":{"patch_id":"string","session_id":"string"}}'
 ```
@@ -1920,8 +1920,8 @@ curl -s "$EIX/rpc" \
 Discard a staged write. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"patch.reject","params":{"patch_id":"string","session_id":"string"}}'
 ```
@@ -1947,8 +1947,8 @@ curl -s "$EIX/rpc" \
 Replace the text of a staged write before it is applied. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"patch.revise","params":{"patch_id":"string","session_id":"string","text":"string"}}'
 ```
@@ -1974,8 +1974,8 @@ curl -s "$EIX/rpc" \
 Read the stored prompt draft. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"draft.get","params":{"session_id":"string","text":"string"}}'
 ```
@@ -2001,8 +2001,8 @@ curl -s "$EIX/rpc" \
 Write the prompt draft; null or empty clears it. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"draft.set","params":{"session_id":"string","text":"string"}}'
 ```
@@ -2028,8 +2028,8 @@ curl -s "$EIX/rpc" \
 Read-only snapshot of the token ledger for a session. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"context.info","params":{"session_id":"string"}}'
 ```
@@ -2060,8 +2060,8 @@ curl -s "$EIX/rpc" \
 Replace a range of context with a summary. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"context.compact","params":{"session_id":"string"}}'
 ```
@@ -2090,8 +2090,8 @@ curl -s "$EIX/rpc" \
 Reset a session to an empty conversation, keeping the session row. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"context.clear","params":{"session_id":"string"}}'
 ```
@@ -2122,8 +2122,8 @@ curl -s "$EIX/rpc" \
 Background processes, for one session or all of them. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"process.list","params":{"session_id":"string"}}'
 ```
@@ -2153,8 +2153,8 @@ curl -s "$EIX/rpc" \
 Tail of a background process's output. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"process.output","params":{"max_bytes":"string","process_id":"string"}}'
 ```
@@ -2180,8 +2180,8 @@ curl -s "$EIX/rpc" \
 Kill a background process. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"process.kill","params":{"process_id":"string"}}'
 ```
@@ -2205,8 +2205,8 @@ curl -s "$EIX/rpc" \
 Run a shell command inside the session workspace. Scope: `approve`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"shell.run","params":{"command":"string","session_id":"string"}}'
 ```
@@ -2232,8 +2232,8 @@ curl -s "$EIX/rpc" \
 Scheduled and looping prompts. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"schedule.list","params":{"session_id":"string"}}'
 ```
@@ -2264,8 +2264,8 @@ curl -s "$EIX/rpc" \
 Add a `loop` or `once` prompt. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"schedule.add","params":{"kind":"string","prompt":"string","session_id":"string"}}'
 ```
@@ -2298,8 +2298,8 @@ curl -s "$EIX/rpc" \
 Remove one schedule by id, or every schedule for a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"schedule.remove","params":{}}'
 ```
@@ -2325,8 +2325,8 @@ curl -s "$EIX/rpc" \
 Configured models plus provider auth status. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"model.list","params":{"refresh":false}}'
 ```
@@ -2353,8 +2353,8 @@ curl -s "$EIX/rpc" \
 **REST**: `GET /api/v1/models` → `200`
 
 ```bash
-curl -s -X GET "$EIX/api/v1/models" \
-  -H "Authorization: Bearer $EIX_TOKEN"
+curl -s -X GET "$EIKASIA/api/v1/models" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
 ### `model.use`
@@ -2362,8 +2362,8 @@ curl -s -X GET "$EIX/api/v1/models" \
 Set the daemon-wide default model; omit to keep the configured one. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"model.use","params":{"model":"string"}}'
 ```
@@ -2387,8 +2387,8 @@ curl -s "$EIX/rpc" \
 Re-read the config files and report what was loaded. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"config.reload","params":{}}'
 ```
@@ -2410,8 +2410,8 @@ _No parameters._
 Set the runtime subagent concurrency cap. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"config.subagents","params":{"max_parallel_subagents":0}}'
 ```
@@ -2435,8 +2435,8 @@ curl -s "$EIX/rpc" \
 Markdown-defined agents available to sessions. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"agent.list","params":{"session_id":"string"}}'
 ```
@@ -2462,8 +2462,8 @@ curl -s "$EIX/rpc" \
 Send a message to a sub-agent session; a busy turn folds it in. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"agent.message","params":{"agent_id":"string","message":"string"}}'
 ```
@@ -2489,8 +2489,8 @@ curl -s "$EIX/rpc" \
 Cancel a sub-agent's turn and drop its queued work. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"agent.stop","params":{"agent_id":"string","reason":"string"}}'
 ```
@@ -2515,8 +2515,8 @@ curl -s "$EIX/rpc" \
 Configured MCP servers and their tool counts. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"mcp.list","params":{}}'
 ```
@@ -2543,8 +2543,8 @@ _No parameters._
 Drop cached MCP connections so config and tokens take effect. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"mcp.reload","params":{}}'
 ```
@@ -2566,8 +2566,8 @@ _No parameters._
 Enable or disable one MCP server. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"mcp.set_enabled","params":{"enabled":false,"name":"string"}}'
 ```
@@ -2593,8 +2593,8 @@ curl -s "$EIX/rpc" \
 Mint a one-time pairing code, optionally narrowing its scope. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"pair.create","params":{"name":"string","scope":"string"}}'
 ```
@@ -2620,8 +2620,8 @@ curl -s "$EIX/rpc" \
 Paired client tokens. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"pair.list","params":{}}'
 ```
@@ -2649,8 +2649,8 @@ _No parameters._
 Revoke a paired client token. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"pair.revoke","params":{"id":"string"}}'
 ```
@@ -2674,8 +2674,8 @@ curl -s "$EIX/rpc" \
 Mint a browser share link for one session. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"share.create","params":{"session_id":"string"}}'
 ```
@@ -2701,8 +2701,8 @@ curl -s "$EIX/rpc" \
 Revoke one share by id, or every share for a session. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"share.stop","params":{"session_id":"string","share_id":"string"}}'
 ```
@@ -2727,8 +2727,8 @@ curl -s "$EIX/rpc" \
 Active and revoked share links. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"share.list","params":{}}'
 ```
@@ -2752,8 +2752,8 @@ _No parameters._
 List a server directory for the web folder picker. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"fs.browse","params":{}}'
 ```
@@ -2786,8 +2786,8 @@ curl -s "$EIX/rpc" \
 Read the shared per-workspace pane state used by the TUI and web client. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"workspace.get","params":{"cwd":"string"}}'
 ```
@@ -2813,8 +2813,8 @@ curl -s "$EIX/rpc" \
 Write the shared per-workspace pane state; an empty session list clears it. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"workspace.set","params":{"cwd":"string","sessions":["string"]}}'
 ```
@@ -2843,8 +2843,8 @@ curl -s "$EIX/rpc" \
 Merge queue state, optionally for one session. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"integration.list","params":{"session_id":"string"}}'
 ```
@@ -2873,8 +2873,8 @@ curl -s "$EIX/rpc" \
 Clear failure counters and requeue a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"integration.continue","params":{"session_id":"string"}}'
 ```
@@ -2899,8 +2899,8 @@ curl -s "$EIX/rpc" \
 Request integration for a session worktree. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.ready","params":{"auto_commit":"string","session_id":"string"}}'
 ```
@@ -2926,8 +2926,8 @@ curl -s "$EIX/rpc" \
 Move an existing session into a new git worktree. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.worktree.create","params":{"name":"string","session_id":"string"}}'
 ```
@@ -2957,8 +2957,8 @@ curl -s "$EIX/rpc" \
 Remove the worktree bound to a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"session.worktree.remove","params":{"force":false,"session_id":"string"}}'
 ```
@@ -2984,8 +2984,8 @@ curl -s "$EIX/rpc" \
 Human-readable daemon diagnostics. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"doctor.report","params":{}}'
 ```
@@ -3009,8 +3009,8 @@ _No parameters._
 Custom prompt commands visible from a session's workspace. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"commands.list","params":{"session_id":"string"}}'
 ```
@@ -3036,8 +3036,8 @@ curl -s "$EIX/rpc" \
 Run a file/grep/git/session picker provider. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"picker.query","params":{"kind":"string"}}'
 ```
@@ -3069,8 +3069,8 @@ curl -s "$EIX/rpc" \
 Render the preview pane for one picker row. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"picker.preview","params":{"kind":"string","value":"string"}}'
 ```
@@ -3099,8 +3099,8 @@ curl -s "$EIX/rpc" \
 Remember an accepted picker row (file frecency). Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"picker.record","params":{"kind":"string","session_id":"string","value":"string"}}'
 ```
@@ -3126,8 +3126,8 @@ curl -s "$EIX/rpc" \
 Write a staged sub-agent memory note into the shared memory. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"memory.accept","params":{"session_id":"string","text":"string"}}'
 ```
@@ -3153,8 +3153,8 @@ curl -s "$EIX/rpc" \
 LSP diagnostics for the session workspace. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"lsp.workspace","params":{"max_files":"string","session_id":"string"}}'
 ```
@@ -3181,8 +3181,8 @@ curl -s "$EIX/rpc" \
 Plugin log entries after a cursor. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.logs","params":{}}'
 ```
@@ -3216,8 +3216,8 @@ curl -s "$EIX/rpc" \
 Drop the buffered plugin logs, or one plugin's. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.logs.clear","params":{"name":"string"}}'
 ```
@@ -3241,8 +3241,8 @@ curl -s "$EIX/rpc" \
 Run a plugin-exposed slash command against a session. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.command.run","params":{"name":"string","session_id":"string"}}'
 ```
@@ -3268,8 +3268,8 @@ curl -s "$EIX/rpc" \
 Read the settings a plugin declared. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.settings","params":{"name":"string"}}'
 ```
@@ -3294,8 +3294,8 @@ curl -s "$EIX/rpc" \
 Write settings for one plugin. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.settings.set","params":{"name":"string","values":{}}}'
 ```
@@ -3321,8 +3321,8 @@ curl -s "$EIX/rpc" \
 Installed plugins and their state. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.list","params":{}}'
 ```
@@ -3346,8 +3346,8 @@ _No parameters._
 Slash commands exposed by plugins. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.commands","params":{}}'
 ```
@@ -3371,8 +3371,8 @@ _No parameters._
 Plugin health checks. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.doctor","params":{}}'
 ```
@@ -3396,8 +3396,8 @@ _No parameters._
 Panels the installed plugins contribute. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.ui.list","params":{}}'
 ```
@@ -3421,8 +3421,8 @@ _No parameters._
 Render one plugin panel. Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.ui.render","params":{"id":"string","plugin":"string","surface":"string"}}'
 ```
@@ -3446,8 +3446,8 @@ curl -s "$EIX/rpc" \
 Report a UI action to the plugin that owns the panel. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.ui.action","params":{"action":"string","id":"string","plugin":"string"}}'
 ```
@@ -3474,8 +3474,8 @@ curl -s "$EIX/rpc" \
 Query a picker owned by a plugin panel. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.ui.pick","params":{"id":"string","plugin":"string","query":"string"}}'
 ```
@@ -3503,240 +3503,240 @@ curl -s "$EIX/rpc" \
 Start a stopped plugin. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.start","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `plugin.stop`
 
 Stop a running plugin. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.stop","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `plugin.restart`
 
 Restart a plugin. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.restart","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `plugin.enable`
 
 Enable a plugin so it loads on next start. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.enable","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `plugin.disable`
 
 Disable a plugin. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.disable","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `plugin.uninstall`
 
 Uninstall a plugin from the store. Scope: `full`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"plugin.uninstall","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eix-core/src/plugin.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasia-core/src/plugin.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eix-core/src/plugin.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
 
 ### `asr.start`
 
 Begin a speech-to-text utterance. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"asr.start","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ### `asr.pcm`
 
 Upload one PCM chunk of an utterance. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"asr.pcm","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ### `asr.finish`
 
 Finish an utterance and transcribe it. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"asr.finish","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ### `asr.cancel`
 
 Cancel an in-flight utterance. Scope: `submit`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"asr.cancel","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ### `asr.status`
 
 Status of an utterance (null when unknown). Scope: `read`. Read-only.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"asr.status","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ### `voice.refine`
 
 Rewrite a dictated prompt with the configured model. Scope: `approve`. Mutating.
 
 ```bash
-curl -s "$EIX/rpc" \
-  -H "Authorization: Bearer $EIX_TOKEN" \
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
   -H 'content-type: application/json' \
   -d '{"id":1,"jsonrpc":"2.0","method":"voice.refine","params":{}}'
 ```
 
 **Parameters**
 
-Not declared here: the payload is owned by `crates/eixd/src/asr.rs`. The example above shows only the
+Not declared here: the payload is owned by `crates/eikasiad/src/asr.rs`. The example above shows only the
 mandatory shape; read that module for the fields.
 
 **Response**
 
-Payload owned by `crates/eixd/src/asr.rs`; fetch it with the method or read the module.
+Payload owned by `crates/eikasiad/src/asr.rs`; fetch it with the method or read the module.
 
 ## Notifications
 
@@ -3831,4 +3831,4 @@ Event `kind` values are `user_message`, `assistant_message`, `tool_call`, `tool_
 - [Permissions](./permissions.md) — how modes and rules turn into approvals
 - [Plugins](./plugins.md) — plugin manifest, UI surfaces and settings schema
 - [Voice](./voice.md) — ASR backends and the refine pass
-- `crates/eix-core/src/protocol.rs` — the authoritative types
+- `crates/eikasia-core/src/protocol.rs` — the authoritative types

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run a small deterministic eix eval with a local stub provider.
+"""Run a small deterministic eikasia eval with a local stub provider.
 
 No provider credentials and no outbound network: a local HTTP stub speaks the
-minimal OpenAI-compatible streaming protocol, an isolated `eixd` points at it,
-and `eix` runs a few tasks from `evals/agent/tasks/` end to end. Hidden tests
+minimal OpenAI-compatible streaming protocol, an isolated `eikasiad` points at it,
+and `e` runs a few tasks from `evals/agent/tasks/` end to end. Hidden tests
 and structural checks decide pass/fail.
 
 Exit status: 0 when every task passes, 1 when a task fails, 2 when binaries or
@@ -248,8 +248,8 @@ def git_init(repo: Path) -> None:
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
     run("init", "-q")
-    run("config", "user.email", "eval@eix.local")
-    run("config", "user.name", "eix eval")
+    run("config", "user.email", "eval@eikasia.local")
+    run("config", "user.name", "eikasia eval")
     run("add", "-A")
     run("commit", "-qm", "seed", "--allow-empty")
 
@@ -397,7 +397,7 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
     config_path = root / "config.toml"
     config_dir = root / "cfg"
     config_dir.mkdir(parents=True, exist_ok=True)
-    socket_path = root / "eix.sock"
+    socket_path = root / "eikasia.sock"
 
     server, state, base_url = start_stub(task_id)
     write_config(config_path, base_url)
@@ -405,20 +405,20 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
     env = os.environ.copy()
     env.update(
         {
-            "EIX_SOCKET": str(socket_path),
-            "EIX_DATA_DIR": str(data_dir),
-            "EIX_CONFIG": str(config_path),
-            "EIX_CONFIG_DIR": str(config_dir),
+            "EIKASIA_SOCKET": str(socket_path),
+            "EIKASIA_DATA_DIR": str(data_dir),
+            "EIKASIA_CONFIG": str(config_path),
+            "EIKASIA_CONFIG_DIR": str(config_dir),
             "NO_COLOR": "1",
             "TERM": "dumb",
             "CARGO_NET_OFFLINE": "1",
         }
     )
 
-    daemon_log = open(root / "eixd.log", "w")
+    daemon_log = open(root / "eikasiad.log", "w")
     daemon = subprocess.Popen(
         [
-            str(bin_dir / "eixd"),
+            str(bin_dir / "eikasiad"),
             "--socket",
             str(socket_path),
             "--data-dir",
@@ -437,7 +437,7 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
         wait_for_socket(socket_path, timeout=args.daemon_timeout)
         created = run_cmd(
             [
-                str(bin_dir / "eix"),
+                str(bin_dir / "e"),
                 "new",
                 "--shared",
                 "--mode",
@@ -452,22 +452,22 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
             60,
         )
         if created["exit"] != 0:
-            result["error"] = f"eix new failed: {created['stderr'][-500:]}"
+            result["error"] = f"e new failed: {created['stderr'][-500:]}"
             return result
-        session = latest_session(data_dir / "eix.sqlite3", repo, task_id)
+        session = latest_session(data_dir / "eikasia.sqlite3", repo, task_id)
         if not session:
             result["error"] = "session was not persisted"
             return result
         sent = run_cmd(
-            [str(bin_dir / "eix"), "send", "--session", session["id"], meta["prompt"]],
+            [str(bin_dir / "e"), "send", "--session", session["id"], meta["prompt"]],
             repo,
             env,
             args.timeout,
         )
         if sent["exit"] != 0:
-            result["error"] = f"eix send failed: {sent['stderr'][-500:]}"
+            result["error"] = f"e send failed: {sent['stderr'][-500:]}"
             return result
-        events = read_events(data_dir / "eix.sqlite3", session["id"])
+        events = read_events(data_dir / "eikasia.sqlite3", session["id"])
         text = final_assistant_text(events)
         files = git_files(repo)
         result["checks"] = evaluate_checks(meta, repo, files, text)
@@ -510,8 +510,8 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
         except subprocess.TimeoutExpired:
             daemon.kill()
         daemon_log.close()
-        if result.get("error") and (root / "eixd.log").exists():
-            tail = (root / "eixd.log").read_text(errors="replace")[-600:]
+        if result.get("error") and (root / "eikasiad.log").exists():
+            tail = (root / "eikasiad.log").read_text(errors="replace")[-600:]
             result["error"] += f" | daemon log: {tail}"
         if not args.keep_workdir:
             shutil.rmtree(root, ignore_errors=True)
@@ -521,7 +521,7 @@ def find_bin_dir(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
     for candidate in (ROOT / "target" / "local", ROOT / "target" / "debug"):
-        if (candidate / "eix").exists() and (candidate / "eixd").exists():
+        if (candidate / "e").exists() and (candidate / "eikasiad").exists():
             return candidate
     return ROOT / "target" / "local"
 
@@ -538,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated task ids (default: %(default)s)",
     )
     parser.add_argument("--bin-dir", default=None)
-    parser.add_argument("--workdir", default="/tmp/eix-offline-eval")
+    parser.add_argument("--workdir", default="/tmp/eikasia-offline-eval")
     parser.add_argument("--keep-workdir", action="store_true")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--verify-timeout", type=float, default=180.0)
@@ -547,9 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     bin_dir = find_bin_dir(args.bin_dir)
-    if not (bin_dir / "eix").exists() or not (bin_dir / "eixd").exists():
+    if not (bin_dir / "e").exists() or not (bin_dir / "eikasiad").exists():
         print(
-            f"missing eix/eixd binaries in {bin_dir}; build with "
+            f"missing e/eikasiad binaries in {bin_dir}; build with "
             "`cargo build --offline --profile local` first",
             file=sys.stderr,
         )

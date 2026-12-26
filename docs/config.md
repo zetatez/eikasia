@@ -1,11 +1,11 @@
 # Configuration
 
-eix reads TOML. One file is enough to get started; everything else has a default. This page covers
+eikasia reads TOML. One file is enough to get started; everything else has a default. This page covers
 how layers merge, what a project may change, and which keys belong to which module. Each module
 also has a deep-dive page, linked from its section.
 
 The annotated reference is [`config.tmpl.toml`](../config.tmpl.toml). Copy it to
-`~/.config/eix/config.toml` and edit; every key in it is commented with its default.
+`~/.config/eikasia/config.toml` and edit; every key in it is commented with its default.
 
 ## 1. Where the config is read from
 
@@ -13,9 +13,9 @@ Precedence, highest first:
 
 | Layer    | Path                                                           | Notes                                                                                     |
 | ---      | ---                                                            | ---                                                                                       |
-| Explicit | `--config PATH` or `EIX_CONFIG`                                | Highest priority, and the project layer is **not merged**. Use it for reproducible setups |
-| Global   | `~/.config/eix/config.toml` (or `$EIX_CONFIG_DIR/config.toml`) | Your defaults; the only layer allowed to hold executable policy                           |
-| Project  | `.eix/config.toml` in each ancestor directory                  | Nearest directory wins; tighten-only                                                      |
+| Explicit | `--config PATH` or `EIKASIA_CONFIG`                                | Highest priority, and the project layer is **not merged**. Use it for reproducible setups |
+| Global   | `~/.config/eikasia/config.toml` (or `$EIKASIA_CONFIG_DIR/config.toml`) | Your defaults; the only layer allowed to hold executable policy                           |
+| Project  | `.eikasia/config.toml` in each ancestor directory                  | Nearest directory wins; tighten-only                                                      |
 
 Tables merge and arrays replace. Scalar values from a nearer layer win outright.
 
@@ -28,7 +28,7 @@ otherwise TOML parses them into that table.
 ## 2. What a project layer may not do
 
 A cloned repository is untrusted input, so the project layer is sanitized before merging. Each
-rejected key produces a warning, visible through `eix doctor`.
+rejected key produces a warning, visible through `e doctor`.
 
 Dropped entirely:
 
@@ -60,7 +60,7 @@ A project may therefore turn snapshots on, turn auto-apply off, and turn a compa
 off, but never the reverse.
 
 Permission rules from a project layer can only tighten. A permissive rule is downgraded to `ask`,
-and rejected entries are listed in `security_warnings`, which `eix doctor` prints.
+and rejected entries are listed in `security_warnings`, which `e doctor` prints.
 
 ## 3. Providers
 
@@ -88,16 +88,16 @@ api_key_env = "OPENAI_API_KEY"
 | `include_models` / `exclude_models` | Catalogue filters for `/model` (see below) |
 | `variants`    | Reasoning levels offered as `model#variant`           |
 
-`eix provider add <name>` writes the table for you, so the common setup is one command:
+`e provider add <name>` writes the table for you, so the common setup is one command:
 
 ```sh
-eix provider presets                  # key, endpoint, protocol and a suggested model
-eix provider add anthropic            # or --preset moonshot, --base-url, --model, --kind
-eix auth login anthropic              # or --api-key / --stdin
-eix provider list                     # endpoint, protocol and where each key comes from
+e provider presets                  # key, endpoint, protocol and a suggested model
+e provider add anthropic            # or --preset moonshot, --base-url, --model, --kind
+e auth login anthropic              # or --api-key / --stdin
+e provider list                     # endpoint, protocol and where each key comes from
 ```
 
-Prefer `eix auth login <name>` over writing keys: the credential then lives in the data directory,
+Prefer `e auth login <name>` over writing keys: the credential then lives in the data directory,
 not the config. `api_key_env` is for CI and containers.
 
 Native protocols (`anthropic`, `gemini`, `deepseek`) speak each vendor's own API and need
@@ -136,12 +136,12 @@ variants = ["low", "medium", "high"]
   when a provider advertises them, otherwise from the `variants` key.
 - The merged catalog is cached for five minutes (thirty seconds when a provider failed). A stale
   cache is served immediately while a background crawl runs, so opening `/model` never waits on a
-  slow provider. `Ctrl-R` inside the picker forces a refresh; `eix model list --refresh` does the
+  slow provider. `Ctrl-R` inside the picker forces a refresh; `e model list --refresh` does the
   same from the CLI.
 
 ### OAuth providers
 
-`[providers.<name>.oauth]` enables the browser flow used by `eix auth login <name>`:
+`[providers.<name>.oauth]` enables the browser flow used by `e auth login <name>`:
 
 | Key                                             | Meaning                                                       |
 | ---                                             | ---                                                           |
@@ -190,7 +190,7 @@ may rotate to a healthy one.
 While a retry is waiting out its backoff, the TUI draws a two-row notice at the foot of the
 session's pane: the failure class, which attempt is next, a progress bar with the remaining seconds
 (and the full delay the daemon picked), then the provider's own reason. It is UI state, not an
-event: nothing is appended to the transcript, nothing appears in `eix log`, and there is nothing to
+event: nothing is appended to the transcript, nothing appears in `e log`, and there is nothing to
 confirm. The notice disappears as soon as the next attempt streams or the turn ends.
 
 ## 5. Models and roles
@@ -217,7 +217,7 @@ and listed first.
 | `review`  | Review sub-agents (names containing `review`); falls back to the session model, then `execute` |
 
 When the `plan` role (or a session's `/model-plan` pin) names a different model from the
-executor, eix also uses it for an automatic read-only planning pass on complex prompts. The pass
+executor, eikasia also uses it for an automatic read-only planning pass on complex prompts. The pass
 runs once at the start of the turn, may inspect the workspace with read-only commands, and hands
 a plan to the normal executor; simple prompts skip it entirely. Removing the `plan` role or
 pointing it at the same model as `execute` disables the pass.
@@ -288,7 +288,7 @@ A new session or task that names no mode runs in `full`: unruled asks run withou
 external writes are permitted (secret paths and catastrophic denies still apply), and build
 commands fall back to unsandboxed execution. This is the built-in default, so there is no config
 key to enable it; there is also no key to change it globally. Override it per session with
-`eix mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), which persists on the session row,
+`e mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), which persists on the session row,
 or per task by passing `mode` to `spawn_task` / `task.create`.
 
 A task dispatched from a project coordinator inherits the coordinator's effective mode, and its
@@ -371,7 +371,7 @@ space.
 ## 8. Worktrees and integration
 
 `[worktree]` sets the base branch for an isolated checkout you request explicitly (`--worktree`,
-`/new-worktree`, or `session.worktree.create`); eix never creates one on its own. `[integration]`
+`/new-worktree`, or `session.worktree.create`); eikasia never creates one on its own. `[integration]`
 runs the merge queue. Both are executable policy and therefore global-only.
 
 ```toml
@@ -502,7 +502,7 @@ be used for a `[theme.custom]` entry.
 
 `[theme] glyphs` picks the decorative rune set: `"auto"` (default), `"ascii"` or `"unicode"`.
 Auto uses Unicode when the locale is UTF-8 (`LC_ALL`, then `LC_CTYPE`, then `LANG`) and `TERM` is
-not `dumb`, and ASCII otherwise; `EIX_GLYPHS=ascii|unicode` overrides the key. Unicode is restricted
+not `dumb`, and ASCII otherwise; `EIKASIA_GLYPHS=ascii|unicode` overrides the key. Unicode is restricted
 to characters a plain monospace font carries (box drawing, `·`, `•`, `▸`, `…`), never Nerd Font
 private-use scalars or emoji, so a missing font no longer paints empty boxes. ASCII keeps every
 decorative rune under 0x7f (`| - + * > ...`).
@@ -518,7 +518,7 @@ Every semantic color is downgraded to what the terminal can show. The depth is r
 environment once, in this order:
 
 1. `NO_COLOR` set (to any value, even empty) → **plain**: no hue at all, so status is carried by
-   glyphs and words (the spinner, `ok`/`warn`/`fail` in `eix doctor`) rather than color.
+   glyphs and words (the spinner, `ok`/`warn`/`fail` in `e doctor`) rather than color.
 2. `COLORTERM` is `truecolor` or `24bit` → **truecolor**: the preset's RGB values are sent as-is.
 3. `TERM` contains `256color` → **256 colors**: backgrounds and foregrounds are quantized to the
    nearest xterm-256 index, with neutral greys on the 24-step grey ramp and everything else in the
@@ -528,22 +528,22 @@ environment once, in this order:
    told apart by glyphs and layout instead.
 
 The depth is read once at startup and cached for the whole run, so changing `NO_COLOR`,
-`COLORTERM` or `TERM` in another shell (or inside tmux) after `eix` started has no effect until
-`eix` is restarted. Over SSH and inside tmux `COLORTERM` is often dropped, which keeps a truecolor
-terminal at 256 or 16 colors. Check what eix sees with:
+`COLORTERM` or `TERM` in another shell (or inside tmux) after `e` started has no effect until
+`e` is restarted. Over SSH and inside tmux `COLORTERM` is often dropped, which keeps a truecolor
+terminal at 256 or 16 colors. Check what eikasia sees with:
 
 ```sh
 echo "$TERM $COLORTERM"
 ```
 
 If `COLORTERM` is empty on a terminal you know is truecolor (kitty, Ghostty, WezTerm, Alacritty,
-foot, iTerm2), export it before starting eix:
+foot, iTerm2), export it before starting eikasia:
 
 ```sh
 export COLORTERM=truecolor
 ```
 
-`COLORTERM` is not the only way eix recognises truecolor: when it is empty, `TERM` is checked
+`COLORTERM` is not the only way eikasia recognises truecolor: when it is empty, `TERM` is checked
 against a known-truecolor table — `xterm-kitty`, `xterm-ghostty`, `xterm-direct`, `alacritty` and
 `wezterm`, plus any name ending in `-direct` or `-truecolor` — and those terminals are judged
 truecolor anyway. The full order is `NO_COLOR` → `COLORTERM` → the known terminal table → `TERM`
@@ -553,8 +553,8 @@ base ANSI entries.
 
 A preset sets **both** the page background and the foreground (and the panel, diff and
 inline-code colors derived from them), so pick one that matches the terminal's own light or dark
-setting: `light-*` presets (for example `light-eix`) paint a light page and assume a light
-terminal, `dark-*` presets (for example `dark-eix`) paint a dark page. `preset = "inherit"`
+setting: `light-*` presets (for example `light-eikasia`) paint a light page and assume a light
+terminal, `dark-*` presets (for example `dark-eikasia`) paint a dark page. `preset = "inherit"`
 applies no palette at all: every element keeps the terminal's own foreground and background, the
 prompt has no fill, and the page is transparent. A config that omits `[theme]` or the `preset`
 key resolves to the same `inherit` default, so a fresh config leaves the terminal background
@@ -685,8 +685,8 @@ spaces, quotes, `$` or `;` cannot be re-split or expanded. An empty command, an 
 placeholder, an unbalanced quote or a rule naming a shell (`sh`, `bash`, `zsh`, `dash`, `cmd`) is a
 configuration error naming the rule, so `o` never silently stops working.
 
-The tool is started detached from the TUI's terminal and session: eix does not wait for it, and
-quitting eix leaves it running. A failure to start is reported in the status line and leaves the
+The tool is started detached from the TUI's terminal and session: eikasia does not wait for it, and
+quitting eikasia leaves it running. A failure to start is reported in the status line and leaves the
 window as it was. A directory row is only opened when a rule's pattern claims it; otherwise `o`
 reports that the row is a directory.
 
@@ -697,11 +697,11 @@ reports that the row is a directory.
 ```toml
 [notifications]
 bell = false
-command = 'notify-send eix "$EIX_SESSION_NAME: $EIX_STATUS"'
+command = 'notify-send eikasia "$EIKASIA_SESSION_NAME: $EIKASIA_STATUS"'
 cooldown_secs = 10
 ```
 
-`command` runs with `EIX_SESSION_NAME` and `EIX_STATUS` in the environment and is rate-limited by
+`command` runs with `EIKASIA_SESSION_NAME` and `EIKASIA_STATUS` in the environment and is rate-limited by
 `cooldown_secs`. Because it executes a command, the project layer cannot set this table.
 
 ## 15. Server and remote access
@@ -713,10 +713,10 @@ as soon as either address is set.
 [server]
 tcp = "127.0.0.1:7420"
 http = "127.0.0.1:7421"
-token = "$EIX_TCP_TOKEN"
-web_password = "{env:EIX_WEB_PASSWORD}"   # separate browser owner password
-web_dir = "~/.local/share/eix/web"        # built web client; or "web/dist"
-public_url = "https://eix.example.com"
+token = "$EIKASIA_TCP_TOKEN"
+web_password = "{env:EIKASIA_WEB_PASSWORD}"   # separate browser owner password
+web_dir = "~/.local/share/eikasia/web"        # built web client; or "web/dist"
+public_url = "https://eikasia.example.com"
 ```
 
 `public_url` is optional and used by `/share` and the browser client: it is the base URL guests
@@ -728,14 +728,14 @@ be set. When `public_url` starts with `https://`, the web login cookie is marked
 owner credential, independent of `token`: the web password is never accepted as a bearer token,
 and `token` is never accepted as a web password or fallback. Setting `web_password` or `web_dir`
 requires `server.http`, and setting `web_dir` requires `web_password`. A project layer cannot set
-any `server.*` field. `EIX_WEB_PASSWORD` and `EIX_WEB_DIR` override the file values.
+any `server.*` field. `EIKASIA_WEB_PASSWORD` and `EIKASIA_WEB_DIR` override the file values.
 
 `web_dir` points to the built client (`index.html` plus assets). An absolute path is used as-is,
 `~/` expands to the home directory, and a relative path is resolved against the config file that
 supplied it, not the daemon's working directory. `make web` builds `web/dist`; `make install`
-installs the built client to `$PREFIX/share/eix/web` (by default `~/.local/share/eix/web`), and
-Linux packages install it to `/usr/share/eix/web`. If `web_dir` is configured but missing or does
-not contain `index.html`, `eixd` refuses to start while serving the HTTP listener.
+installs the built client to `$PREFIX/share/eikasia/web` (by default `~/.local/share/eikasia/web`), and
+Linux packages install it to `/usr/share/eikasia/web`. If `web_dir` is configured but missing or does
+not contain `index.html`, `eikasiad` refuses to start while serving the HTTP listener.
 
 > **Security:** signing in to the web client grants owner access equal to the local TUI: it can
 > read every session, approve tool calls, run shell commands, manage shares/pairing, and use full
@@ -788,7 +788,7 @@ reason is logged to the `math.log` in the data directory:
 `mmdc` looks for the Chromium that puppeteer downloaded. When it reports
 `Could not find Chrome`, point it at any installed browser by exporting
 `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` (or wherever Chrome lives) in the
-environment that starts `eix`; the renderer inherits it. Charts are rendered
+environment that starts `e`; the renderer inherits it. Charts are rendered
 only when they scroll into view, because each one launches a browser.
 
 | Key            | Meaning                                                               |
@@ -801,7 +801,7 @@ only when they scroll into view, because each one launches a browser.
 ## 17. Compatibility with other harnesses
 
 `[compations]` opts in to reading another agent tool's global and project resources. All switches
-default to `false`, and native `.eix` sources always load.
+default to `false`, and native `.eikasia` sources always load.
 
 | Key           | Reads                                |
 | ---           | ---                                  |
@@ -817,18 +817,18 @@ read-only and never writes to those directories.
 ## 18. Checking a config
 
 ```console
-$ eix doctor
+$ e doctor
 ```
 
-`eix doctor` loads the merged config and prints the effective value of each module, which is how you
+`e doctor` loads the merged config and prints the effective value of each module, which is how you
 confirm an edit actually took effect:
 
 ```text
-ok    client      0.1.0+347ca84 2026-11-24 protocol 1 /usr/local/bin/eix
-ok    daemon      eixd 0.1.0+347ca84 2026-11-24 pid 139980 on /run/user/1000/eix.sock
+ok    client      0.1.0+347ca84 2026-11-24 protocol 1 /usr/local/bin/e
+ok    daemon      eikasiad 0.1.0+347ca84 2026-11-24 pid 139980 on /run/user/1000/eikasia.sock
 ok    protocol    both speak protocol 1
-ok    binary      /usr/local/bin/eixd matches the running daemon
-warn  config      ~/.config/eix/config.toml is newer than the daemon's config load (…); restart the daemon to apply it
+ok    binary      /usr/local/bin/eikasiad matches the running daemon
+warn  config      ~/.config/eikasia/config.toml is newer than the daemon's config load (…); restart the daemon to apply it
 ok    network     sandbox network on from global config or default
 ok    sandbox     bwrap and python3 available
 
@@ -836,9 +836,9 @@ provider <name> · model <id>
 api      <base_url>
 key      present | absent
 sandbox  auto (bwrap available) · snapshot on · rules 4 · network blocked
-compations off (native .eix only)
+compations off (native .eikasia only)
 context  <budget> tokens · AGENTS.md found · workspace summary on
-daemon   eixd <version> pid <pid> protocol <n>
+daemon   eikasiad <version> pid <pid> protocol <n>
 ```
 
 The first block is the verdict list: one `ok` / `warn` / `fail` conclusion per check. `client`,
@@ -861,7 +861,7 @@ the daemon.
 To try a config without touching your files:
 
 ```console
-$ eix --config ./scratch.toml doctor
+$ e --config ./scratch.toml doctor
 ```
 
 An explicit config replaces the whole merge chain: the global file and every project layer are
@@ -869,27 +869,27 @@ ignored, which makes it the right tool for reproducing a report.
 
 ## 19. Editing the config from the TUI
 
-`/config` edits the global file, or the explicit `--config` / `EIX_CONFIG` file when one is set. It
+`/config` edits the global file, or the explicit `--config` / `EIKASIA_CONFIG` file when one is set. It
 takes no arguments: a trailing word is a usage error, so a typo never opens the wrong file.
 
 `/config` hands the file to `$VISUAL`, then `$EDITOR`, and finally `nvim`. A missing file is created
 with a comment header first, so the editor never opens a nonexistent path or a directory that does
 not exist yet.
 
-The editor gets a window of the kind eix itself is running in, detected from the variables that
+The editor gets a window of the kind eikasia itself is running in, detected from the variables that
 terminal sets rather than from `$TERM` alone:
 
 | Host                                                              | Opens                                                             |
 | ---                                                               | ---                                                               |
-| tmux (`$TMUX`)                                                    | `tmux new-window`, next to the running eix                        |
+| tmux (`$TMUX`)                                                    | `tmux new-window`, next to the running eikasia                        |
 | kitty, WezTerm, Ghostty, Alacritty, foot, Konsole, GNOME Terminal | a new window, or a new tab, of that terminal                      |
-| anything else (a plain TTY, SSH, an unknown emulator)             | the current terminal, which eix hands over until the editor exits |
+| anything else (a plain TTY, SSH, an unknown emulator)             | the current terminal, which eikasia hands over until the editor exits |
 
 A multiplexer wins over the emulator it runs inside, so `/config` inside tmux lands in the session
-you are already in. If the emulator's CLI cannot be spawned, eix falls back to handing over the
+you are already in. If the emulator's CLI cannot be spawned, eikasia falls back to handing over the
 current terminal instead of failing.
 
 When the editor held the current terminal, `/config` returns only after the editor exits and then
 asks the daemon to reload, so the edit takes effect without `/reload`. A window opened elsewhere
-outlives the command; run `/reload` once you have saved. Either way `eix doctor` remains the way to
+outlives the command; run `/reload` once you have saved. Either way `e doctor` remains the way to
 confirm what the merged config actually is.

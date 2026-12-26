@@ -1,5 +1,5 @@
 /**
- * Type definitions for the eix plugin SDK.
+ * Type definitions for the eikasia plugin SDK.
  *
  * The runtime is dependency-free ESM (`index.js`); this file gives TypeScript
  * plugins the same surface without requiring a build step for the SDK itself.

@@ -116,9 +116,9 @@ export function Workbench() {
             dispatch({ type: "ui/patch", patch: { railOpen: !current.ui.railOpen } });
           } else if (!current.ui.railOpen) {
             dispatch({ type: "ui/patch", patch: { railOpen: true, paletteOpen: false } });
-            setTimeout(() => window.dispatchEvent(new Event("eix:focus-rail")), 40);
+            setTimeout(() => window.dispatchEvent(new Event("eikasia:focus-rail")), 40);
           } else {
-            window.dispatchEvent(new Event("eix:focus-rail"));
+            window.dispatchEvent(new Event("eikasia:focus-rail"));
           }
           return;
         }
@@ -235,7 +235,7 @@ export function Workbench() {
             </button>
             <div className="topbar-title">
               <span className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`} aria-hidden="true" />
-              <span className="topbar-title-text">{focusedSession ? focusedSession.name : "eix workbench"}</span>
+              <span className="topbar-title-text">{focusedSession ? focusedSession.name : "eikasia workbench"}</span>
             </div>
           </div>
           <div className="topbar-actions">
@@ -286,7 +286,7 @@ export function Workbench() {
         {state.connection === "reconnecting" || state.connection === "connecting" ? (
           <div className="connection-banner" role="status">
             <span className="spinner tiny" aria-hidden="true" />
-            {state.connection === "connecting" ? "Connecting to eixd…" : "Connection lost — reconnecting and filling missed events…"}
+            {state.connection === "connecting" ? "Connecting to eikasiad…" : "Connection lost — reconnecting and filling missed events…"}
           </div>
         ) : null}
 

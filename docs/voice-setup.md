@@ -11,12 +11,12 @@ Once both are in place, no further configuration is needed.
 ## Boundaries first
 
 - Recording happens in the frontend (`/voice` in the TUI); the daemon never opens an audio device.
-- Recognition runs in an `eix-asr` child process, one per utterance, receiving PCM on stdin and
+- Recognition runs in an `eikasia-asr` child process, one per utterance, receiving PCM on stdin and
   writing JSON to stdout.
 - Only the recognised text goes through an optional model pass that tidies it up; audio never
   leaves the machine when `backend = "local"`.
 - Model files live in the data directory, not in the config file. The data directory is
- `~/.local/share/eix` (on macOS `~/Library/Application Support/eix`), and `EIX_DATA_DIR` overrides it
+ `~/.local/share/eikasia` (on macOS `~/Library/Application Support/eikasia`), and `EIKASIA_DATA_DIR` overrides it
   wholesale.
 
 ## Quick start
@@ -24,14 +24,14 @@ Once both are in place, no further configuration is needed.
 Confirm the three prerequisites, then type `/voice`:
 
 ```sh
-eix-asr --list-engines     # whisper / command / sherpa
+eikasia-asr --list-engines     # whisper / command / sherpa
 sherpa-onnx-offline --help      # or whisper-cli --help
-ls ~/.local/share/eix/models/sense-voice/   # model.int8.onnx tokens.txt
+ls ~/.local/share/eikasia/models/sense-voice/   # model.int8.onnx tokens.txt
 ```
 
 ```sh
-cargo build --release -p eix-asr            # make install does not include it
-install -m 0755 target/release/eix-asr ~/.local/bin/
+cargo build --release -p eikasia-asr            # make install does not include it
+install -m 0755 target/release/eikasia-asr ~/.local/bin/
 ```
 
 Then type `/voice`; a `mic ▮▮▮` level meter appears in the status bar and you can start talking.
@@ -52,15 +52,15 @@ The runtime comes from the pip package. If the system Python is protected by PEP
 recent Debian both are), a dedicated venv is the least painful route:
 
 ```sh
-python3 -m venv ~/.local/share/eix/sherpa-runtime
-~/.local/share/eix/sherpa-runtime/bin/pip install -q \
+python3 -m venv ~/.local/share/eikasia/sherpa-runtime
+~/.local/share/eikasia/sherpa-runtime/bin/pip install -q \
   -i https://mirrors.aliyun.com/pypi/simple/ sherpa-onnx-bin sherpa-onnx-core
 
-mkdir -p ~/.local/lib/eix-asr ~/.local/bin
-cp ~/.local/share/eix/sherpa-runtime/bin/sherpa-onnx-offline ~/.local/lib/eix-asr/
-cp ~/.local/share/eix/sherpa-runtime/lib/python*/site-packages/sherpa_onnx/lib/libonnxruntime.so \
-  ~/.local/lib/eix-asr/
-ln -sf ~/.local/lib/eix-asr/sherpa-onnx-offline ~/.local/bin/sherpa-onnx-offline
+mkdir -p ~/.local/lib/eikasia-asr ~/.local/bin
+cp ~/.local/share/eikasia/sherpa-runtime/bin/sherpa-onnx-offline ~/.local/lib/eikasia-asr/
+cp ~/.local/share/eikasia/sherpa-runtime/lib/python*/site-packages/sherpa_onnx/lib/libonnxruntime.so \
+  ~/.local/lib/eikasia-asr/
+ln -sf ~/.local/lib/eikasia-asr/sherpa-onnx-offline ~/.local/bin/sherpa-onnx-offline
 
 sherpa-onnx-offline --help >/dev/null && echo runtime ok
 ```
@@ -76,8 +76,8 @@ A distro package or the GitHub release
 The model is 228 MiB. Both files must share a directory, with `tokens.txt` next to the model:
 
 ```sh
-mkdir -p ~/.local/share/eix/models/sense-voice
-cd ~/.local/share/eix/models/sense-voice
+mkdir -p ~/.local/share/eikasia/models/sense-voice
+cd ~/.local/share/eikasia/models/sense-voice
 B=https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main
 curl -fL -O $B/model.int8.onnx -O $B/tokens.txt
 ```
@@ -106,8 +106,8 @@ Needs `whisper-cli` plus one `ggml-*.bin`. Installation varies by distribution: 
 only, no binaries). All that matters is that `whisper-cli` ends up on `PATH`.
 
 ```sh
-mkdir -p ~/.local/share/eix/models
-curl -fL -o ~/.local/share/eix/models/ggml-base.bin \
+mkdir -p ~/.local/share/eikasia/models
+curl -fL -o ~/.local/share/eikasia/models/ggml-base.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
 ```
 
@@ -117,7 +117,7 @@ English-only work.
 
 ## Configuration
 
-Configuration lives in `~/.config/eix/config.toml` (overridable with `EIX_CONFIG`). Everything has a
+Configuration lives in `~/.config/eikasia/config.toml` (overridable with `EIKASIA_CONFIG`). Everything has a
 default; only the keys you are likely to touch are listed.
 
 | Key | Default | Meaning |
@@ -128,9 +128,9 @@ default; only the keys you are likely to touch are listed.
 | `[voice.cloud] provider` | `"deepgram"` | `deepgram`, `openai` and `custom` stream over a WebSocket; `transcribe` uploads the utterance to `POST /v1/audio/transcriptions` and reports no preview. The socket providers need a routed channel of that vendor, so check yours first: a gateway that only routes file transcription must use `transcribe`. |
 | `[voice.cloud] endpoint` | provider default | A socket endpoint must be `ws://`/`wss://`; `transcribe` takes `http://`/`https://`. |
 | `[voice.cloud] model` | provider default | Model id sent in the socket query, or as the form's `model` field. |
-| `[voice.cloud] credential` | `asr.<provider>` | Credential slot read by the daemon; create it with `eix auth login`. |
+| `[voice.cloud] credential` | `asr.<provider>` | Credential slot read by the daemon; create it with `e auth login`. |
 | `[voice.local] engine` | `""` | Empty means automatic: `sherpa` when SenseVoice is installed, otherwise `whisper`. |
-| `[voice.local] command` | unset | Path to `eix-asr`. When unset, eix tries `PATH`, then the `eixd` directory, then `~/.local/bin`. |
+| `[voice.local] command` | unset | Path to `eikasia-asr`. When unset, eikasia tries `PATH`, then the `eikasiad` directory, then `~/.local/bin`. |
 | `[voice.local] model_dir` | unset | Explicit `model.int8.onnx` or `ggml-*.bin`; `~` is not expanded. |
 | `[voice.local] args` | `[]` | Escape hatch: replaces the derived arguments wholesale, though a missing `--model`/`--language` is still filled in. |
 | `[voice.capture] command` | `""` | Empty tries `parec`, then `pw-record`, then `arecord`. |
@@ -144,7 +144,7 @@ default; only the keys you are likely to touch are listed.
 Two discovery rules are worth remembering, since they explain "why did nothing happen":
 
 - SenseVoice counts as installed only when `tokens.txt` exists **and** `model.int8.onnx` (or
- `model.onnx`) is at least 10 MiB. Otherwise it is treated as absent and eix falls back to
+ `model.onnx`) is at least 10 MiB. Otherwise it is treated as absent and eikasia falls back to
   whisper.
 - whisper picks the largest `*.bin` under `<data dir>/models`, because bigger models are more
   accurate.
@@ -171,7 +171,7 @@ enabled = false
 ```
 
 With `backend = "cloud"`, audio leaves the machine. Keep the key out of the config: first make the
-credential slot a real provider (`eix auth login` only accepts names that exist in `[providers]`,
+credential slot a real provider (`e auth login` only accepts names that exist in `[providers]`,
 and dotted names need quotes), then store the key:
 
 ```toml
@@ -180,7 +180,7 @@ base_url = "https://api.deepgram.com"
 ```
 
 ```sh
-eix auth login asr.deepgram     # likewise asr.openai, asr.transcribe or asr.custom
+e auth login asr.deepgram     # likewise asr.openai, asr.transcribe or asr.custom
 ```
 
 The key lands in `<data dir>/auth/asr_deepgram.json` (dots become underscores) and is readable only
@@ -218,11 +218,11 @@ audio straight to `POST /asr/{utterance_id}/pcm`. Methods and events are in [voi
 Run the engine on its own first; it narrows the search space considerably:
 
 ```sh
-M=~/.local/share/eix/models/sense-voice
-eix-asr --wav talk.wav --engine sherpa --model $M/model.int8.onnx
+M=~/.local/share/eikasia/models/sense-voice
+eikasia-asr --wav talk.wav --engine sherpa --model $M/model.int8.onnx
 # {"type":"final","text":"...","words":[],"engine":"sherpa"}
 
-eix-asr --wav talk.wav --engine sherpa --model $M/model.int8.onnx --format text
+eikasia-asr --wav talk.wav --engine sherpa --model $M/model.int8.onnx --format text
 # ...
 ```
 
@@ -236,12 +236,12 @@ Messages and their causes:
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `voice is disabled in [voice]` | `[voice] enabled = false` | Remove it or set `true` |
-| `no eix-asr helper found: …` | `eix-asr` is in none of the three search locations | Install into `~/.local/bin/`, or set `[voice.local] command` |
+| `no eikasia-asr helper found: …` | `eikasia-asr` is in none of the three search locations | Install into `~/.local/bin/`, or set `[voice.local] command` |
 | `local asr helper /path does not exist` | `command` is wrong | Use an absolute path and confirm it is executable |
 | `no recorder found: install parec, …` | No recording program | Install `pulseaudio-utils`/`pipewire`/`alsa-utils`, or set `[voice.capture] command` |
 | `error while loading shared libraries: libonnxruntime.so` | Runtime and shared object were separated | Put `libonnxruntime.so` next to the binary |
 | `Protobuf parsing failed` | The model download was truncated | Check the sha256 and download again |
-| `the sherpa engine needs --model  …` | `--engine sherpa` without a model | Add `--model`, or drop `args` and let eix fill it in |
+| `the sherpa engine needs --model  …` | `--engine sherpa` without a model | Add `--model`, or drop `args` and let eikasia fill it in |
 | `/voice` does nothing and the meter stays flat | The capture is silent, or the gate is too high | Check the input device, then lower `threshold` |
 | Transcripts come back empty or as a stray `.` | The room is loud enough to open an utterance, but no voice follows it | Raise `threshold` above the room level, or quieten the microphone input |
 | Speech is cut to the first few characters of each sentence | The gate is high enough to treat quiet speech as silence, ending utterances early | Lower `threshold`, or raise `silence_ms` |
@@ -259,7 +259,7 @@ Single-core measurements on a laptop (official samples: `zh.wav` at 5.6 s, `en.w
 | SenseVoice int8 | 120 ms / 165 ms | 0.02 / 0.023 | ~380 MB |
 | whisper `ggml-base` | comparable | ~0.02 | ~285 MB |
 
-`eix-asr` starts one process per utterance and reloads the model each time: about 0.7 s for
+`eikasia-asr` starts one process per utterance and reloads the model each time: about 0.7 s for
 SenseVoice. Total latency for short utterances is therefore dominated by loading rather than
 decoding, which is most noticeable when speaking continuously. Memory is a per-utterance peak and
 is released when the process exits.

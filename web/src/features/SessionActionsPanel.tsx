@@ -169,7 +169,7 @@ export function ImportPanel() {
   return (
     <Panel
       title="Import thread"
-      subtitle="Import a self-contained eix thread export"
+      subtitle="Import a self-contained eikasia thread export"
       size="wide"
       onClose={closePanel}
       footer={

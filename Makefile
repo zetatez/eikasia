@@ -1,4 +1,4 @@
-# eix workspace shortcuts. `make` lists targets plus host details.
+# eikasia workspace shortcuts. `make` lists targets plus host details.
 #
 #   make build            debug build
 #   make web              build the browser client into web/dist
@@ -8,7 +8,7 @@
 #   make compat           smoke-test the release binaries on supported distros
 #   make test             all workspace tests
 #   make eval             eval entry: selftest -> offline smoke -> real (RUN_EVAL=1) -> doctor
-#   make run ARGS=doctor  run eix with arguments
+#   make run ARGS=doctor  run e with arguments
 #   make install          optimized build, then install to ~/.local/bin
 #   make clean            remove build and packaging artifacts
 #
@@ -73,9 +73,9 @@ deb_x86_64  := amd64
 deb_armv7   := armhf
 rpm_arm64   := aarch64
 rpm_armv7   := armv7hl
-brew_x86_64 := EixX8664
-brew_arm64  := EixArm64
-brew_armv7  := EixArmv7
+brew_x86_64 := EikasiaX8664
+brew_arm64  := EikasiaArm64
+brew_armv7  := EikasiaArmv7
 os_Linux    := linux
 os_Darwin   := macos
 
@@ -85,12 +85,12 @@ table = $(or $($(1)_$(2)),$(2))
 PKG_ARCH   := $(call table,pkg,$(UNAME_M))
 DEB_ARCH   := $(call table,deb,$(PKG_ARCH))
 RPM_ARCH   := $(call table,rpm,$(PKG_ARCH))
-BREW_CLASS := $(or $(brew_$(PKG_ARCH)),Eix)
+BREW_CLASS := $(or $(brew_$(PKG_ARCH)),Eikasia)
 OS_NAME    := $(or $(os_$(UNAME_S)),$(shell printf '%s' '$(UNAME_S)' | tr '[:upper:]' '[:lower:]'))
 
-ARCHIVE      = $(DIST_DIR)/eix-$(VERSION)-$(OS_NAME)-$(PKG_ARCH).tar.gz
-DEB_FILE     = $(DIST_DIR)/eix_$(VERSION)_$(PKG_ARCH).deb
-BREW_FORMULA = $(DIST_DIR)/eix-$(PKG_ARCH).rb
+ARCHIVE      = $(DIST_DIR)/eikasia-$(VERSION)-$(OS_NAME)-$(PKG_ARCH).tar.gz
+DEB_FILE     = $(DIST_DIR)/eikasia_$(VERSION)_$(PKG_ARCH).deb
+BREW_FORMULA = $(DIST_DIR)/eikasia-$(PKG_ARCH).rb
 
 ifeq ($(UNAME_S),Darwin)
 MACOSX_DEPLOYMENT_TARGET ?= 11.0
@@ -114,12 +114,12 @@ DIST_FORMATS ?=
 
 # Oldest glibc a release artifact must run on. Empty on musl; `make dist-glibc`
 # is the portable path when this is empty or newer than the floor. Keep the
-# floor in sync with README.md and packaging/rpm/eix.spec.in.
+# floor in sync with README.md and packaging/rpm/eikasia.spec.in.
 LIBC_VERSION := $(shell getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $$2}')
 GLIBC_FLOOR ?= 2.35
 GLIBC_IMAGE ?= ubuntu:22.04
 GLIBC_TARGET_DIR ?= $(abspath $(CARGO_TARGET_DIR))/glibc
-GLIBC_CACHE ?= eix-glibc-build
+GLIBC_CACHE ?= eikasia-glibc-build
 
 # Used only when `rpmbuild` is missing on the host.
 RPM_IMAGE ?= fedora:latest
@@ -130,8 +130,8 @@ SKIP_BUILD ?=
 BUILD_DEPS = $(if $(SKIP_BUILD),,build-release)
 
 # $(call stage,bin_dir,doc_dir): install release binaries and docs into a tree.
-stage = install -m 0755 '$(CARGO_TARGET_DIR)/release/eix' '$(1)/eix' \
-	&& install -m 0755 '$(CARGO_TARGET_DIR)/release/eixd' '$(1)/eixd' \
+stage = install -m 0755 '$(CARGO_TARGET_DIR)/release/e' '$(1)/e' \
+	&& install -m 0755 '$(CARGO_TARGET_DIR)/release/eikasiad' '$(1)/eikasiad' \
 	&& install -m 0644 README.md docs/DESIGN.md '$(2)/'
 
 # $(call unstage,dir): drop a staging tree, then the shared parent if empty.
@@ -159,13 +159,13 @@ help: ## Show this help
 	@printf 'Native package: %s\n' '$(NATIVE_FORMAT)'
 	@printf 'Portable build: %s via `make dist-glibc`\n' '$(GLIBC_IMAGE)'
 
-build: ## Build debug binaries (eix, eixd)
+build: ## Build debug binaries (e, eikasiad)
 	$(CARGO) build --workspace
 
 build-release: ## Build release binaries (also used by packaging)
 	$(CARGO) build --workspace --release --locked
 
-build-install: ## Build the install binaries (eix + eixd)
+build-install: ## Build the install binaries (e + eikasiad)
 	@# Show what the build directory costs before it grows again. Printing only:
 	@# nothing here deletes a cache, and a missing directory is not an error.
 	@if [ -d '$(INSTALL_TARGET_DIR)/incremental' ]; then \
@@ -178,7 +178,7 @@ build-install: ## Build the install binaries (eix + eixd)
 			"$$(du -sh '$(CARGO_TARGET_DIR)' 2>/dev/null | cut -f1)" '$(INSTALL_PROFILE)'; \
 	fi
 	$(INSTALL_BUILD_ENV) $(CARGO) build --profile $(INSTALL_PROFILE) --locked \
-		-p eix-tui -p eixd
+		-p eikasia-tui -p eikasiad
 
 web: ## Build the browser client into web/dist (requires Node 20+)
 	@command -v node >/dev/null 2>&1 || { printf 'node/npm are required for `make web` (Node >= 20)\n' >&2; exit 1; }
@@ -235,18 +235,18 @@ eval-real: ## Eval real run (needs provider credentials; RUN_EVAL=1)
 		printf 'eval-real: skip run_eval.py (missing)\n'; \
 	fi
 
-eval-doctor: ## Eval diagnostics: eix doctor (if installed)
-	@if command -v eix >/dev/null 2>&1; then \
-		eix doctor; \
+eval-doctor: ## Eval diagnostics: e doctor (if installed)
+	@if command -v e >/dev/null 2>&1; then \
+		e doctor; \
 	else \
-		printf 'eval-doctor: skip eix doctor (eix not on PATH)\n'; \
+		printf 'eval-doctor: skip e doctor (e not on PATH)\n'; \
 	fi
 
 eval-verify: ## Eval reference solutions (verify_references.py)
 	@$(PYTHON) evals/agent/verify_references.py $(if $(strip $(EVAL_TASKS)),--tasks '$(EVAL_TASKS)')
 
-run: ## Run the eix TUI (ARGS="..." for CLI flags)
-	$(CARGO) run -p eix-tui --bin eix -- $(ARGS)
+run: ## Run the eikasia TUI (ARGS="..." for CLI flags)
+	$(CARGO) run -p eikasia-tui --bin e -- $(ARGS)
 
 deps: ## Check build tools and print this distribution's install command
 	@missing=''; \
@@ -268,18 +268,18 @@ deps: ## Check build tools and print this distribution's install command
 
 release: package ## Build release and package for this OS/arch
 
-install: build-install ## Install eix/eixd to PREFIX/bin and web/dist to PREFIX/share/eix/web
+install: build-install ## Install e/eikasiad to PREFIX/bin and web/dist to PREFIX/share/eikasia/web
 	@mkdir -p '$(DESTDIR)$(BINDIR)'
-	install -m 0755 '$(INSTALL_TARGET_DIR)/eix' '$(DESTDIR)$(BINDIR)/eix'
-	install -m 0755 '$(INSTALL_TARGET_DIR)/eixd' '$(DESTDIR)$(BINDIR)/eixd'
+	install -m 0755 '$(INSTALL_TARGET_DIR)/e' '$(DESTDIR)$(BINDIR)/e'
+	install -m 0755 '$(INSTALL_TARGET_DIR)/eikasiad' '$(DESTDIR)$(BINDIR)/eikasiad'
 	@if [ -d '$(WEB_DIST)' ]; then \
-		mkdir -p '$(DESTDIR)$(PREFIX)/share/eix/web'; \
-		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eix/web/'; \
-		printf 'installed web client to %s\n' '$(PREFIX)/share/eix/web'; \
+		mkdir -p '$(DESTDIR)$(PREFIX)/share/eikasia/web'; \
+		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eikasia/web/'; \
+		printf 'installed web client to %s\n' '$(PREFIX)/share/eikasia/web'; \
 	else \
 		printf 'note: %s not found; skipping the web client (run `make web` first)\n' '$(WEB_DIST)'; \
 	fi
-	@printf 'installed eix and eixd to %s\n' '$(BINDIR)'
+	@printf 'installed e and eikasiad to %s\n' '$(BINDIR)'
 
 package: web-if-node glibc-note package-$(NATIVE_FORMAT) ## Build the native package for this OS/arch
 
@@ -309,14 +309,14 @@ package-deb: $(BUILD_DEPS) ## Build a Debian/Ubuntu .deb for this arch
 	}
 	@rm -rf '$(STAGE_DIR)/deb'
 	@mkdir -p '$(STAGE_DIR)/deb/DEBIAN' '$(STAGE_DIR)/deb/usr/bin' \
-		'$(STAGE_DIR)/deb/usr/share/doc/eix' '$(STAGE_DIR)/deb/usr/share/eix/web'
-	$(call stage,$(STAGE_DIR)/deb/usr/bin,$(STAGE_DIR)/deb/usr/share/doc/eix)
+		'$(STAGE_DIR)/deb/usr/share/doc/eikasia' '$(STAGE_DIR)/deb/usr/share/eikasia/web'
+	$(call stage,$(STAGE_DIR)/deb/usr/bin,$(STAGE_DIR)/deb/usr/share/doc/eikasia)
 	@if [ -d '$(WEB_DIST)' ]; then \
-		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/deb/usr/share/eix/web/'; \
+		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/deb/usr/share/eikasia/web/'; \
 	else \
-		rmdir '$(STAGE_DIR)/deb/usr/share/eix/web' '$(STAGE_DIR)/deb/usr/share/eix' 2>/dev/null || true; \
+		rmdir '$(STAGE_DIR)/deb/usr/share/eikasia/web' '$(STAGE_DIR)/deb/usr/share/eikasia' 2>/dev/null || true; \
 	fi
-	@printf 'Package: eix\nVersion: %s\nArchitecture: %s\nMaintainer: eix contributors <noreply@github.com>\nDepends: libc6 (>= %s), libgcc-s1\nSection: devel\nPriority: optional\nDescription: Coding agent with a multi-session TUI\n eix is a daemon-backed coding agent with a native multi-session TUI\n and a Neovim frontend.\n' \
+	@printf 'Package: eikasia\nVersion: %s\nArchitecture: %s\nMaintainer: eikasia contributors <noreply@github.com>\nDepends: libc6 (>= %s), libgcc-s1\nSection: devel\nPriority: optional\nDescription: Coding agent with a multi-session TUI\n eikasia is a daemon-backed coding agent with a native multi-session TUI\n and a Neovim frontend.\n' \
 		'$(VERSION)' '$(DEB_ARCH)' '$(GLIBC_FLOOR)' > '$(STAGE_DIR)/deb/DEBIAN/control'
 	@chmod 0644 '$(STAGE_DIR)/deb/DEBIAN/control'
 	dpkg-deb --root-owner-group --build '$(STAGE_DIR)/deb' '$(DEB_FILE)'
@@ -327,16 +327,16 @@ package-rpm: package-tar ## Build a Fedora/RHEL RPM (rpmbuild, or a Fedora conta
 	@rm -rf '$(RPM_BUILDDIR)'
 	@mkdir -p '$(RPM_BUILDDIR)/BUILD' '$(RPM_BUILDDIR)/RPMS' \
 		'$(RPM_BUILDDIR)/SOURCES' '$(RPM_BUILDDIR)/SPECS' '$(RPM_BUILDDIR)/SRPMS'
-	@cp '$(ARCHIVE)' '$(RPM_BUILDDIR)/SOURCES/eix-$(VERSION).tar.gz'
+	@cp '$(ARCHIVE)' '$(RPM_BUILDDIR)/SOURCES/eikasia-$(VERSION).tar.gz'
 	@sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@RPM_ARCH@|$(RPM_ARCH)|g' \
-		packaging/rpm/eix.spec.in > '$(RPM_BUILDDIR)/SPECS/eix.spec'
+		packaging/rpm/eikasia.spec.in > '$(RPM_BUILDDIR)/SPECS/eikasia.spec'
 	@if command -v rpmbuild >/dev/null 2>&1; then \
-		rpmbuild --define '_topdir $(RPM_BUILDDIR)' -bb '$(RPM_BUILDDIR)/SPECS/eix.spec' >/dev/null; \
+		rpmbuild --define '_topdir $(RPM_BUILDDIR)' -bb '$(RPM_BUILDDIR)/SPECS/eikasia.spec' >/dev/null; \
 	elif command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1; then \
 		engine=$$(command -v docker || command -v podman); \
 		"$$engine" run --rm -e HOST_UID=$$(id -u) -e HOST_GID=$$(id -g) \
 			-v '$(RPM_BUILDDIR):/rpm' '$(RPM_IMAGE)' \
-			bash -c 'dnf install -y -q rpm-build >/dev/null 2>&1 && rpmbuild --define "_topdir /rpm" -bb /rpm/SPECS/eix.spec; s=$$?; chown -Rh $$HOST_UID:$$HOST_GID /rpm 2>/dev/null; exit $$s' >/dev/null; \
+			bash -c 'dnf install -y -q rpm-build >/dev/null 2>&1 && rpmbuild --define "_topdir /rpm" -bb /rpm/SPECS/eikasia.spec; s=$$?; chown -Rh $$HOST_UID:$$HOST_GID /rpm 2>/dev/null; exit $$s' >/dev/null; \
 	else \
 		printf 'rpmbuild not found (install rpm, or run on Fedora/RHEL)\n' >&2; exit 1; \
 	fi
@@ -347,14 +347,14 @@ package-rpm: package-tar ## Build a Fedora/RHEL RPM (rpmbuild, or a Fedora conta
 package-tar: $(BUILD_DEPS) ## Build a portable tar.gz for this OS/arch
 	@mkdir -p '$(DIST_DIR)'
 	@rm -rf '$(STAGE_DIR)/tar' '$(ARCHIVE)'
-	@mkdir -p '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web'
-	$(call stage,$(STAGE_DIR)/tar/eix-$(VERSION),$(STAGE_DIR)/tar/eix-$(VERSION))
+	@mkdir -p '$(STAGE_DIR)/tar/eikasia-$(VERSION)/share/eikasia/web'
+	$(call stage,$(STAGE_DIR)/tar/eikasia-$(VERSION),$(STAGE_DIR)/tar/eikasia-$(VERSION))
 	@if [ -d '$(WEB_DIST)' ]; then \
-		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web/'; \
+		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/tar/eikasia-$(VERSION)/share/eikasia/web/'; \
 	else \
-		rmdir '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web' '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix' '$(STAGE_DIR)/tar/eix-$(VERSION)/share' 2>/dev/null || true; \
+		rmdir '$(STAGE_DIR)/tar/eikasia-$(VERSION)/share/eikasia/web' '$(STAGE_DIR)/tar/eikasia-$(VERSION)/share/eikasia' '$(STAGE_DIR)/tar/eikasia-$(VERSION)/share' 2>/dev/null || true; \
 	fi
-	@tar -czf '$(ARCHIVE)' -C '$(STAGE_DIR)/tar' 'eix-$(VERSION)'
+	@tar -czf '$(ARCHIVE)' -C '$(STAGE_DIR)/tar' 'eikasia-$(VERSION)'
 	@$(call unstage,$(STAGE_DIR)/tar)
 	@printf 'Portable archive: %s\n' '$(ARCHIVE)'
 
@@ -375,7 +375,7 @@ package-darwin: web-if-node ## Build Darwin/macOS tar.gz + Homebrew binary formu
 		-e 's|@VERSION@|$(VERSION)|g' \
 		-e 's|@TARBALL@|$(notdir $(ARCHIVE))|g' \
 		-e "s|@SHA256@|$$sha|g" \
-		packaging/homebrew/eix.rb.in > '$(BREW_FORMULA)'; \
+		packaging/homebrew/eikasia.rb.in > '$(BREW_FORMULA)'; \
 	if command -v ruby >/dev/null 2>&1; then ruby -c '$(BREW_FORMULA)'; fi; \
 	printf 'macOS package: %s\nHomebrew formula: %s\nInstall: brew install --formula %s\n' \
 		'$(ARCHIVE)' '$(BREW_FORMULA)' '$(BREW_FORMULA)'

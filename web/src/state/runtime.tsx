@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { EixError } from "../../../clients/ts/src/index.ts";
+import { EikasiaError } from "../../../clients/ts/src/index.ts";
 import type {
   ApprovalListResult,
   AttachResult,
@@ -110,13 +110,13 @@ export function useRuntime(): RuntimeValue {
 
 export function isUnauthorized(error: unknown): boolean {
   return (
-    error instanceof EixError &&
+    error instanceof EikasiaError &&
     (error.status === 401 || error.code === "unauthorized")
   );
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof EixError) return error.message || error.code;
+  if (error instanceof EikasiaError) return error.message || error.code;
   if (error instanceof Error) return error.message;
   return String(error);
 }
@@ -810,7 +810,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         dispatch({
           type: "toast/push",
           kind: "error",
-          message: `Cannot reach eixd: ${errorMessage(error)}`,
+          message: `Cannot reach eikasiad: ${errorMessage(error)}`,
         });
       }
     })();

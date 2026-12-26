@@ -1,0 +1,14 @@
+[package]
+name = "eikasia-asr"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+description = "Offline speech-to-text helper for eikasia"
+
+[[bin]]
+name = "eikasia-asr"
+path = "src/main.rs"
+
+# No dependencies on purpose: the helper has to be buildable and copyable on
+# its own, including on machines without a Rust registry mirror.
+[dependencies]
