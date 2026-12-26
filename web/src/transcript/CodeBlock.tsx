@@ -1,0 +1,248 @@
+import { useEffect, useId, useRef, useState } from "react";
+
+const SUPPORTED = new Set([
+  "bash",
+  "sh",
+  "shell",
+  "zsh",
+  "json",
+  "toml",
+  "yaml",
+  "yml",
+  "typescript",
+  "ts",
+  "tsx",
+  "javascript",
+  "js",
+  "jsx",
+  "rust",
+  "rs",
+  "python",
+  "py",
+  "css",
+  "html",
+  "markdown",
+  "md",
+  "diff",
+  "sql",
+  "go",
+  "c",
+  "cpp",
+  "java",
+  "text",
+  "txt",
+  "plain",
+]);
+
+/** Follow the html[data-theme] attribute written by the prefs store. */
+function useResolvedTheme(): "github-dark" | "github-light" {
+  const [theme, setTheme] = useState<"github-dark" | "github-light">(() =>
+    typeof document !== "undefined" && document.documentElement.dataset.theme === "light"
+      ? "github-light"
+      : "github-dark",
+  );
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const read = () =>
+      setTheme(document.documentElement.dataset.theme === "light" ? "github-light" : "github-dark");
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
+type CoreHighlighter = {
+  codeToHtml: (
+    code: string,
+    options: { lang: string; theme: string },
+  ) => string;
+  loadLanguage: (language: unknown) => Promise<void>;
+  loadTheme: (theme: unknown) => Promise<void>;
+  getLoadedLanguages: () => string[];
+};
+let highlighterPromise: Promise<CoreHighlighter> | null = null;
+const loadedLanguages = new Set<string>();
+const loadedThemes = new Set<string>();
+
+const LANGUAGE_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  bash: () => import("shiki/dist/langs/bash.mjs"),
+  json: () => import("shiki/dist/langs/json.mjs"),
+  toml: () => import("shiki/dist/langs/toml.mjs"),
+  yaml: () => import("shiki/dist/langs/yaml.mjs"),
+  typescript: () => import("shiki/dist/langs/typescript.mjs"),
+  tsx: () => import("shiki/dist/langs/tsx.mjs"),
+  javascript: () => import("shiki/dist/langs/javascript.mjs"),
+  jsx: () => import("shiki/dist/langs/jsx.mjs"),
+  rust: () => import("shiki/dist/langs/rust.mjs"),
+  python: () => import("shiki/dist/langs/python.mjs"),
+  css: () => import("shiki/dist/langs/css.mjs"),
+  html: () => import("shiki/dist/langs/html.mjs"),
+  markdown: () => import("shiki/dist/langs/markdown.mjs"),
+  diff: () => import("shiki/dist/langs/diff.mjs"),
+  sql: () => import("shiki/dist/langs/sql.mjs"),
+  go: () => import("shiki/dist/langs/go.mjs"),
+  c: () => import("shiki/dist/langs/c.mjs"),
+  cpp: () => import("shiki/dist/langs/cpp.mjs"),
+  java: () => import("shiki/dist/langs/java.mjs"),
+};
+
+const THEME_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  "github-dark": () => import("shiki/dist/themes/github-dark.mjs"),
+  "github-light": () => import("shiki/dist/themes/github-light.mjs"),
+};
+
+function loadHighlighter(): Promise<CoreHighlighter> {
+  if (!highlighterPromise) {
+    highlighterPromise = import("shiki/core")
+      .then(async (shiki) => {
+        const engine = await import("shiki/engine/oniguruma").then((mod) =>
+          mod.createOnigurumaEngine(() => import("shiki/wasm")),
+        );
+        return (await shiki.createHighlighterCore({
+          themes: [],
+          langs: [],
+          engine,
+        })) as unknown as CoreHighlighter;
+      })
+      .catch((error) => {
+        highlighterPromise = null;
+        throw error;
+      });
+  }
+  return highlighterPromise;
+}
+
+async function highlightCode(code: string, lang: string, theme: string): Promise<string> {
+  const highlighter = await loadHighlighter();
+  const canonical = normalizeLang(lang);
+  const loader = CANONICAL_SUPPORTED.has(canonical) ? LANGUAGE_LOADERS[canonical] : undefined;
+  if (loader && !loadedLanguages.has(canonical)) {
+    const module = await loader();
+    await highlighter.loadLanguage(module.default);
+    loadedLanguages.add(canonical);
+  }
+  const themeLoader = THEME_LOADERS[theme];
+  if (themeLoader && !loadedThemes.has(theme)) {
+    const module = await themeLoader();
+    await highlighter.loadTheme(module.default);
+    loadedThemes.add(theme);
+  }
+  return highlighter.codeToHtml(code, {
+    lang: loader ? canonical : "text",
+    theme,
+  });
+}
+
+const CANONICAL_SUPPORTED = new Set(Object.keys(LANGUAGE_LOADERS));
+
+function normalizeLang(lang: string): string {
+  const lower = lang.toLowerCase().trim();
+  if (lower === "sh" || lower === "shell" || lower === "zsh") return "bash";
+  if (lower === "yml") return "yaml";
+  if (lower === "js") return "javascript";
+  if (lower === "ts") return "typescript";
+  if (lower === "rs") return "rust";
+  if (lower === "py") return "python";
+  if (lower === "md") return "markdown";
+  if (lower === "txt" || lower === "plain") return "text";
+  return lower;
+}
+
+export function CodeBlock({ code, lang = "" }: { code: string; lang?: string }) {
+  const [html, setHtml] = useState<string | null>(null);
+  const normalized = normalizeLang(lang);
+  const theme = useResolvedTheme();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    if (normalized === "mermaid") return;
+    let cancelled = false;
+    setHtml(null);
+    highlightCode(code, normalized, theme)
+      .then((result) => {
+        if (!cancelled && mounted.current) setHtml(result);
+      })
+      .catch(() => {
+        if (!cancelled && mounted.current) setHtml(null);
+      });
+    return () => {
+      cancelled = true;
+      mounted.current = false;
+    };
+  }, [code, normalized, theme]);
+
+  if (normalized === "mermaid") return <MermaidBlock code={code} />;
+
+  return (
+    <div className="code-block">
+      <div className="code-head">
+        <span>{normalized && normalized !== "text" ? normalized : "code"}</span>
+        <button
+          type="button"
+          className="ghost tiny"
+          onClick={() => void navigator.clipboard?.writeText(code).catch(() => undefined)}
+        >
+          Copy
+        </button>
+      </div>
+      {html ? (
+        <div className="code-highlight" dangerouslySetInnerHTML={{ __html: html }} />
+      ) : (
+        <pre className="code-plain">
+          <code>{code}</code>
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export function MermaidBlock({ code }: { code: string }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const theme = useResolvedTheme();
+  const [svg, setSvg] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSvg("");
+    setError(null);
+    (async () => {
+      try {
+        const mermaid = (await import("mermaid")).default;
+        const dark = theme === "github-dark";
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: dark ? "dark" : "default",
+        });
+        const rendered = await mermaid.render(`eix-mermaid-${id}-${dark ? "d" : "l"}`, code);
+        if (!cancelled) {
+          setSvg(rendered.svg);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [code, id, theme]);
+
+  if (error) {
+    return (
+      <div className="mermaid-error">
+        <div className="muted small">Mermaid diagram could not be rendered</div>
+        <pre>{code}</pre>
+        <div className="form-error small">{error}</div>
+      </div>
+    );
+  }
+  if (!svg) return <div className="mermaid-loading muted small">Rendering diagram…</div>;
+  return <div className="mermaid-diagram" dangerouslySetInnerHTML={{ __html: svg }} />;
+}

@@ -263,6 +263,7 @@ pub(crate) fn required_scope(method: &str) -> TokenScope {
         | "pair.revoke"
         | "share.create"
         | "share.stop"
+        | "fs.browse"
         | "config.reload"
         | "plugin.install"
         | "plugin.uninstall"
@@ -308,10 +309,12 @@ pub(crate) fn required_scope(method: &str) -> TokenScope {
         | "schedule.list"
         | "integration.list"
         | "patch.get"
+        | "commands.list"
         | "picker.query"
         | "picker.preview"
         | "share.list"
         | "pair.list"
+        | "workspace.get"
         | "asr.status"
         | "lsp.workspace"
         | "lsp_definition"
@@ -1184,6 +1187,33 @@ pub(super) async fn load_images(
     }
     let mut images = Vec::with_capacity(paths.len());
     for raw in paths {
+        if let Some(id) = raw.strip_prefix("blob:") {
+            if !crate::blob::is_valid_id(id) {
+                bail!("invalid image blob id {id:?}");
+            }
+            let bytes = blobs
+                .get(id)
+                .await
+                .with_context(|| format!("cannot read image blob {id}"))?;
+            if bytes.len() as u64 > config.images.max_image_bytes {
+                bail!(
+                    "image {raw} is larger than {} MB",
+                    config.images.max_image_bytes / (1024 * 1024)
+                );
+            }
+            let mime = crate::blob::prompt_image_mime(&bytes).with_context(|| {
+                format!("unsupported image type for {raw} (png, jpg, gif, webp)")
+            })?;
+            let blob = blobs.put(&bytes).await?;
+            images.push(eix_core::ImageAttachment {
+                path: raw.clone(),
+                mime: mime.to_string(),
+                data: String::new(),
+                blob: Some(blob),
+                bytes: Some(bytes.len() as u64),
+            });
+            continue;
+        }
         let path = tools::resolve_path_in(cwd, raw, config)?;
         let meta = tokio::fs::metadata(&path)
             .await

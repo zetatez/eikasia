@@ -62,6 +62,7 @@ export type EventKind =
   | "permission_evaluated"
   | "error"
   | "integration"
+  | "hook_run"
   | "revert";
 
 export interface Session {
@@ -190,6 +191,151 @@ export interface SessionWaitOptions {
   timeoutSecs?: number;
   /** Return as soon as the session needs a human (approval, question, error). */
   stopOnAttention?: boolean;
+}
+
+export interface CustomCommand {
+  name: string;
+  description: string;
+  template: string;
+  agent: string | null;
+  model: string | null;
+  source: string;
+}
+
+export interface CustomCommandList {
+  commands: CustomCommand[];
+}
+
+export interface PluginCommandInfo {
+  plugin: string;
+  name: string;
+  args: string;
+  description: string;
+  prompt: string;
+  action: boolean;
+}
+
+export interface PluginCommandList {
+  commands: PluginCommandInfo[];
+}
+
+export interface PluginCommandRunResult {
+  ok: boolean;
+  prompt?: string | null;
+  output?: string | null;
+}
+
+export interface PluginUiSurface {
+  plugin: string;
+  surface: string;
+  id: string;
+  title: string;
+}
+
+export interface PluginUiRenderResult {
+  title: string;
+  node?: Record<string, unknown> | null;
+  body: string;
+}
+
+export interface PluginUiActionResult {
+  ok: boolean;
+  node?: Record<string, unknown> | null;
+  body?: string | null;
+  prompt?: string | null;
+  close: boolean;
+  error?: string | null;
+}
+
+export interface PluginUiPickerItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+}
+
+export interface PluginUiPickResult {
+  items: PluginUiPickerItem[];
+}
+
+export interface PluginLogEntry {
+  seq: number;
+  plugin: string;
+  timestamp_ms: number;
+  level: string;
+  message: string;
+}
+
+export interface PluginLogsResult {
+  entries: PluginLogEntry[];
+  next: number;
+}
+
+export interface PluginInfo {
+  name: string;
+  version: string;
+  description: string;
+  enabled: boolean;
+  command?: string | null;
+  state: string;
+  tools: number;
+  commands: number;
+  hooks: number;
+  ui: number;
+  rpc: number;
+  events: string[];
+  capabilities: string[];
+  failures: number;
+  error?: string | null;
+}
+
+export interface PluginListResult {
+  plugins: PluginInfo[];
+}
+
+export interface PluginDoctorCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface PluginDoctorEntry {
+  name: string;
+  state: string;
+  enabled: boolean;
+  version: string;
+  backend: string;
+  failures: number;
+  error?: string | null;
+  tools: number;
+  commands: number;
+  hooks: number;
+  ui: number;
+  rpc: number;
+  events: string[];
+  capabilities: string[];
+  log_lines: number;
+  last_log?: string | null;
+  checks: PluginDoctorCheck[];
+}
+
+export interface PluginDoctorResult {
+  plugins: PluginDoctorEntry[];
+}
+
+export interface PluginSettingsResult {
+  plugin: string;
+  schema?: unknown;
+  values: Record<string, unknown>;
+}
+
+export interface Schedule {
+  id: string;
+  session_id: string;
+  kind: string;
+  prompt: string;
+  interval_secs?: number;
+  next_at: number;
+  created_at: number;
 }
 
 export interface SessionWaitResult {

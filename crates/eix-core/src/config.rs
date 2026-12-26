@@ -222,6 +222,14 @@ pub struct ServerConfig {
     /// Shared secret every TCP/HTTP client must present. Required whenever
     /// `tcp` or `http` is set.
     pub token: Option<String>,
+    /// Owner password for the browser client (`/web/login`). Independent from
+    /// [`Self::token`]: it is never accepted as a bearer credential and never
+    /// falls back to `token`. Required when the web UI or `/web/*` is used.
+    pub web_password: Option<String>,
+    /// Directory containing the built web client (`web/dist`). Relative paths
+    /// resolve against the config file that set this field. Empty disables
+    /// static serving while leaving the cookie-authenticated API available.
+    pub web_dir: Option<String>,
     /// Base URL guests should use for `/share` links, e.g.
     /// `https://eix.example.com`. When omitted, links reuse `http`; a loopback
     /// or unspecified listen address is not reachable from other machines.
@@ -3647,6 +3655,43 @@ impl Config {
         if let Some(value) = env_var("EIX_HTTP") {
             self.server.http = Some(value);
         }
+        if let Some(value) = env_var("EIX_WEB_PASSWORD") {
+            self.server.web_password = Some(value);
+        }
+        if let Some(value) = env_var("EIX_WEB_DIR") {
+            self.server.web_dir = Some(value);
+        }
+    }
+
+    /// Configured Web owner password, ignoring empty/whitespace-only values.
+    pub fn web_password_value(&self) -> Option<&str> {
+        self.server
+            .web_password
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    /// Absolute path to the built web client, when configured. Relative paths
+    /// are anchored to the explicit config file (or the default global config
+    /// file) that supplied the setting, never to the daemon process cwd.
+    pub fn web_dir_path(&self) -> Option<PathBuf> {
+        let raw = self.server.web_dir.as_deref()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let expanded = expand_tilde(raw);
+        let path = PathBuf::from(&expanded);
+        if path.is_absolute() {
+            return Some(path);
+        }
+        let base = self
+            .explicit_path
+            .as_ref()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .or_else(|| default_config_path().parent().map(Path::to_path_buf))
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| self.load_cwd.clone());
+        Some(base.join(path))
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -4459,6 +4504,27 @@ impl Config {
                     "server.http is {http:?} but server.token is empty; HTTP requires a token"
                 )));
             }
+        }
+        let http_configured = self
+            .server
+            .http
+            .as_deref()
+            .is_some_and(|http| !http.trim().is_empty());
+        let web_password_configured = self.web_password_value().is_some();
+        let web_dir_configured = self
+            .server
+            .web_dir
+            .as_deref()
+            .is_some_and(|dir| !dir.trim().is_empty());
+        if (web_password_configured || web_dir_configured) && !http_configured {
+            return Err(ConfigError::Invalid(
+                "server.web_password/server.web_dir require server.http".into(),
+            ));
+        }
+        if web_dir_configured && !web_password_configured {
+            return Err(ConfigError::Invalid(
+                "server.web_dir requires server.web_password".into(),
+            ));
         }
         if let Some(public_url) = self
             .server
@@ -8527,6 +8593,97 @@ extensions = ["zig"]
         config.server.tcp = Some("127.0.0.1:0".into());
         config.server.token = None;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn web_password_and_dir_validation_and_relative_resolution() {
+        let mut config = Config::default();
+        config.server.web_password = Some("web-secret".into());
+        assert!(
+            config.validate().is_err(),
+            "web password requires server.http"
+        );
+        config.server.http = Some("127.0.0.1:7421".into());
+        config.server.token = Some("bearer".into());
+        config.validate().unwrap();
+        assert_eq!(config.web_password_value(), Some("web-secret"));
+
+        // A web directory alone cannot anonymously expose owner UI.
+        let mut dir_only = Config::default();
+        dir_only.server.http = Some("127.0.0.1:7421".into());
+        dir_only.server.token = Some("bearer".into());
+        dir_only.server.web_dir = Some("web/dist".into());
+        let err = dir_only.validate().unwrap_err().to_string();
+        assert!(
+            err.contains("web_dir requires server.web_password"),
+            "{err}"
+        );
+
+        // Empty/whitespace password counts as unset and never falls back to token.
+        let mut empty = Config::default();
+        empty.server.http = Some("127.0.0.1:7421".into());
+        empty.server.token = Some("bearer".into());
+        empty.server.web_password = Some("   ".into());
+        assert_eq!(empty.web_password_value(), None);
+        empty.validate().unwrap();
+
+        // Relative web_dir resolves against the config file, not process cwd.
+        let root = std::env::temp_dir().join(format!(
+            "eix-config-web-{}-{}",
+            std::process::id(),
+            crate::now_ms()
+        ));
+        let config_dir = root.join("cfg");
+        std::fs::create_dir_all(config_dir.join("web/dist")).unwrap();
+        let config_path = config_dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            "[server]\nhttp = \"127.0.0.1:7421\"\ntoken = \"bearer\"\n\
+             web_password = \"secret\"\nweb_dir = \"web/dist\"\n",
+        )
+        .unwrap();
+        let loaded = Config::load_for(Some(&config_path), &root).expect("load");
+        assert_eq!(
+            loaded.web_dir_path().as_deref(),
+            Some(config_dir.join("web/dist").as_path())
+        );
+        let mut tilde = loaded.clone();
+        tilde.server.web_dir = Some("~/eix-web".into());
+        let expected_home = home_dir().unwrap();
+        assert_eq!(
+            tilde.web_dir_path(),
+            Some(PathBuf::from(expected_home).join("eix-web"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn project_layers_cannot_set_server_web_settings() {
+        let root = std::env::temp_dir().join(format!(
+            "eix-config-web-project-{}-{}",
+            std::process::id(),
+            crate::now_ms()
+        ));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".eix")).unwrap();
+        let transitive = root.join("config.toml");
+        std::fs::write(
+            &transitive,
+            "[server]\nhttp = \"127.0.0.1:7421\"\ntoken = \"bearer\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".eix/config.toml"),
+            "[server]\nweb_password = \"project-password\"\nweb_dir = \"/tmp\"\n",
+        )
+        .unwrap();
+        let loaded = Config::load_for(Some(&transitive), &project).expect("load");
+        assert_eq!(loaded.web_password_value(), None);
+        assert_eq!(loaded.server.web_dir, None);
+        // Project layer also cannot set server.* when there is no explicit config;
+        // load with HOME-independent default config absent is hard to force, so
+        // assert the sanitizer directly through the explicit path above.
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Remote `full` is an explicit owner decision, so an unset key stays off

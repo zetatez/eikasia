@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import {
+  columnsPaneRects,
+  gridPaneRects,
+  hackerPaneRects,
+  horizontalPaneRects,
+  layoutPaneRects,
+  normalizeLayoutName,
+  paneDrawOrder,
+  shouldTabbyFallback,
+} from "../layout/geometry";
+
+const AREA = { x: 0, y: 0, w: 800, h: 600 };
+
+describe("TUI layout geometry", () => {
+  it("horizontal matches the 55% master split with remainder sharing", () => {
+    expect(horizontalPaneRects(AREA, 3)).toEqual([
+      { x: 0, y: 0, w: 800, h: 330 },
+      { x: 0, y: 330, w: 800, h: 135 },
+      { x: 0, y: 465, w: 800, h: 135 },
+    ]);
+  });
+
+  it("fibonacci and fibonacci-diagonal spiral identically for the first panes", () => {
+    const expected = [
+      { x: 0, y: 0, w: 400, h: 600 },
+      { x: 400, y: 0, w: 400, h: 300 },
+      { x: 400, y: 300, w: 400, h: 300 },
+    ];
+    expect(layoutPaneRects("fibonacci", AREA, 3)).toEqual(expected);
+    expect(layoutPaneRects("fibonacci-diagonal", AREA, 3)).toEqual(expected);
+  });
+
+  it("fibonacci fifth pane alternates direction", () => {
+    const rects = layoutPaneRects("fibonacci", AREA, 5);
+    expect(rects).toHaveLength(5);
+    // index 2 takes the second half of a vertical cut; the final pane fills
+    // the remaining rectangle.
+    expect(rects[2]).toEqual({ x: 600, y: 300, w: 200, h: 300 });
+    expect(rects[4]).toEqual({ x: 400, y: 300, w: 200, h: 150 });
+  });
+
+  it("grid centres cells and offsets an incomplete final row", () => {
+    expect(gridPaneRects(AREA, 3)).toEqual([
+      { x: 0, y: 0, w: 400, h: 300 },
+      { x: 400, y: 0, w: 400, h: 300 },
+      { x: 200, y: 300, w: 400, h: 300 },
+    ]);
+  });
+
+  it("grid offsets remainders on odd containers", () => {
+    expect(gridPaneRects({ x: 10, y: 20, w: 801, h: 601 }, 2)).toEqual([
+      { x: 10, y: 20, w: 400, h: 601 },
+      { x: 410, y: 20, w: 400, h: 601 },
+    ]);
+  });
+
+  it("stack-hori, stack-vert and buttom place the master correctly", () => {
+    expect(layoutPaneRects("stack-hori", AREA, 3)).toEqual([
+      { x: 0, y: 0, w: 800, h: 300 },
+      { x: 0, y: 300, w: 800, h: 150 },
+      { x: 0, y: 450, w: 800, h: 150 },
+    ]);
+    expect(layoutPaneRects("stack-vert", AREA, 3)).toEqual([
+      { x: 0, y: 0, w: 800, h: 300 },
+      { x: 0, y: 300, w: 400, h: 300 },
+      { x: 400, y: 300, w: 400, h: 300 },
+    ]);
+    expect(layoutPaneRects("buttom", AREA, 3)).toEqual([
+      { x: 0, y: 300, w: 800, h: 300 },
+      { x: 0, y: 0, w: 400, h: 300 },
+      { x: 400, y: 0, w: 400, h: 300 },
+    ]);
+  });
+
+  it("columns uses geometric weights and supports a readable minimum width", () => {
+    expect(columnsPaneRects(AREA, 3)).toEqual([
+      { x: 0, y: 0, w: 400, h: 600 },
+      { x: 400, y: 0, w: 267, h: 600 },
+      { x: 667, y: 0, w: 133, h: 600 },
+    ]);
+    const readable = columnsPaneRects(AREA, 3, { minColumnWidth: 300 });
+    expect(readable.map((rect) => rect.w)).toEqual([400, 300, 300]);
+    expect(readable.reduce((total, rect) => total + rect.w, 0)).toBe(1000);
+  });
+
+  it("hacker stacks 80% cards and paints the focused card last", () => {
+    expect(hackerPaneRects(AREA, 3)).toEqual([
+      { x: 58, y: 42, w: 640, h: 480 },
+      { x: 33, y: 24, w: 640, h: 480 },
+      { x: 8, y: 6, w: 640, h: 480 },
+    ]);
+    expect(paneDrawOrder("hacker", 3, 1)).toEqual([0, 2, 1]);
+    expect(paneDrawOrder("grid", 3, 1)).toEqual([0, 1, 2]);
+  });
+
+  it("tabby returns the whole area and aliases normalise", () => {
+    expect(layoutPaneRects("tabby", AREA, 4)).toEqual([AREA]);
+    expect(normalizeLayoutName("main-bottom")).toBe("buttom");
+    expect(normalizeLayoutName("dwindle")).toBe("fibonacci-diagonal");
+  });
+
+  it("narrow containers temporarily fall back to tabby without changing layout", () => {
+    expect(shouldTabbyFallback(600, [{ x: 0, y: 0, w: 600, h: 800 }], 1)).toBe(true);
+    expect(shouldTabbyFallback(800, [{ x: 0, y: 0, w: 279, h: 300 }], 2)).toBe(true);
+    expect(shouldTabbyFallback(800, [{ x: 0, y: 0, w: 400, h: 300 }], 2)).toBe(false);
+    expect(shouldTabbyFallback(900, [{ x: 0, y: 0, w: 100, h: 100 }], 1)).toBe(false);
+    expect(shouldTabbyFallback(1200, [{ x: 0, y: 0, w: 100, h: 100 }], 4)).toBe(false);
+  });
+});

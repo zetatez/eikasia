@@ -29,4 +29,8 @@ package() {
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 docs/DESIGN.md "$pkgdir/usr/share/doc/$pkgname/DESIGN.md"
   install -Dm644 docs/nvim.md "$pkgdir/usr/share/doc/$pkgname/docs/nvim.md"
+  if [ -d web/dist ]; then
+    install -d "$pkgdir/usr/share/eix/web"
+    cp -R web/dist/. "$pkgdir/usr/share/eix/web/"
+  fi
 }

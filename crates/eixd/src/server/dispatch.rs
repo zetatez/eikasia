@@ -31,7 +31,7 @@ impl Daemon {
         request: &Request,
         origin: Origin,
     ) -> Result<Value> {
-        if origin == Origin::Remote {
+        if !origin.is_owner() {
             let full_allowed = self.remote_full_allowed();
             match request.method.as_str() {
                 // A formatted shell command runs with the daemon user's own
@@ -68,6 +68,12 @@ impl Daemon {
                 "prompt.submit" => {
                     let params: SubmitParams = parse_params(request.params.clone())?;
                     let session = self.require_session(&params.session_id)?;
+                    if params.images.iter().any(|image| image.starts_with("blob:")) {
+                        return Err(rpc(
+                            "forbidden",
+                            "web upload blobs can only be attached by an owner client",
+                        ));
+                    }
                     self.validate_remote_cwd(&session.cwd)?;
                     if self.session_mode(&session) == SessionMode::Full && !full_allowed {
                         return Err(rpc(
@@ -785,6 +791,18 @@ impl Daemon {
                 Ok(serde_json::to_value(self.share_stop(params)?)?)
             }
             "share.list" => Ok(serde_json::to_value(self.share_list()?)?),
+            "fs.browse" => {
+                let params: super::web::FsBrowseParams = parse_params(request.params.clone())?;
+                self.fs_browse(params)
+            }
+            "workspace.get" => {
+                let params: super::web::WorkspaceGetParams = parse_params(request.params.clone())?;
+                self.workspace_get(params)
+            }
+            "workspace.set" => {
+                let params: super::web::WorkspaceSetParams = parse_params(request.params.clone())?;
+                self.workspace_set(params)
+            }
             "plugin.list" => {
                 let list: PluginListResult = self.plugins.list().await;
                 Ok(serde_json::to_value(list)?)
@@ -1418,6 +1436,13 @@ impl Daemon {
                 }
                 Ok(json!({ "ok": true }))
             }
+            "commands.list" => {
+                let params: SessionRef = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let config = self.config.load();
+                let commands = eix_core::load_commands(&session.cwd, &config.compations);
+                Ok(json!({ "commands": commands }))
+            }
             "picker.query" => {
                 let params: PickerParams = parse_params(request.params.clone())?;
                 if !eix_core::is_data_kind(&params.kind) {
@@ -1466,6 +1491,26 @@ impl Daemon {
                     eix_core::KIND_GIT => {
                         crate::picker::git(&session.cwd, params.query.as_deref(), params.limit)
                             .await
+                    }
+                    eix_core::KIND_SKILLS => {
+                        let config = self.config.load();
+                        crate::picker::skills(
+                            &session.cwd,
+                            &config.compations,
+                            params.query.as_deref(),
+                            params.limit,
+                        )
+                        .await
+                    }
+                    eix_core::KIND_COMMANDS => {
+                        let config = self.config.load();
+                        crate::picker::commands(
+                            &session.cwd,
+                            &config.compations,
+                            params.query.as_deref(),
+                            params.limit,
+                        )
+                        .await
                     }
                     _ => unreachable!("validated data kind"),
                 };

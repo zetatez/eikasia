@@ -1,0 +1,149 @@
+import { useState } from "react";
+import type { ToolStatus } from "../state/store";
+import { compactJson, prettyJson, summarizeArguments } from "./utils";
+
+export interface ToolCallData {
+  call_id?: string;
+  tool?: string;
+  arguments?: unknown;
+}
+
+export interface ToolResultData {
+  call_id?: string;
+  tool?: string;
+  ok?: boolean;
+  denied?: boolean;
+  output?: string;
+  truncated?: boolean;
+  duration_ms?: number;
+  spill?: string;
+}
+
+function humanTool(tool: string): string {
+  if (!tool) return "tool";
+  return tool
+    .replace(/^plugin__/, "plugin/")
+    .replace(/__/g, "/")
+    .replace(/_/g, " ");
+}
+
+function durationLabel(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+}
+
+export function ToolCard({
+  call,
+  result,
+  status,
+}: {
+  call?: ToolCallData;
+  result?: ToolResultData;
+  status?: ToolStatus;
+}) {
+  const callId = call?.call_id ?? result?.call_id ?? "";
+  const tool = call?.tool ?? result?.tool ?? "tool";
+  const args = call?.arguments;
+  const summary = summarizeArguments(tool, args);
+  const hasResult = result !== undefined;
+  const running = !hasResult && Boolean(status?.running);
+  const ok = result?.ok;
+  const denied = Boolean(result?.denied);
+  const duration = result?.duration_ms ?? status?.durationMs;
+  const [expanded, setExpanded] = useState<boolean>(
+    hasResult && (ok === false || denied),
+  );
+  const output = typeof result?.output === "string" ? result.output : "";
+  const argsText = prettyJson(args);
+
+  return (
+    <div
+      className={`tool-card ${running ? "running" : ""} ${ok === false ? "failed" : ""} ${denied ? "denied" : ""}`}
+      data-call-id={callId}
+    >
+      <button
+        type="button"
+        className="tool-head"
+        onClick={() => setExpanded((value) => !value)}
+        aria-expanded={expanded}
+      >
+        <span className="tool-icon" aria-hidden="true">
+          {running ? (
+            <span className="spinner tiny" />
+          ) : denied ? (
+            "⊘"
+          ) : ok === false ? (
+            "✕"
+          ) : hasResult ? (
+            "✓"
+          ) : (
+            "•"
+          )}
+        </span>
+        <span className="tool-name">{humanTool(tool)}</span>
+        {summary ? <code className="tool-summary">{summary}</code> : null}
+        <span className="tool-meta">
+          {running ? <span className="badge badge-accent">running</span> : null}
+          {denied ? <span className="badge badge-warn">denied</span> : null}
+          {ok === false && !denied ? <span className="badge badge-error">failed</span> : null}
+          {hasResult && ok && !denied ? <span className="badge badge-ok">ok</span> : null}
+          {typeof duration === "number" ? (
+            <span className="muted tiny">{durationLabel(duration)}</span>
+          ) : null}
+          <span className="disclosure-arrow" aria-hidden="true">
+            {expanded ? "▾" : "▸"}
+          </span>
+        </span>
+      </button>
+      {expanded ? (
+        <div className="tool-body">
+          {argsText && argsText !== "{}" && argsText !== "null" ? (
+            <div className="tool-section">
+              <div className="tool-section-label">Arguments</div>
+              <pre className="tool-pre">{argsText}</pre>
+            </div>
+          ) : args !== undefined ? (
+            <div className="tool-section">
+              <div className="tool-section-label">Arguments</div>
+              <pre className="tool-pre">{compactJson(args, 2000)}</pre>
+            </div>
+          ) : null}
+          {output ? (
+            <div className="tool-section">
+              <div className="tool-section-label row between gap-sm">
+                <span>Output</span>
+                <span className="row gap-sm">
+                  {result?.truncated ? <span className="badge badge-warn">truncated</span> : null}
+                  <button
+                    type="button"
+                    className="ghost tiny"
+                    onClick={() =>
+                      void navigator.clipboard
+                        ?.writeText(output)
+                        .catch(() => undefined)
+                    }
+                  >
+                    Copy
+                  </button>
+                </span>
+              </div>
+              <pre className={`tool-pre output ${ok === false ? "failed" : ""}`}>{output}</pre>
+              {result?.spill ? (
+                <div className="muted tiny mono wrap-any">Full output: {result.spill}</div>
+              ) : null}
+            </div>
+          ) : hasResult && !running ? (
+            <div className="muted small">No output.</div>
+          ) : !hasResult ? (
+            <div className="muted small">{running ? "Running…" : "Waiting for result…"}</div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ToolResultCard({ result }: { result: ToolResultData }) {
+  return <ToolCard result={result} />;
+}

@@ -472,6 +472,17 @@ impl Store {
             CREATE INDEX IF NOT EXISTS session_shares_active
                 ON session_shares(session_id, revoked_at);
 
+            -- Browser owner sessions for the built-in web client. Only the
+            -- SHA-256 hash of the cookie token is stored; `password_tag` lets a
+            -- changed web password revoke every outstanding login at once.
+            CREATE TABLE IF NOT EXISTS web_sessions (
+                token_hash   TEXT PRIMARY KEY,
+                password_tag TEXT NOT NULL,
+                created_at   INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                expires_at   INTEGER NOT NULL
+            );
+
             -- A project is a belonging key, never an execution unit. `root` is
             -- the main work tree of a repository (so linked worktrees and
             -- subdirectories share one row) or the canonical directory itself
@@ -4335,7 +4346,88 @@ impl Store {
              WHERE revoked_at IS NOT NULL AND revoked_at < ?1",
             params![cutoff_ms],
         )?;
+        removed += conn.execute(
+            "DELETE FROM web_sessions WHERE expires_at < ?1",
+            params![cutoff_ms],
+        )?;
         Ok(removed)
+    }
+
+    /// Persist a browser owner session. `token_hash` is the SHA-256 of the
+    /// cookie value and `password_tag` the SHA-256 of the configured web
+    /// password that was used to log in. Expired rows are swept on the way in.
+    pub fn create_web_session(
+        &self,
+        token_hash: &str,
+        password_tag: &str,
+        expires_at: i64,
+    ) -> Result<()> {
+        let conn = self.conn();
+        let now = now_ms();
+        conn.execute(
+            "DELETE FROM web_sessions WHERE expires_at <= ?1",
+            params![now],
+        )?;
+        conn.execute(
+            "INSERT INTO web_sessions
+                (token_hash, password_tag, created_at, last_seen_at, expires_at)
+             VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![token_hash, password_tag, now, expires_at],
+        )?;
+        Ok(())
+    }
+
+    /// Resolve a browser session and slide its expiry. Returns `false` for an
+    /// unknown row, an expired row, or one minted under another password (those
+    /// rows are deleted immediately). Last-seen writes are capped at once per
+    /// minute so every RPC does not become a database write.
+    pub fn use_web_session(
+        &self,
+        token_hash: &str,
+        password_tag: &str,
+        ttl_ms: i64,
+    ) -> Result<bool> {
+        let conn = self.conn();
+        let row: Option<(String, i64, i64)> = conn
+            .query_row(
+                "SELECT password_tag, last_seen_at, expires_at
+                 FROM web_sessions WHERE token_hash = ?1",
+                params![token_hash],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((tag, last_seen_at, expires_at)) = row else {
+            return Ok(false);
+        };
+        let now = now_ms();
+        if tag != password_tag || expires_at <= now {
+            conn.execute(
+                "DELETE FROM web_sessions WHERE token_hash = ?1",
+                params![token_hash],
+            )?;
+            return Ok(false);
+        }
+        if now.saturating_sub(last_seen_at) >= 60_000 {
+            conn.execute(
+                "UPDATE web_sessions SET last_seen_at = ?1, expires_at = ?2
+                 WHERE token_hash = ?3",
+                params![now, now.saturating_add(ttl_ms), token_hash],
+            )?;
+        }
+        Ok(true)
+    }
+
+    pub fn delete_web_session(&self, token_hash: &str) -> Result<bool> {
+        let changed = self.conn().execute(
+            "DELETE FROM web_sessions WHERE token_hash = ?1",
+            params![token_hash],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Drop every browser session, used when the web password is disabled.
+    pub fn clear_web_sessions(&self) -> Result<usize> {
+        Ok(self.conn().execute("DELETE FROM web_sessions", [])?)
     }
 
     /// Give deleted rows back to the filesystem.

@@ -33,6 +33,7 @@ pub mod syntax_lang;
 pub mod text;
 pub mod transport;
 pub mod version;
+pub mod workspace;
 
 /// The caller's own build identity: `<version>+<sha>[-dirty] <date>`.
 ///
@@ -89,8 +90,8 @@ pub use model_meta::{
 };
 pub use picker::{
     is_data_kind, PickerItem, PickerParams, PickerPreviewParams, PickerPreviewResult, PickerResult,
-    DATA_KINDS, KIND_BRANCHES, KIND_FILES, KIND_GIT, KIND_GREP, KIND_IMAGES, KIND_REWIND_PREVIEW,
-    KIND_SESSION_PREVIEW, KIND_WORKTREES,
+    DATA_KINDS, KIND_BRANCHES, KIND_COMMANDS, KIND_FILES, KIND_GIT, KIND_GREP, KIND_IMAGES,
+    KIND_REWIND_PREVIEW, KIND_SESSION_PREVIEW, KIND_SKILLS, KIND_WORKTREES,
 };
 pub use plugin::{
     flatten_plugin_groups, ContentBlock, PluginCapability, PluginCommandInfo, PluginCommandList,

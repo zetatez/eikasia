@@ -31,7 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use crate::server::{Daemon, Origin};
+use crate::server::{Daemon, Origin, WEB_SESSION_COOKIE};
 use crate::store::TokenScope;
 
 const MAX_HEAD: usize = 64 * 1024;
@@ -60,6 +60,45 @@ const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUESTS_PER_CONN: usize = 1000;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const CORS: &str = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: authorization, content-type, x-eix-token\r\nAccess-Control-Max-Age: 86400\r\n";
+const NO_STORE: &str = "Cache-Control: no-store\r\n";
+const WEB_CSP: &str = "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'\r\n";
+const MAX_UPLOAD_BODY: usize = 64 * 1024 * 1024;
+
+/// Request headers the web client relies on. Parsed once before routing so the
+/// cookie session, CSRF check and reverse-proxy Origin check see the same view.
+#[derive(Debug, Default)]
+struct RequestHeaders {
+    host: Option<String>,
+    origin: Option<String>,
+    fetch_site: Option<String>,
+    csrf: bool,
+    content_type: Option<String>,
+    filename: Option<String>,
+    accept: Option<String>,
+}
+
+/// Which credential authorized this request. A valid web cookie is an owner
+/// `Origin::Web`; a bearer token keeps the existing remote scope/origin.
+#[derive(Debug, Clone)]
+struct AuthContext {
+    scope: TokenScope,
+    origin: Origin,
+    cookie_token: Option<String>,
+}
+
+impl AuthContext {
+    fn from_cookie(token: String) -> Self {
+        Self {
+            scope: TokenScope::Full,
+            origin: Origin::Web,
+            cookie_token: Some(token),
+        }
+    }
+
+    fn is_cookie(&self) -> bool {
+        self.cookie_token.is_some()
+    }
+}
 
 pub(crate) async fn serve(daemon: Arc<Daemon>, listener: TcpListener, token: String) {
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
@@ -252,6 +291,7 @@ async fn handle_one(
     let mut auth: Option<String> = None;
     let mut cookie: Option<String> = None;
     let mut idempotency_key: Option<String> = None;
+    let mut headers = RequestHeaders::default();
     for line in lines {
         let Some((key, value)) = line.split_once(':') else {
             continue;
@@ -259,6 +299,13 @@ async fn handle_one(
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim();
         match key.as_str() {
+            "host" => headers.host = Some(value.to_string()),
+            "origin" => headers.origin = Some(value.to_string()),
+            "sec-fetch-site" => headers.fetch_site = Some(value.to_ascii_lowercase()),
+            "x-eix-web" => headers.csrf = value.trim() == "1",
+            "content-type" => headers.content_type = Some(value.to_ascii_lowercase()),
+            "x-eix-filename" => headers.filename = Some(value.to_string()),
+            "accept" => headers.accept = Some(value.to_ascii_lowercase()),
             "content-length" => {
                 has_content_length = true;
                 content_length = value.parse().unwrap_or(0);
@@ -427,12 +474,120 @@ async fn handle_one(
         };
     }
 
-    let Some(scope) = auth
+    // Browser login plumbing and the static app shell run before the bearer
+    // gate: the login page needs them, and the HTML itself carries no data.
+    if path == "/web/session" && method == "GET" {
+        let authenticated = cookie_value(cookie.as_deref(), WEB_SESSION_COOKIE)
+            .filter(|value| !value.is_empty())
+            .is_some_and(|value| daemon.web_authorize(&value));
+        return write_json_with_headers(
+            writer,
+            200,
+            &json!({
+                "web": true,
+                "authenticated": authenticated,
+                "version": env!("CARGO_PKG_VERSION"),
+                "csrf": "x-eix-web",
+            }),
+            NO_STORE,
+        )
+        .await;
+    }
+
+    if path == "/web/login" && method == "POST" {
+        return web_login_route(
+            Arc::clone(&daemon),
+            reader,
+            writer,
+            &body_prefix,
+            content_length,
+            expect_continue,
+            &headers,
+        )
+        .await;
+    }
+
+    if matches!(method.as_str(), "GET" | "HEAD") && is_static_candidate(&path) {
+        let dir = daemon.web_dir_path();
+        return serve_static(writer, &method, &path, dir.as_deref(), &headers).await;
+    }
+
+    let cookie_token =
+        cookie_value(cookie.as_deref(), WEB_SESSION_COOKIE).filter(|token| !token.is_empty());
+    let cookie_ok = cookie_token
         .as_deref()
-        .and_then(|given| daemon.token_scope(given, Some(token)))
-    else {
+        .is_some_and(|token| daemon.web_authorize(token));
+    let bearer_scope = auth
+        .as_deref()
+        .and_then(|given| daemon.token_scope(given, Some(token)));
+    let auth_ctx = if cookie_ok {
+        Some(AuthContext::from_cookie(cookie_token.unwrap_or_default()))
+    } else {
+        bearer_scope.map(|scope| AuthContext {
+            scope,
+            origin: Origin::Remote,
+            cookie_token: None,
+        })
+    };
+    let Some(auth_ctx) = auth_ctx else {
         return write_json(writer, 401, &serde_json::json!({ "error": "unauthorized" })).await;
     };
+
+    // Cookie credentials ride along on any same-site fetch, so every mutation
+    // needs the custom header (which cross-origin JS cannot add without a
+    // preflight this server does not allow) plus a same-origin Origin.
+    if auth_ctx.is_cookie() && method != "GET" && method != "HEAD" {
+        if !headers.csrf {
+            return write_json(writer, 403, &json!({ "error": "csrf_required" })).await;
+        }
+        if !web_origin_allowed(&headers, daemon.web_public_url().as_deref()) {
+            return write_json(writer, 403, &json!({ "error": "bad_origin" })).await;
+        }
+    }
+
+    if path == "/web/logout" && method == "POST" {
+        let Some(cookie_token) = auth_ctx.cookie_token.as_deref() else {
+            return write_json(writer, 401, &json!({ "error": "unauthorized" })).await;
+        };
+        daemon.web_logout(cookie_token);
+        let cookie_header = clear_web_cookie_header(daemon.web_cookie_secure());
+        return write_json_with_headers(
+            writer,
+            200,
+            &json!({ "ok": true }),
+            &format!("{NO_STORE}{cookie_header}"),
+        )
+        .await;
+    }
+
+    if path == "/web/config" && method == "GET" {
+        if !auth_ctx.is_cookie() && auth_ctx.scope != TokenScope::Full {
+            return write_json(writer, 403, &json!({ "error": "forbidden" })).await;
+        }
+        return write_json_with_headers(writer, 200, &daemon.web_config(), NO_STORE).await;
+    }
+
+    if path == "/web/uploads" && method == "POST" {
+        if !auth_ctx.is_cookie() {
+            return write_json(writer, 401, &json!({ "error": "unauthorized" })).await;
+        }
+        return web_upload_route(
+            Arc::clone(&daemon),
+            reader,
+            writer,
+            &body_prefix,
+            content_length,
+            expect_continue,
+            &headers,
+        )
+        .await;
+    }
+
+    if path == "/web" || path.starts_with("/web/") {
+        return write_json(writer, 404, &json!({ "error": "not_found" })).await;
+    }
+
+    let scope = auth_ctx.scope;
 
     if path == "/stats" && method == "GET" {
         return match daemon.stats().await {
@@ -512,6 +667,7 @@ async fn handle_one(
             &path,
             &query,
             scope,
+            auth_ctx.origin,
             idempotency_key.as_deref(),
             carry,
             connection_close,
@@ -558,7 +714,7 @@ async fn handle_one(
         Err(message) => write_json(writer, 400, &json!({ "error": message })).await,
         Ok(Payload::Single(request)) => {
             let response = daemon
-                .handle_remote_scoped(&request, scope, Origin::Remote)
+                .handle_remote_scoped(&request, scope, auth_ctx.origin)
                 .await;
             *keep_alive = !connection_close;
             write_json_keep_alive(writer, 200, &response).await
@@ -570,7 +726,7 @@ async fn handle_one(
             for request in requests {
                 responses.push(
                     daemon
-                        .handle_remote_scoped(&request, scope, Origin::Remote)
+                        .handle_remote_scoped(&request, scope, auth_ctx.origin)
                         .await,
                 );
             }
@@ -715,9 +871,10 @@ async fn rest_call(
     method: &str,
     params: Value,
     scope: TokenScope,
+    origin: Origin,
 ) -> std::result::Result<Value, RestError> {
     let response = daemon
-        .handle_remote_scoped(&Request::new(0, method, params), scope, Origin::Remote)
+        .handle_remote_scoped(&Request::new(0, method, params), scope, origin)
         .await;
     if let Some(error) = response.error {
         return Err(RestError::new(
@@ -821,6 +978,7 @@ async fn rest_route(
     path: &str,
     query: &BTreeMap<String, Vec<String>>,
     scope: TokenScope,
+    origin: Origin,
     idempotency_key: Option<&str>,
     carry: &mut Vec<u8>,
     connection_close: bool,
@@ -847,7 +1005,7 @@ async fn rest_route(
     };
     let call = |method: &'static str, params: Value| {
         let daemon = Arc::clone(&daemon);
-        async move { rest_call(&daemon, method, params, scope).await }
+        async move { rest_call(&daemon, method, params, scope, origin).await }
     };
     // Replaying a mutation after a timeout must not run it twice. Only
     // non-GET calls are cached, and only when the caller supplied a key.
@@ -1468,6 +1626,376 @@ fn share_cookie_header(share_id: &str, token: &str, secure: bool) -> String {
     }
     header.push_str("\r\n");
     header
+}
+
+/// Path prefixes that belong to the API (or the guest share page) and must
+/// never be swallowed by the SPA fallback.
+fn is_static_candidate(path: &str) -> bool {
+    let blocked = [
+        "/rpc",
+        "/api",
+        "/events",
+        "/stats",
+        "/share",
+        "/pair",
+        "/web",
+        "/asr",
+        "/health",
+        "/openapi.json",
+    ];
+    !blocked
+        .iter()
+        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+        && !path.starts_with("/api/")
+}
+
+async fn serve_static(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    method: &str,
+    path: &str,
+    dir: Option<&std::path::Path>,
+    headers: &RequestHeaders,
+) -> Result<()> {
+    let Some(dir) = dir else {
+        return write_status(writer, 404, "not found").await;
+    };
+    let Ok(root) = tokio::fs::canonicalize(dir).await else {
+        return write_status(writer, 503, "web client unavailable").await;
+    };
+    if !tokio::fs::metadata(&root)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+    {
+        return write_status(writer, 503, "web client unavailable").await;
+    }
+    let decoded = percent_decode(path);
+    if decoded.contains('\0') || decoded.contains('\\') {
+        return write_status(writer, 404, "not found").await;
+    }
+    let raw_relative = decoded.trim_start_matches('/');
+    if raw_relative.split('/').any(|segment| segment == "..") {
+        return write_status(writer, 404, "not found").await;
+    }
+    let mut relative = std::path::PathBuf::new();
+    for segment in raw_relative.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        relative.push(segment);
+    }
+    let has_extension = relative.extension().is_some();
+    let mut found: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
+    if !relative.as_os_str().is_empty() {
+        let candidate = root.join(&relative);
+        if let Ok(canonical) = tokio::fs::canonicalize(&candidate).await {
+            if canonical.starts_with(&root)
+                && tokio::fs::metadata(&canonical)
+                    .await
+                    .is_ok_and(|meta| meta.is_file())
+            {
+                found = Some((canonical, relative.clone()));
+            }
+        }
+    }
+    let wants_html = headers
+        .accept
+        .as_deref()
+        .is_some_and(|accept| accept.contains("text/html"));
+    if found.is_none() && (!has_extension || wants_html) {
+        let index = root.join("index.html");
+        if let Ok(canonical) = tokio::fs::canonicalize(&index).await {
+            if canonical.starts_with(&root)
+                && tokio::fs::metadata(&canonical)
+                    .await
+                    .is_ok_and(|meta| meta.is_file())
+            {
+                found = Some((canonical, std::path::PathBuf::from("index.html")));
+            }
+        }
+    }
+    let Some((file_path, served_relative)) = found else {
+        return write_status(writer, 404, "not found").await;
+    };
+    let data = match tokio::fs::read(&file_path).await {
+        Ok(data) => data,
+        Err(_) => return write_status(writer, 404, "not found").await,
+    };
+    let mime = static_mime(&file_path);
+    let immutable =
+        served_relative.starts_with("assets") && served_relative.components().count() > 1;
+    let cache = if immutable {
+        "Cache-Control: public, max-age=31536000, immutable\r\n"
+    } else {
+        "Cache-Control: no-cache\r\n"
+    };
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\
+             Connection: close\r\n{cache}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
+             Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\r\n",
+        data.len()
+    );
+    let mut response = head.into_bytes();
+    if method != "HEAD" {
+        response.extend_from_slice(&data);
+    }
+    write_bytes(writer, &response).await
+}
+
+fn static_mime(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json" | "map") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("wasm") => "application/wasm",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml",
+        _ => "application/octet-stream",
+    }
+}
+
+fn web_cookie_header(token: &str, secure: bool) -> String {
+    let mut header = format!(
+        "Set-Cookie: {WEB_SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; \
+         Max-Age=2592000"
+    );
+    if secure {
+        header.push_str("; Secure");
+    }
+    header.push_str("\r\n");
+    header
+}
+
+fn clear_web_cookie_header(secure: bool) -> String {
+    let mut header =
+        format!("Set-Cookie: {WEB_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+    if secure {
+        header.push_str("; Secure");
+    }
+    header.push_str("\r\n");
+    header
+}
+
+/// The browser `Origin` (if sent) must address this host or the configured
+/// public URL, and `Sec-Fetch-Site: cross-site` is refused outright. Header
+/// values are compared as text; forwarded client IPs are never trusted.
+fn web_origin_allowed(headers: &RequestHeaders, public_url: Option<&str>) -> bool {
+    if headers.fetch_site.as_deref() == Some("cross-site") {
+        return false;
+    }
+    let Some(origin) = headers.origin.as_deref() else {
+        return true;
+    };
+    let Some(origin_host) = url_host(origin) else {
+        return false;
+    };
+    if headers
+        .host
+        .as_deref()
+        .is_some_and(|host| host_matches(&origin_host, host))
+    {
+        return true;
+    }
+    public_url
+        .and_then(url_host)
+        .is_some_and(|host| host_matches(&origin_host, &host))
+}
+
+fn url_host(raw: &str) -> Option<String> {
+    let (_, rest) = raw.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    let host = authority.rsplit('@').next()?.trim();
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+fn host_matches(origin: &str, expected: &str) -> bool {
+    let normalize = |value: &str| {
+        let mut host = value.trim().to_ascii_lowercase();
+        if host.ends_with(":443") || host.ends_with(":80") {
+            host.truncate(host.len() - 4);
+        }
+        host
+    };
+    normalize(origin) == normalize(expected)
+}
+
+fn web_error(err: &anyhow::Error) -> (u16, &'static str) {
+    match err.downcast_ref::<crate::server::RpcError>() {
+        Some(rpc) if rpc.code == "rate_limited" => (429, "rate_limited"),
+        Some(rpc) if rpc.code == "unauthorized" => (401, "invalid_credentials"),
+        Some(rpc) if rpc.code == "forbidden" => (403, "forbidden"),
+        Some(rpc) if rpc.code == "invalid_params" => (400, "invalid_request"),
+        Some(rpc) if rpc.code == "too_large" => (413, "too_large"),
+        Some(rpc) if rpc.code == "unsupported_media_type" => (415, "unsupported_media_type"),
+        _ => (500, "internal"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn web_login_route(
+    daemon: Arc<Daemon>,
+    reader: &mut tokio::net::tcp::OwnedReadHalf,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    body_prefix: &[u8],
+    content_length: usize,
+    expect_continue: bool,
+    headers: &RequestHeaders,
+) -> Result<()> {
+    if !web_origin_allowed(headers, daemon.web_public_url().as_deref()) {
+        return write_json(writer, 403, &json!({ "error": "bad_origin" })).await;
+    }
+    let json_content = headers
+        .content_type
+        .as_deref()
+        .map(|value| value.split(';').next().unwrap_or("").trim())
+        .is_some_and(|mime| mime.eq_ignore_ascii_case("application/json"));
+    if !json_content {
+        return write_json(
+            writer,
+            415,
+            &json!({ "error": "unsupported_media_type", "message": "content-type must be application/json" }),
+        )
+        .await;
+    }
+    if content_length == 0 {
+        return write_json(writer, 400, &json!({ "error": "invalid_json" })).await;
+    }
+    let Some(body) =
+        read_body(reader, writer, body_prefix, content_length, expect_continue).await?
+    else {
+        return Ok(());
+    };
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(err) => {
+            return write_json(
+                writer,
+                400,
+                &json!({ "error": "invalid_json", "message": err.to_string() }),
+            )
+            .await
+        }
+    };
+    let password = value
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match daemon.web_login(password) {
+        Ok((token, expires_at)) => {
+            let cookie = web_cookie_header(&token, daemon.web_cookie_secure());
+            write_json_with_headers(
+                writer,
+                200,
+                &json!({ "ok": true, "expires_at": expires_at }),
+                &format!("{NO_STORE}{cookie}"),
+            )
+            .await
+        }
+        Err(err) => {
+            let (status, code) = web_error(&err);
+            crate::log_info!("http: web login rejected: {err:#}");
+            let retry = if status == 429 {
+                "Retry-After: 60\r\n"
+            } else {
+                ""
+            };
+            write_json_with_headers(
+                writer,
+                status,
+                &json!({ "error": code, "message": format!("{err:#}") }),
+                &format!("{NO_STORE}{retry}"),
+            )
+            .await
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn web_upload_route(
+    daemon: Arc<Daemon>,
+    reader: &mut tokio::net::tcp::OwnedReadHalf,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    body_prefix: &[u8],
+    content_length: usize,
+    expect_continue: bool,
+    headers: &RequestHeaders,
+) -> Result<()> {
+    if let Some(content_type) = headers.content_type.as_deref() {
+        let mime = content_type.split(';').next().unwrap_or("").trim();
+        if !matches!(
+            mime,
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return write_json(
+                writer,
+                415,
+                &json!({ "error": "unsupported_media_type", "message": "upload png, jpeg, gif or webp" }),
+            )
+            .await;
+        }
+    }
+    if content_length == 0 {
+        return write_json(
+            writer,
+            400,
+            &json!({ "error": "invalid_request", "message": "empty body" }),
+        )
+        .await;
+    }
+    let limit = daemon.web_upload_limit();
+    if content_length as u64 > limit || content_length > MAX_UPLOAD_BODY {
+        return write_json(
+            writer,
+            413,
+            &json!({ "error": "too_large", "message": "image upload is too large" }),
+        )
+        .await;
+    }
+    if expect_continue {
+        write_bytes(writer, b"HTTP/1.1 100 Continue\r\n\r\n").await?;
+    }
+    let mut body = vec![0u8; content_length];
+    let prefix_len = body_prefix.len().min(content_length);
+    body[..prefix_len].copy_from_slice(&body_prefix[..prefix_len]);
+    if prefix_len < content_length {
+        timeout(READ_TIMEOUT, reader.read_exact(&mut body[prefix_len..]))
+            .await
+            .context("body read timed out")??;
+    }
+    match daemon.web_upload(&body, headers.filename.clone()).await {
+        Ok(upload) => write_json_with_headers(writer, 201, &upload, NO_STORE).await,
+        Err(err) => {
+            let (status, code) = web_error(&err);
+            if status == 500 {
+                crate::log_error!("http: web upload failed: {err:#}");
+            }
+            write_json_with_headers(
+                writer,
+                status,
+                &json!({ "error": code, "message": format!("{err:#}") }),
+                NO_STORE,
+            )
+            .await
+        }
+    }
 }
 
 /// The share page is a self-contained login + chat client. It never injects
@@ -2122,7 +2650,7 @@ async fn write_event(
 /// separate `json!` literal keeps each macro expansion under the recursion
 /// limit.
 fn openapi_rest_paths() -> serde_json::Map<String, Value> {
-    let secured = json!([{ "bearer": [] }, { "eixToken": [] }]);
+    let secured = json!([{ "bearer": [] }, { "eixToken": [] }, { "webCookie": [] }]);
     let paths = json!({
             "/api/v1/sessions": {
                 "get": {
@@ -2539,7 +3067,7 @@ fn openapi_document() -> Value {
 }
 
 fn openapi_base_document() -> Value {
-    let secured = json!([{ "bearer": [] }, { "eixToken": [] }]);
+    let secured = json!([{ "bearer": [] }, { "eixToken": [] }, { "webCookie": [] }]);
     let share_secured = json!([{ "shareCookie": [] }]);
     json!({
         "openapi": "3.1.0",
@@ -2548,13 +3076,22 @@ fn openapi_base_document() -> Value {
             "version": env!("CARGO_PKG_VERSION"),
             "description": "JSON-RPC over HTTP plus SSE notifications. \
                 `POST /rpc` carries the same methods as the Unix socket protocol. \
-                Authenticate with `Authorization: Bearer <token>` or `X-Eix-Token`.",
+                Authenticate with `Authorization: Bearer <token>`, `X-Eix-Token`, \
+                or the `eix_web_session` cookie minted by `POST /web/login`. \
+                Cookie-authenticated mutations require `X-Eix-Web: 1` and a same-origin \
+                `Origin`; the web cookie is an owner credential.",
         },
         "servers": [{ "url": "/" }],
         "components": {
             "securitySchemes": {
                 "bearer": { "type": "http", "scheme": "bearer" },
                 "eixToken": { "type": "apiKey", "in": "header", "name": "X-Eix-Token" },
+                "webCookie": {
+                    "type": "apiKey",
+                    "in": "cookie",
+                    "name": "eix_web_session",
+                    "description": "Owner browser session minted by `POST /web/login` with the independent `server.web_password`. Mutations also require `X-Eix-Web: 1`."
+                },
                 "shareCookie": {
                     "type": "apiKey",
                     "in": "cookie",
@@ -2810,6 +3347,106 @@ fn openapi_base_document() -> Value {
                         "400": { "description": "Malformed body", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
                         "401": { "description": "Invalid or expired code", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
                         "429": { "description": "Too many attempts in the current window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+                    }
+                }
+            },
+            "/web/session": {
+                "get": {
+                    "summary": "Probe whether the browser holds a valid web session",
+                    "security": [],
+                    "responses": {
+                        "200": {
+                            "description": "Web availability and authentication state",
+                            "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } }
+                        }
+                    }
+                }
+            },
+            "/web/login": {
+                "post": {
+                    "summary": "Exchange the independent web password for an HttpOnly owner cookie",
+                    "security": [],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["password"],
+                                    "properties": { "password": { "type": "string" } }
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": { "description": "Session minted; Set-Cookie carries `eix_web_session`" },
+                        "400": { "description": "Malformed JSON or missing password", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                        "401": { "description": "Invalid web password", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                        "403": { "description": "Cross-origin request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                        "415": { "description": "Content-Type must be application/json", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                        "429": { "description": "Too many failed logins in the current window", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+                    }
+                }
+            },
+            "/web/logout": {
+                "post": {
+                    "summary": "Revoke the current browser session and clear its cookie",
+                    "security": [{ "webCookie": [] }],
+                    "parameters": [
+                        { "name": "X-Eix-Web", "in": "header", "required": true, "schema": { "type": "string", "enum": ["1"] } }
+                    ],
+                    "responses": {
+                        "200": { "description": "Session revoked" },
+                        "401": { "description": "Missing or expired web cookie" },
+                        "403": { "description": "Missing CSRF header or cross-origin request" }
+                    }
+                }
+            },
+            "/web/config": {
+                "get": {
+                    "summary": "Read-only configuration for the web client (layouts, image limits, features)",
+                    "security": [{ "webCookie": [] }, { "bearer": [] }, { "eixToken": [] }],
+                    "responses": {
+                        "200": { "description": "Web client configuration", "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
+                        "401": { "description": "Missing or invalid credentials" }
+                    }
+                }
+            },
+            "/web/uploads": {
+                "post": {
+                    "summary": "Upload one prompt image; body is raw image bytes sniffed server-side",
+                    "security": [{ "webCookie": [] }],
+                    "parameters": [
+                        { "name": "X-Eix-Web", "in": "header", "required": true, "schema": { "type": "string", "enum": ["1"] } },
+                        { "name": "X-Eix-Filename", "in": "header", "required": false, "schema": { "type": "string" } }
+                    ],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "image/png": { "schema": { "type": "string", "format": "binary" } },
+                            "image/jpeg": { "schema": { "type": "string", "format": "binary" } },
+                            "image/gif": { "schema": { "type": "string", "format": "binary" } },
+                            "image/webp": { "schema": { "type": "string", "format": "binary" } }
+                        }
+                    },
+                    "responses": {
+                        "201": { "description": "Uploaded blob id and sniffed metadata", "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
+                        "400": { "description": "Empty body" },
+                        "401": { "description": "Missing or expired web cookie" },
+                        "403": { "description": "Missing CSRF header or cross-origin request" },
+                        "413": { "description": "Image exceeds images.max_image_bytes" },
+                        "415": { "description": "Unsupported image format" }
+                    }
+                }
+            },
+            "/": {
+                "get": {
+                    "summary": "Built web client (served from the configured server.web_dir)",
+                    "security": [],
+                    "responses": {
+                        "200": { "description": "index.html or a static asset", "content": { "text/html": {} } },
+                        "404": { "description": "server.web_dir is not configured or the asset does not exist" },
+                        "503": { "description": "server.web_dir is configured but unreadable" }
                     }
                 }
             },
@@ -3175,25 +3812,7 @@ async fn write_image(
 /// blob has no stored MIME, and query parameters must not let a guest choose a
 /// type such as `text/html`.
 fn image_mime(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else if bytes.starts_with(b"BM") {
-        Some("image/bmp")
-    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        match &bytes[8..12] {
-            b"avif" | b"avis" => Some("image/avif"),
-            b"heic" | b"heix" | b"mif1" | b"msf1" => Some("image/heic"),
-            _ => None,
-        }
-    } else {
-        None
-    }
+    crate::blob::sniff_image_mime(bytes)
 }
 
 fn status_reason(status: u16) -> &'static str {
@@ -3282,6 +3901,11 @@ mod tests {
             "/share/{share_id}/api/messages",
             "/share/{share_id}/api/prompt",
             "/share/{share_id}/api/image/{blob}",
+            "/web/session",
+            "/web/login",
+            "/web/logout",
+            "/web/config",
+            "/web/uploads",
         ] {
             assert!(doc["paths"].get(path).is_some(), "missing {path}");
         }
@@ -3297,6 +3921,8 @@ mod tests {
             "/pair",
             "/share/{share_id}",
             "/share/{share_id}/login",
+            "/web/session",
+            "/web/login",
         ] {
             let method = if path == "/pair" || path.ends_with("/login") {
                 "post"
@@ -3308,8 +3934,12 @@ mod tests {
         assert!(doc["components"]["securitySchemes"]["bearer"].is_object());
         assert_eq!(
             doc["paths"]["/rpc"]["post"]["security"],
-            json!([{ "bearer": [] }, { "eixToken": [] }])
+            json!([{ "bearer": [] }, { "eixToken": [] }, { "webCookie": [] }])
         );
+        assert!(doc["components"]["securitySchemes"]["webCookie"].is_object());
+        assert!(!doc["components"]["securitySchemes"]["webCookie"]
+            .to_string()
+            .contains("Access-Control-Allow-Credentials"));
         // Every $ref must resolve, otherwise generated clients break.
         let mut refs = Vec::new();
         collect_refs(&doc, &mut refs);
@@ -3862,5 +4492,617 @@ mod tests {
 
         daemon.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn send_http(port: u16, request: &str) -> (u16, String, String) {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connect");
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("write request");
+        stream.flush().await.expect("flush");
+        read_http_response(&mut stream).await
+    }
+
+    struct WebTestDaemon {
+        dir: PathBuf,
+        port: u16,
+        task: tokio::task::JoinHandle<Result<()>>,
+        token: String,
+        password: String,
+    }
+
+    impl Drop for WebTestDaemon {
+        fn drop(&mut self) {
+            self.task.abort();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    async fn start_web_daemon(label: &str) -> WebTestDaemon {
+        let dir = socket_temp_dir(label);
+        let _ = std::fs::remove_dir_all(&dir);
+        let web_dir = dir.join("web");
+        std::fs::create_dir_all(web_dir.join("assets")).expect("web dir");
+        std::fs::write(
+            web_dir.join("index.html"),
+            b"<!doctype html><title>eix test</title><script type=\"module\" src=\"./assets/app-abc123.js\"></script>",
+        )
+        .expect("index");
+        std::fs::write(web_dir.join("assets/app-abc123.js"), b"console.log('eix')").expect("asset");
+        std::fs::write(dir.join("secret.txt"), b"top secret").expect("secret");
+        let port = {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("probe");
+            probe.local_addr().expect("addr").port()
+        };
+        let token = "web-test-bearer-token".to_string();
+        let password = "independent-web-password".to_string();
+        let mut config = eix_core::Config::default();
+        config.server.http = Some(format!("127.0.0.1:{port}"));
+        config.server.token = Some(token.clone());
+        config.server.web_password = Some(password.clone());
+        config.server.web_dir = Some(web_dir.to_string_lossy().into_owned());
+        config.server.public_url = Some("https://eix.example.test".to_string());
+        config.server.remote_full = false;
+        config.load_cwd = dir.clone();
+        let data_dir = dir.join("data");
+        let socket = dir.join("eix.sock");
+        let task = tokio::spawn(crate::server::run(config, socket, data_dir));
+        let mut ready = false;
+        for _ in 0..200 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_ok()
+            {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ready, "the web test listener never came up");
+        WebTestDaemon {
+            dir,
+            port,
+            task,
+            token,
+            password,
+        }
+    }
+
+    fn login_request(password: &str, origin: &str) -> String {
+        let body = json!({ "password": password }).to_string();
+        format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: {origin}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            0,
+            body.len()
+        )
+    }
+
+    async fn login_cookie(daemon: &WebTestDaemon) -> String {
+        let body = json!({ "password": daemon.password }).to_string();
+        let request = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Origin: https://eix.example.test\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            daemon.port,
+            body.len()
+        );
+        let (status, head, _) = send_http(daemon.port, &request).await;
+        assert_eq!(status, 200, "{head}");
+        let cookie = head
+            .lines()
+            .find_map(|line| line.strip_prefix("Set-Cookie: "))
+            .expect("login set-cookie")
+            .split(';')
+            .next()
+            .expect("cookie pair")
+            .to_string();
+        assert!(cookie.starts_with("eix_web_session="), "{cookie}");
+        cookie
+    }
+
+    #[tokio::test]
+    async fn web_login_cookie_csrf_logout_and_bearer_flow() {
+        let daemon = start_web_daemon("web-auth").await;
+        let unauth = format!(
+            "GET /web/session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &unauth).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("\"authenticated\":false"), "{body}");
+
+        // Wrong Content-Type is refused before any password check.
+        let wrong_type = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 4\r\n\
+             Connection: close\r\n\r\npw=x",
+            daemon.port
+        );
+        let (status, _, _) = send_http(daemon.port, &wrong_type).await;
+        assert_eq!(status, 415);
+
+        // Cross-origin login is refused.
+        let cross = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://evil.example\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            daemon.port,
+            json!({"password": daemon.password}).to_string().len(),
+            json!({"password": daemon.password})
+        );
+        let (status, _, _) = send_http(daemon.port, &cross).await;
+        assert_eq!(status, 403);
+
+        // Wrong password.
+        let bad_body = json!({ "password": "wrong" }).to_string();
+        let bad = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{bad_body}",
+            daemon.port,
+            bad_body.len()
+        );
+        let (status, _, _) = send_http(daemon.port, &bad).await;
+        assert_eq!(status, 401);
+
+        // Successful login sets an HttpOnly, SameSite=Lax, Secure cookie because
+        // public_url is https.
+        let body = json!({ "password": daemon.password }).to_string();
+        let login = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: https://eix.example.test\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            daemon.port,
+            body.len()
+        );
+        let (status, head, _) = send_http(daemon.port, &login).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("HttpOnly"), "{head}");
+        assert!(head.contains("SameSite=Lax"), "{head}");
+        assert!(head.contains("Secure"), "{head}");
+        let cookie = head
+            .lines()
+            .find_map(|line| line.strip_prefix("Set-Cookie: "))
+            .expect("set-cookie")
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let authed_session = format!(
+            "GET /web/session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Connection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &authed_session).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("\"authenticated\":true"), "{body}");
+
+        let config_req = format!(
+            "GET /web/config HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Connection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &config_req).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"max_prompt_images\""), "{body}");
+
+        // Cookie mutations need the CSRF header.
+        let rpc_body = json!({"id":1,"method":"hello","params":{}}).to_string();
+        let no_csrf = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{rpc_body}",
+            daemon.port,
+            rpc_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &no_csrf).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("csrf_required"), "{body}");
+
+        // Wrong Origin with CSRF is refused.
+        let bad_origin = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://evil.example\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{rpc_body}",
+            daemon.port,
+            rpc_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &bad_origin).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("bad_origin"), "{body}");
+
+        // Good cookie + CSRF + Origin works.
+        let good_rpc = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{rpc_body}",
+            daemon.port,
+            rpc_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &good_rpc).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"protocol\""), "{body}");
+
+        // Bearer tokens are not subject to CSRF.
+        let bearer = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{rpc_body}",
+            daemon.port,
+            daemon.token,
+            rpc_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &bearer).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"protocol\""), "{body}");
+
+        // Logout needs the CSRF header and clears both the row and the cookie.
+        let logout = format!(
+            "POST /web/logout HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             X-Eix-Web: 1\r\nOrigin: https://eix.example.test\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, head, _) = send_http(daemon.port, &logout).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Max-Age=0"), "{head}");
+
+        let reuse = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             X-Eix-Web: 1\r\nOrigin: https://eix.example.test\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{rpc_body}",
+            daemon.port,
+            rpc_body.len()
+        );
+        let (status, _, _) = send_http(daemon.port, &reuse).await;
+        assert_eq!(status, 401);
+
+        let _ = login_request("x", "https://eix.example.test");
+    }
+
+    #[tokio::test]
+    async fn web_login_rate_limit_survives_a_correct_password_until_the_window() {
+        let daemon = start_web_daemon("web-rate").await;
+        let body = json!({ "password": "not-it" }).to_string();
+        let request = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            daemon.port,
+            body.len()
+        );
+        for attempt in 0..10 {
+            let (status, _, _) = send_http(daemon.port, &request).await;
+            assert_eq!(status, 401, "attempt {attempt}");
+        }
+        let body = json!({ "password": daemon.password }).to_string();
+        let request = format!(
+            "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            daemon.port,
+            body.len()
+        );
+        let (status, head, _) = send_http(daemon.port, &request).await;
+        assert_eq!(status, 429, "{head}");
+        assert!(head.contains("Retry-After: 60"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn web_cookie_is_an_owner_origin_without_weakening_bearer_remote() {
+        let daemon = start_web_daemon("web-owner").await;
+        let cookie = login_cookie(&daemon).await;
+        let rpc = |method: &str, params: Value| {
+            let body = json!({"id":1,"method":method,"params":params}).to_string();
+            format!(
+                "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+                 Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                daemon.port,
+                body.len()
+            )
+        };
+        let bearer_rpc = |method: &str, params: Value| {
+            let body = json!({"id":1,"method":method,"params":params}).to_string();
+            format!(
+                "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+                 Content-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                daemon.port,
+                daemon.token,
+                body.len()
+            )
+        };
+
+        // Owner-only methods are available to the web owner.
+        let (status, _, body) =
+            send_http(daemon.port, &rpc("pair.create", json!({"name":"web"}))).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"code\""), "{body}");
+        // ...but not to a bearer remote token.
+        let (status, _, body) = send_http(
+            daemon.port,
+            &bearer_rpc("pair.create", json!({"name":"remote"})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"forbidden\""), "{body}");
+
+        // Remote cwd fencing does not restrict web owner session creation; use
+        // a directory outside the daemon workspace.
+        let outside = daemon.dir.parent().unwrap().to_path_buf();
+        let outside_str = outside.to_string_lossy().to_string();
+        let (status, _, body) = send_http(
+            daemon.port,
+            &rpc(
+                "session.create",
+                json!({"name":"web owner", "cwd": outside_str}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let session_id = created["result"]["session"]["id"]
+            .as_str()
+            .expect("session id")
+            .to_string();
+
+        // Full mode is allowed even though server.remote_full is false.
+        let (status, _, body) = send_http(
+            daemon.port,
+            &rpc(
+                "session.mode",
+                json!({"session_id": session_id, "mode": "full"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(!body.contains("\"error\""), "{body}");
+
+        // shell.run is owner-only.
+        let (status, _, body) = send_http(
+            daemon.port,
+            &rpc(
+                "shell.run",
+                json!({"session_id": session_id, "command": "printf web-shell-ok"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("web-shell-ok"), "{body}");
+        let (status, _, body) = send_http(
+            daemon.port,
+            &bearer_rpc(
+                "shell.run",
+                json!({"session_id": session_id, "command": "printf nope"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"forbidden\""), "{body}");
+
+        // fs.browse lists directories outside the daemon workspace.
+        let (status, _, body) =
+            send_http(daemon.port, &rpc("fs.browse", json!({"path": "/"}))).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"entries\""), "{body}");
+        assert!(body.contains("\"places\""), "{body}");
+
+        // share.create works for the web owner.
+        let (status, _, body) = send_http(
+            daemon.port,
+            &rpc("share.create", json!({"session_id": session_id})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"url\""), "{body}");
+    }
+
+    #[tokio::test]
+    async fn web_uploads_sniff_and_reject_non_images_and_remote_blob_prompts() {
+        let daemon = start_web_daemon("web-upload").await;
+        let cookie = login_cookie(&daemon).await;
+        let upload = |bytes: &[u8], mime: &str| {
+            let mut head = format!(
+                "POST /web/uploads HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+                 X-Eix-Web: 1\r\nOrigin: https://eix.example.test\r\n\
+                 Content-Type: {mime}\r\nX-Eix-Filename: pic.png\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                daemon.port,
+                bytes.len()
+            )
+            .into_bytes();
+            head.extend_from_slice(bytes);
+            head
+        };
+        let send_raw = |bytes: Vec<u8>| async move {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+                .await
+                .expect("connect");
+            stream.write_all(&bytes).await.expect("write");
+            stream.flush().await.expect("flush");
+            read_http_response(&mut stream).await
+        };
+
+        // Not an image: refused even with a PNG Content-Type.
+        let (status, _, body) = send_raw(upload(b"<html>nope</html>", "image/png")).await;
+        assert_eq!(status, 415, "{body}");
+
+        // Valid PNG magic is accepted and returned as a content-addressed blob.
+        let png = b"\x89PNG\r\n\x1a\nweb-upload-test";
+        let (status, _, body) = send_raw(upload(png, "image/png")).await;
+        assert_eq!(status, 201, "{body}");
+        let upload: Value = serde_json::from_str(&body).unwrap();
+        let blob = upload["blob"].as_str().expect("blob id").to_string();
+        assert_eq!(upload["mime"], "image/png");
+        assert_eq!(upload["name"], "pic.png");
+
+        // Remote bearer cannot reference an upload blob as prompt input.
+        let session_body = json!({"id":1,"method":"session.create","params":{"cwd": daemon.dir.to_string_lossy()}}).to_string();
+        let bearer = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{session_body}",
+            daemon.port,
+            daemon.token,
+            session_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &bearer).await;
+        assert_eq!(status, 200, "{body}");
+        let session_id = serde_json::from_str::<Value>(&body).unwrap()["result"]["session"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let prompt = json!({"id":2,"method":"prompt.submit","params":{
+            "session_id": session_id, "text":"look", "images":[format!("blob:{blob}")]
+        }})
+        .to_string();
+        let bearer_prompt = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{prompt}",
+            daemon.port,
+            daemon.token,
+            prompt.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &bearer_prompt).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"forbidden\""), "{body}");
+
+        // A web cookie may reference the blob; for this provider-less daemon
+        // the turn may fail afterwards, but validation itself must not reject it.
+        let web_prompt = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{prompt}",
+            daemon.port,
+            prompt.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &web_prompt).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(!body.contains("web upload blobs can only"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn web_static_serving_has_security_headers_spa_fallback_and_traversal_guard() {
+        let daemon = start_web_daemon("web-static").await;
+        let req = |path: &str, accept: &str| {
+            format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: {accept}\r\n\
+                 Connection: close\r\n\r\n",
+                daemon.port
+            )
+        };
+        // index with SPA CSP and no-cache.
+        let (status, head, body) = send_http(daemon.port, &req("/", "text/html")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(body.contains("eix test"), "{body}");
+        assert!(head.contains("Content-Security-Policy:"), "{head}");
+        assert!(head.contains("X-Frame-Options: DENY"), "{head}");
+        assert!(head.contains("X-Content-Type-Options: nosniff"), "{head}");
+        assert!(head.contains("Cache-Control: no-cache"), "{head}");
+
+        // hashed asset is immutable and typed.
+        let (status, head, body) =
+            send_http(daemon.port, &req("/assets/app-abc123.js", "*/*")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(body.contains("console.log"), "{body}");
+        assert!(head.contains("text/javascript"), "{head}");
+        assert!(head.contains("immutable"), "{head}");
+
+        // unknown extension-less route falls back to index.html.
+        let (status, head, body) = send_http(daemon.port, &req("/session/abc", "text/html")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(body.contains("eix test"), "{body}");
+
+        // API paths are never swallowed by the SPA fallback.
+        let (status, _, _) = send_http(daemon.port, &req("/api/v1/unknown", "*/*")).await;
+        assert_eq!(status, 401);
+        let (status, _, _) = send_http(daemon.port, &req("/web/nope", "*/*")).await;
+        assert_eq!(status, 401);
+
+        // traversal attempts are refused.
+        for path in [
+            "/%2e%2e/secret.txt",
+            "/..%2fsecret.txt",
+            "/assets/%2e%2e/%2e%2e/secret.txt",
+        ] {
+            let (status, _, body) = send_http(daemon.port, &req(path, "*/*")).await;
+            assert_eq!(status, 404, "{path}: {body}");
+            assert!(!body.contains("top secret"), "{path}: {body}");
+        }
+
+        // symlink escape is refused.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                daemon.dir.join("secret.txt"),
+                daemon.dir.join("web").join("leak.txt"),
+            )
+            .expect("symlink");
+            let (status, _, body) = send_http(daemon.port, &req("/leak.txt", "*/*")).await;
+            assert_eq!(status, 404, "{body}");
+            assert!(!body.contains("top secret"), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn web_workspace_round_trips_through_the_shared_file() {
+        let daemon = start_web_daemon("web-workspace").await;
+        let cookie = login_cookie(&daemon).await;
+        let cwd = daemon.dir.to_string_lossy().to_string();
+        let set_body = json!({"id":1,"method":"workspace.set","params":{
+            "cwd": cwd, "sessions":["s1","s2","s1"], "focused":"s2", "layout":"dwindle"
+        }})
+        .to_string();
+        let set = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{set_body}",
+            daemon.port,
+            set_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &set).await;
+        assert_eq!(status, 200, "{body}");
+        let value: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["result"]["sessions"], json!(["s1", "s2"]));
+        assert_eq!(value["result"]["focused"], "s2");
+        assert_eq!(value["result"]["layout"], "fibonacci-diagonal");
+
+        let get_body = json!({"id":2,"method":"workspace.get","params":{"cwd": cwd}}).to_string();
+        let get = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{get_body}",
+            daemon.port,
+            get_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &get).await;
+        assert_eq!(status, 200, "{body}");
+        let value: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["result"]["layout"], "fibonacci-diagonal");
+        assert!(daemon.dir.join("data/workspaces.json").is_file());
+
+        // Empty sessions clears the workspace row.
+        let clear_body = json!({"id":3,"method":"workspace.set","params":{
+            "cwd": cwd, "sessions":[]
+        }})
+        .to_string();
+        let clear = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eix.example.test\r\nX-Eix-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{clear_body}",
+            daemon.port,
+            clear_body.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &clear).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["sessions"],
+            json!([])
+        );
     }
 }

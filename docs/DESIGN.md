@@ -46,7 +46,8 @@
 
 **非目标（v1）**
 
-- GUI / Web 前端；多人实时协作；插件市场。
+- 多人实时协作；插件市场。浏览器 Web 客户端见
+  [`docs/DESIGN-web.md`](./DESIGN-web.md)。
 
 ## 2. 核心决策
 
@@ -1701,6 +1702,12 @@ TypeScript / 浏览器侧使用 `clients/ts`（无依赖，`fetch` + 自己解�
 `promptStream` / `approve` / `always` / `deny` / `answer` 等类型化封装。
 `promptStream` 先订阅 `/events` 再提交 prompt，避免漏掉开头的 delta；`events()` 是
 `AsyncGenerator<Notification>`，可直接配合 `for await`。
+
+浏览器 Web 客户端由 `[server] web_password` + `web_dir` 启用：`eixd` 从 `web_dir` 提供静态
+SPA，`/web/login` 用独立 owner 密码换取 HttpOnly cookie，`/rpc`、`/api/v1/*`、`/events` 接受
+cookie + CSRF（`X-Eix-Web: 1`）鉴权；Web cookie 等价于 owner，不受 `remote_full` 限制。完整
+配置、反向代理、CSRF/Origin 规则与前端布局见 [`docs/DESIGN-web.md`](./DESIGN-web.md)；HTTP
+路由见 [`docs/http-api.md`](./http-api.md#8-browser-web-client)。
 
 默认只监听 Unix socket（0600，靠文件系统权限保护）。要跨机器用，在配置里打开 TCP：
 

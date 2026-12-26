@@ -9,6 +9,7 @@ class @CLASS@ < Formula
   def install
     bin.install "eix"
     bin.install "eixd"
+    (share/"eix/web").install Dir["share/eix/web/*"] if File.directory?("share/eix/web")
   end
 
   test do

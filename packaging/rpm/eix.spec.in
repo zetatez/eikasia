@@ -33,7 +33,13 @@ stop a running turn.
 %install
 install -Dpm0755 eix %{buildroot}%{_bindir}/eix
 install -Dpm0755 eixd %{buildroot}%{_bindir}/eixd
-%files
+: > web-files.list
+if [ -d share/eix/web ]; then
+  install -d %{buildroot}%{_datadir}/eix/web
+  cp -R share/eix/web/. %{buildroot}%{_datadir}/eix/web/
+  printf '%%{_datadir}/eix/web\n' > web-files.list
+fi
+%files -f web-files.list
 %{_bindir}/eix
 %{_bindir}/eixd
 %doc README.md DESIGN.md

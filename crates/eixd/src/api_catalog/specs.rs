@@ -1373,6 +1373,68 @@ pub fn specs() -> Vec<MethodSpec> {
             P,
         ),
         d(
+            "fs.browse",
+            "List a server directory for the web folder picker.",
+            obj(
+                &[],
+                json!({
+                    "path": { "type": ["string", "null"] },
+                    "show_hidden": { "type": "boolean" },
+                    "query": { "type": ["string", "null"] }
+                }),
+            ),
+            obj(
+                &["path", "entries", "truncated", "places"],
+                json!({
+                    "path": { "type": "string" },
+                    "parent": { "type": ["string", "null"] },
+                    "entries": { "type": "array", "items": { "type": "object" } },
+                    "truncated": { "type": "boolean" },
+                    "places": { "type": "array", "items": { "type": "object" } }
+                }),
+            ),
+            "crates/eixd/src/server/web.rs",
+        ),
+        d(
+            "workspace.get",
+            "Read the shared per-workspace pane state used by the TUI and web client.",
+            obj(
+                &["cwd"],
+                json!({ "cwd": { "type": "string" } }),
+            ),
+            obj(
+                &["sessions"],
+                json!({
+                    "sessions": { "type": "array", "items": { "type": "string" } },
+                    "focused": { "type": ["string", "null"] },
+                    "layout": { "type": ["string", "null"] }
+                }),
+            ),
+            "crates/eix-core/src/workspace.rs",
+        ),
+        d(
+            "workspace.set",
+            "Write the shared per-workspace pane state; an empty session list clears it.",
+            obj(
+                &["cwd", "sessions"],
+                json!({
+                    "cwd": { "type": "string" },
+                    "sessions": { "type": "array", "items": { "type": "string" } },
+                    "focused": { "type": ["string", "null"] },
+                    "layout": { "type": ["string", "null"] }
+                }),
+            ),
+            obj(
+                &["sessions"],
+                json!({
+                    "sessions": { "type": "array", "items": { "type": "string" } },
+                    "focused": { "type": ["string", "null"] },
+                    "layout": { "type": ["string", "null"] }
+                }),
+            ),
+            "crates/eix-core/src/workspace.rs",
+        ),
+        d(
             "integration.list",
             "Merge queue state, optionally for one session.",
             obj(&[], json!({ "session_id": { "type": ["string", "null"] } })),
@@ -1431,6 +1493,16 @@ pub fn specs() -> Vec<MethodSpec> {
                 json!({ "lines": { "type": "array", "items": { "type": "string" } } }),
             ),
             P,
+        ),
+        d(
+            "commands.list",
+            "Custom prompt commands visible from a session's workspace.",
+            session_ref(),
+            obj(
+                &["commands"],
+                json!({ "commands": { "type": "array", "items": { "type": "object" } } }),
+            ),
+            "crates/eix-core/src/commands.rs",
         ),
         d(
             "picker.query",

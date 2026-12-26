@@ -1,0 +1,666 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
+import { useRuntime } from "../state/runtime";
+import { AssistantMessage, LiveAssistant, UserMessage } from "./Message";
+import { ToolCard, ToolResultCard } from "./ToolCard";
+import { ApprovalCard } from "./ApprovalCard";
+import { InputCard } from "./InputCard";
+import { DiffView, HunkPreview } from "./DiffView";
+import { Markdown } from "./Markdown";
+import { compactJson } from "./utils";
+
+function eventSearchText(event: SessionEvent, resultOutput: string): string {
+  const payload = event.payload as Record<string, any>;
+  const pieces: string[] = [event.kind];
+  for (const key of ["text", "output", "message", "summary", "path", "command", "question", "prompt", "reason", "content"]) {
+    const value = payload?.[key];
+    if (typeof value === "string") pieces.push(value);
+  }
+  if (event.kind === "tool_call") {
+    pieces.push(String(payload?.tool ?? ""));
+    pieces.push(compactJson(payload?.arguments, 2000));
+    pieces.push(resultOutput);
+  }
+  if (Array.isArray(payload?.questions)) {
+    for (const question of payload.questions) {
+      if (typeof question?.question === "string") pieces.push(question.question);
+    }
+  }
+  if (pieces.length === 1) pieces.push(JSON.stringify(payload));
+  return pieces.join("\n").toLowerCase();
+}
+
+function MetaRow({
+  tone = "neutral",
+  icon,
+  children,
+}: {
+  tone?: "neutral" | "accent" | "warn" | "error" | "ok";
+  icon?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`meta-row meta-${tone}`}>
+      {icon ? <span className="meta-icon" aria-hidden="true">{icon}</span> : null}
+      <div className="meta-content">{children}</div>
+    </div>
+  );
+}
+
+function AuditDetails({ title, payload }: { title: string; payload: unknown }) {
+  return (
+    <details className="audit-details">
+      <summary>{title}</summary>
+      <pre className="tool-pre">{JSON.stringify(payload, null, 2)}</pre>
+    </details>
+  );
+}
+
+function PatchProposedCard({
+  payload,
+  pending,
+}: {
+  payload: Record<string, any>;
+  pending: boolean;
+}) {
+  const hunks = Array.isArray(payload.hunks) ? payload.hunks : [];
+  return (
+    <div className={`patch-proposed-card ${pending ? "pending" : ""}`}>
+      <div className="row gap-sm wrap align-center">
+        <span className="badge badge-neutral">patch</span>
+        <strong className="mono small">{payload.path || payload.patch_id}</strong>
+        {pending ? <span className="badge badge-warn">awaiting approval</span> : null}
+      </div>
+      {payload.summary ? <p className="small">{payload.summary}</p> : null}
+      {!pending ? (
+        hunks.length > 0 ? (
+          <details className="patch-details">
+            <summary>{hunks.length} hunks</summary>
+            <div className="hunk-list">
+              {hunks.map((hunk: any) => (
+                <HunkPreview
+                  key={hunk.index}
+                  index={hunk.index}
+                  header={hunk.header}
+                  path={hunk.path}
+                  lines={hunk.lines ?? []}
+                />
+              ))}
+            </div>
+          </details>
+        ) : payload.diff ? (
+          <details className="patch-details">
+            <summary>Show diff</summary>
+            <DiffView diff={payload.diff} />
+          </details>
+        ) : null
+      ) : null}
+    </div>
+  );
+}
+
+function renderMetaEvent(event: SessionEvent): ReactNode {
+  const p = event.payload as Record<string, any>;
+  switch (event.kind) {
+    case "status_changed":
+      return null;
+    case "mode":
+      return (
+        <MetaRow icon="◈">
+          Mode changed{ p.from ? `: ${p.from} → ` : " to "}
+          <strong>{p.to ?? "unknown"}</strong>
+          {p.temporary ? <span className="badge badge-warn">temporary</span> : null}
+        </MetaRow>
+      );
+    case "context_compacted":
+      return (
+        <details className="meta-expand">
+          <summary>
+            <span className="meta-icon" aria-hidden="true">▤</span> Context compacted
+            {typeof p.messages === "number" ? ` · ${p.messages} messages` : ""}
+            {typeof p.tokens === "number" ? ` · ${p.tokens.toLocaleString()} tokens` : ""}
+            {p.rolling ? " · automatic" : ""}
+          </summary>
+          {p.summary ? (
+            <div className="compaction-summary">
+              <Markdown text={String(p.summary)} />
+            </div>
+          ) : null}
+        </details>
+      );
+    case "context_cleared":
+      return <MetaRow icon="⌫" tone="warn">Context cleared; older events remain in the transcript.</MetaRow>;
+    case "context_pinned":
+      return (
+        <MetaRow icon="📌" tone={p.pinned ? "accent" : "neutral"}>
+          {p.pinned ? "Pinned" : "Unpinned"} context entry <span className="mono">{p.entry ?? "entry"}</span>
+        </MetaRow>
+      );
+    case "context_dropped":
+      return (
+        <MetaRow icon="⊘" tone={p.dropped === false ? "neutral" : "warn"}>
+          {p.dropped === false ? "Restored" : "Dropped"} context entry <span className="mono">{p.entry ?? "entry"}</span>
+        </MetaRow>
+      );
+    case "approval_required":
+      return (
+        <MetaRow icon="!" tone="warn">
+          Approval requested for <span className="mono">{p.tool || "tool"}</span>
+          {p.summary ? ` — ${p.summary}` : ""}
+        </MetaRow>
+      );
+    case "approval_resolved":
+      return (
+        <MetaRow icon="✓">
+          Approval {p.decision ?? "resolved"} for <span className="mono">{p.call_id || p.approval_id}</span>
+        </MetaRow>
+      );
+    case "input_required": {
+      const questions = Array.isArray(p.questions) ? p.questions : [];
+      return (
+        <MetaRow icon="?" tone="accent">
+          Asked {questions.length === 1 ? "a question" : `${questions.length} questions`}
+          {questions[0]?.question ? `: ${questions[0].question}` : ""}
+        </MetaRow>
+      );
+    }
+    case "input_answered":
+      return (
+        <MetaRow icon="✓">
+          Answered question
+          {p.answers && typeof p.answers === "object"
+            ? `: ${Object.values(p.answers as Record<string, string[]>)
+                .flat()
+                .join(", ")}`
+            : ""}
+        </MetaRow>
+      );
+    case "patch_applied":
+      return (
+        <MetaRow icon="✓" tone="ok">
+          Patch applied to <span className="mono">{p.path || p.patch_id}</span>
+          {typeof p.hunks?.length === "number" && p.hunks.length > 0 ? ` · ${p.hunks.length} hunks` : ""}
+        </MetaRow>
+      );
+    case "patch_rejected":
+      return (
+        <MetaRow icon="✕" tone="warn">
+          Patch rejected{p.path ? ` for ${p.path}` : ""}{p.message ? ` — ${p.message}` : p.reason ? ` — ${p.reason}` : ""}
+        </MetaRow>
+      );
+    case "patch_conflict":
+      return (
+        <MetaRow icon="⚠" tone="error">
+          Patch conflict{p.path ? ` on ${p.path}` : ""}{p.message ? `: ${p.message}` : ""}
+        </MetaRow>
+      );
+    case "integration":
+      return (
+        <MetaRow icon="⇄">
+          Integration{p.status ? `: ${p.status}` : ""}{p.stage ? ` · ${p.stage}` : ""}
+          {p.message ? ` — ${p.message}` : p.error ? ` — ${p.error}` : ""}
+        </MetaRow>
+      );
+    case "revert":
+      return (
+        <MetaRow icon="↩" tone="warn">
+          {p.text || "Reverted file changes"}
+          {typeof p.files_reverted === "number" ? ` · ${p.files_reverted} files reverted` : ""}
+          {p.files_skipped ? ` · ${p.files_skipped} skipped` : ""}
+        </MetaRow>
+      );
+    case "process_started":
+      return (
+        <MetaRow icon="▶">
+          Background process {p.process_id ? `#${p.process_id}` : ""} started
+          {p.command ? <code className="inline-code">{p.command}</code> : null}
+        </MetaRow>
+      );
+    case "process_exited":
+      return (
+        <MetaRow icon="■">
+          Background process {p.process_id ? `#${p.process_id}` : ""} {p.status || "exited"}
+          {p.exit_code !== undefined && p.exit_code !== null ? ` · code ${p.exit_code}` : ""}
+        </MetaRow>
+      );
+    case "error":
+      return (
+        <div className="event-error" role="alert">
+          <strong>{p.interrupted ? "Interrupted" : "Error"}</strong>
+          <span>{p.message || "The turn failed."}</span>
+        </div>
+      );
+    case "permission_evaluated":
+      return (
+        <AuditDetails
+          title={`Permission: ${p.tool || "tool"} · ${p.action || "decision"}${p.risk ? ` (${p.risk})` : ""}`}
+          payload={p}
+        />
+      );
+    case "snapshot":
+      return (
+        <AuditDetails
+          title={`Snapshot ${p.scope || "file"} · ${p.tool || "tool"} · ${p.ok ? "ok" : "failed"}${p.files ? ` · ${p.files} files` : ""}`}
+          payload={p}
+        />
+      );
+    case "hook_run":
+      return (
+        <AuditDetails
+          title={`Hook ${p.plugin || ""}${p.point ? ` · ${p.point}` : ""} · ${p.ok ? "ok" : "failed"}`}
+          payload={p}
+        />
+      );
+    default:
+      return <AuditDetails title={event.kind} payload={p} />;
+  }
+}
+
+const TRANSCRIPT_WINDOW = 320;
+
+export function Transcript({ sessionId }: { sessionId: string }) {
+  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript } = useRuntime();
+  const transcript = state.transcripts[sessionId];
+  const filter = state.ui.search.trim().toLowerCase();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const [windowLimit, setWindowLimit] = useState(TRANSCRIPT_WINDOW);
+  const [btwBusy, setBtwBusy] = useState(false);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+
+  const events = transcript?.events ?? [];
+  const toolResults = useMemo(() => {
+    const map = new Map<string, Record<string, any>>();
+    for (const event of events) {
+      if (event.kind !== "tool_result") continue;
+      const payload = event.payload as Record<string, any>;
+      if (typeof payload.call_id === "string") map.set(payload.call_id, payload);
+    }
+    return map;
+  }, [events]);
+
+  const matchedResultSeq = useMemo(() => {
+    const set = new Set<number>();
+    const callIds = new Set<string>();
+    for (const event of events) {
+      if (event.kind !== "tool_call") continue;
+      const callId = (event.payload as Record<string, any>).call_id;
+      if (typeof callId === "string") callIds.add(callId);
+    }
+    for (const event of events) {
+      if (event.kind !== "tool_result") continue;
+      const callId = (event.payload as Record<string, any>).call_id;
+      if (typeof callId === "string" && callIds.has(callId)) set.add(event.seq);
+    }
+    return set;
+  }, [events]);
+
+  const visibleEvents = useMemo(() => {
+    if (!filter) return events;
+    return events.filter((event) => {
+      if (event.kind === "tool_result" && matchedResultSeq.has(event.seq)) {
+        const callId = (event.payload as Record<string, any>).call_id;
+        const output = String((event.payload as Record<string, any>).output ?? "");
+        const call = events.find(
+          (item) =>
+            item.kind === "tool_call" &&
+            (item.payload as Record<string, any>).call_id === callId,
+        );
+        return call ? eventSearchText(call, output).includes(filter) : output.toLowerCase().includes(filter);
+      }
+      const resultOutput =
+        event.kind === "tool_call"
+          ? String(toolResults.get((event.payload as Record<string, any>).call_id)?.output ?? "")
+          : "";
+      return eventSearchText(event, resultOutput).includes(filter);
+    });
+  }, [events, filter, matchedResultSeq, toolResults]);
+
+  const streaming = transcript?.streaming ?? { turnId: null, text: "", reasoning: "" };
+  const session = transcript?.session ?? state.sessions.find((item) => item.id === sessionId);
+  const running = session?.status === "running" || Boolean(streaming.turnId);
+  const pendingApprovals = transcript?.pendingApprovals ?? [];
+  const pendingInputs = transcript?.pendingInputs ?? [];
+  const queued = transcript?.queued ?? [];
+  const goal = transcript?.goal;
+  const btw = transcript?.btw ?? null;
+  const memorySuggestion = transcript?.memorySuggestion ?? null;
+
+  const windowedEvents = useMemo(() => {
+    if (filter || visibleEvents.length <= windowLimit) return visibleEvents;
+    return visibleEvents.slice(-windowLimit);
+  }, [filter, visibleEvents, windowLimit]);
+  const hiddenEvents = visibleEvents.length - windowedEvents.length;
+
+  const pendingPatchIds = useMemo(
+    () => new Set(pendingApprovals.map((item) => item.patch_id ?? item.approval_id)),
+    [pendingApprovals],
+  );
+
+  useEffect(() => {
+    stickRef.current = true;
+    setShowJump(false);
+    setWindowLimit(TRANSCRIPT_WINDOW);
+    const element = scrollRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [sessionId]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || !stickRef.current) return;
+    element.scrollTop = element.scrollHeight;
+  }, [
+    events.length,
+    streaming.text,
+    streaming.reasoning,
+    queued.length,
+    pendingApprovals.length,
+    pendingInputs.length,
+    filter,
+    btw?.text,
+    btw?.done,
+    memorySuggestion?.text,
+  ]);
+
+  const onScroll = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const near = distance < 96;
+    stickRef.current = near;
+    setShowJump(!near);
+  };
+
+  const jumpToLatest = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTop = element.scrollHeight;
+    stickRef.current = true;
+    setShowJump(false);
+  };
+
+  const cancelBtw = async () => {
+    setBtwBusy(true);
+    try {
+      await rpc("btw.cancel", { session_id: sessionId });
+      toast("info", "Cancelled side question");
+    } catch (err) {
+      notifyError(err, "cancel btw");
+    } finally {
+      setBtwBusy(false);
+    }
+  };
+
+  const acceptMemory = async () => {
+    if (!memorySuggestion) return;
+    setMemoryBusy(true);
+    try {
+      const result = await rpc<{ ok: boolean; chars: number }>("memory.accept", {
+        session_id: sessionId,
+        text: memorySuggestion.text,
+      });
+      dispatch({ type: "memory/dismiss", sessionId });
+      toast("success", `Added to memory${typeof result.chars === "number" ? ` (${result.chars} chars)` : ""}`);
+    } catch (err) {
+      notifyError(err, "accept memory");
+    } finally {
+      setMemoryBusy(false);
+    }
+  };
+
+  if (!transcript) {
+    return (
+      <div className="transcript" ref={scrollRef}>
+        <div className="loading-row" role="status">
+          <span className="spinner" aria-hidden="true" /> Loading conversation…
+        </div>
+      </div>
+    );
+  }
+
+  const loadingInitial = transcript.loading && !transcript.loaded && events.length === 0;
+
+  return (
+    <div className="transcript-wrap">
+      {goal ? (
+        <div className={`goal-strip status-${goal.status ?? (goal.done ? "complete" : "active")}`}>
+          <span className="goal-label">Goal</span>
+          <span className="goal-text" title={goal.text}>{goal.text}</span>
+          <span className="badge badge-accent">{goal.status ?? (goal.done ? "complete" : "active")}</span>
+        </div>
+      ) : null}
+
+      {pendingApprovals.length > 0 || pendingInputs.length > 0 ? (
+        <div className="pending-dock" aria-label="Waiting for your response">
+          {pendingInputs.map((input) => (
+            <InputCard key={input.input_id} input={input} sessionId={sessionId} />
+          ))}
+          {pendingApprovals.map((approval) => (
+            <ApprovalCard key={approval.approval_id} approval={approval} sessionId={sessionId} />
+          ))}
+        </div>
+      ) : null}
+
+      <div className="transcript" ref={scrollRef} onScroll={onScroll} tabIndex={0} aria-label="Conversation transcript">
+        {transcript.error ? (
+          <div className="transcript-error">
+            <span>{transcript.error}</span>
+            <button type="button" className="ghost small-button" onClick={() => void reloadTranscript(sessionId)}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {transcript.hasMore || (events.length > 0 && transcript.loading) ? (
+          <div className="load-older">
+            <button
+              type="button"
+              className="ghost small-button"
+              disabled={transcript.loading}
+              onClick={() => void loadOlder(sessionId)}
+            >
+              {transcript.loading ? "Loading…" : "Load older messages"}
+            </button>
+          </div>
+        ) : null}
+
+        {loadingInitial ? (
+          <div className="loading-row" role="status">
+            <span className="spinner" aria-hidden="true" /> Loading conversation…
+          </div>
+        ) : null}
+
+        {filter ? (
+          <div className="filter-note">
+            Showing {visibleEvents.length} of {events.length} events matching “{state.ui.search.trim()}”.
+          </div>
+        ) : null}
+
+        {!loadingInitial && events.length === 0 && !streaming.text && !streaming.reasoning ? (
+          <div className="empty-transcript">
+            <h3>Start the conversation</h3>
+            <p className="muted">
+              Type a prompt below, attach images, or use slash commands like <code>/mode</code>, <code>/model</code>, <code>/context</code>.
+            </p>
+          </div>
+        ) : null}
+
+        {hiddenEvents > 0 ? (
+          <div className="load-older">
+            <button
+              type="button"
+              className="ghost small-button"
+              onClick={() => setWindowLimit((limit) => limit + TRANSCRIPT_WINDOW)}
+            >
+              Show {Math.min(hiddenEvents, TRANSCRIPT_WINDOW)} earlier events ({hiddenEvents} hidden)
+            </button>
+          </div>
+        ) : null}
+
+        <div className="event-list">
+          {windowedEvents.map((event) => {
+            const p = event.payload as Record<string, any>;
+            let content: ReactNode;
+            switch (event.kind) {
+              case "user_message":
+                content = <UserMessage payload={p} sessionId={sessionId} />;
+                break;
+              case "assistant_message":
+                content = <AssistantMessage payload={p} sessionId={sessionId} />;
+                break;
+              case "tool_call": {
+                const callId = String(p.call_id ?? "");
+                const result = toolResults.get(callId);
+                content = (
+                  <ToolCard
+                    call={p}
+                    result={result as any}
+                    status={transcript.toolStatus[callId]}
+                  />
+                );
+                break;
+              }
+              case "tool_result":
+                if (matchedResultSeq.has(event.seq)) {
+                  content = null;
+                } else {
+                  content = <ToolResultCard result={p as any} />;
+                }
+                break;
+              case "patch_proposed":
+                content = (
+                  <PatchProposedCard
+                    payload={p}
+                    pending={pendingPatchIds.has(String(p.patch_id ?? ""))}
+                  />
+                );
+                break;
+              default:
+                content = renderMetaEvent(event);
+            }
+            if (content === null || content === undefined) return null;
+            const isBlock =
+              event.kind === "user_message" ||
+              event.kind === "assistant_message" ||
+              event.kind === "tool_call" ||
+              event.kind === "tool_result" ||
+              event.kind === "patch_proposed" ||
+              event.kind === "error";
+            return (
+              <div
+                key={event.seq}
+                id={`event-${event.seq}`}
+                className={`event-row ${isBlock ? "event-block" : "event-inline"}`}
+                data-kind={event.kind}
+              >
+                {isBlock ? (
+                  <div className="event-gutter">
+                    <span className="event-seq mono" title={`Event #${event.seq} · ${new Date(event.ts).toLocaleString()}`}>
+                      #{event.seq}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="event-body">{content}</div>
+              </div>
+            );
+          })}
+        </div>
+
+        {queued.map((text, index) => (
+          <div key={`${index}-${text.slice(0, 24)}`} className="msg msg-user msg-queued">
+            <header className="msg-head">
+              <span className="msg-author">you</span>
+              <span className="badge badge-neutral">queued</span>
+            </header>
+            <div className="msg-plain">{text}</div>
+          </div>
+        ))}
+
+        <LiveAssistant
+          sessionId={sessionId}
+          text={streaming.text}
+          reasoning={streaming.reasoning}
+          running={running && Boolean(streaming.turnId)}
+        />
+
+        {memorySuggestion ? (
+          <div className="memory-card" role="note">
+            <div className="row between gap-sm wrap align-center">
+              <div className="row gap-sm align-center">
+                <span className="badge badge-accent">memory</span>
+                <strong>Save to persistent memory?</strong>
+                {memorySuggestion.source ? (
+                  <span className="muted tiny">{memorySuggestion.source}</span>
+                ) : null}
+              </div>
+              <div className="row gap-sm">
+                <button
+                  type="button"
+                  className="primary small-button"
+                  disabled={memoryBusy}
+                  onClick={() => void acceptMemory()}
+                >
+                  {memoryBusy ? "Saving…" : "Remember"}
+                </button>
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  disabled={memoryBusy}
+                  onClick={() => dispatch({ type: "memory/dismiss", sessionId })}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+            <p className="small">{memorySuggestion.text}</p>
+          </div>
+        ) : null}
+
+        {btw ? (
+          <div className="btw-card" role="note">
+            <div className="row between gap-sm wrap align-center">
+              <div className="row gap-sm align-center">
+                <span className="badge badge-neutral">by the way</span>
+                <strong className="btw-question">{btw.question}</strong>
+              </div>
+              <div className="row gap-sm">
+                {!btw.done ? (
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    disabled={btwBusy}
+                    onClick={() => void cancelBtw()}
+                  >
+                    {btwBusy ? "Stopping…" : "Cancel"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  onClick={() => dispatch({ type: "transcript/btwDismiss", sessionId })}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+            {btw.error ? <p className="form-error small">{btw.error}</p> : null}
+            {btw.text ? (
+              <div className="btw-answer">
+                <Markdown text={btw.text} sessionId={sessionId} />
+              </div>
+            ) : !btw.done && !btw.error ? (
+              <p className="muted small"><span className="spinner tiny" aria-hidden="true" /> Thinking…</p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {showJump ? (
+        <button type="button" className="jump-latest" onClick={jumpToLatest}>
+          ↓ Latest
+        </button>
+      ) : null}
+    </div>
+  );
+}

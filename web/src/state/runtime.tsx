@@ -1,0 +1,1197 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { EixError } from "../../../clients/ts/src/index.ts";
+import type {
+  ApprovalListResult,
+  AttachResult,
+  CreateSessionParams,
+  CustomCommandList,
+  Notification,
+  PluginCommandList,
+  PluginListResult,
+  Session,
+  SessionResult,
+  SubmitResult,
+} from "../../../clients/ts/src/index.ts";
+import { api } from "../api/client";
+import {
+  fetchWebConfig,
+  login as webLogin,
+  logout as webLogout,
+  probeSession,
+  uploadImage as uploadImageRequest,
+  type PendingApproval,
+  type SharedWorkspace,
+  type UploadedImage,
+  type WebConfig,
+} from "../api/web";
+import { useMediaQuery } from "../layout/hooks";
+import { DEFAULT_LAYOUTS, resolveLayout } from "../layout/layoutNames";
+import { usePrefs } from "./prefs";
+import {
+  actionsForNotification,
+  initialAppState,
+  reducer,
+  type Action,
+  type AppState,
+  type ProjectRow,
+  type Toast,
+  type WorkspaceState,
+} from "./store";
+import { WorkspaceSaver } from "./workspace";
+
+export interface SessionListPayload {
+  sessions: Session[];
+  projects: ProjectRow[];
+}
+
+export interface RuntimeValue {
+  state: AppState;
+  dispatch: (action: Action) => void;
+  prefs: ReturnType<typeof usePrefs>["prefs"];
+  setTheme: ReturnType<typeof usePrefs>["setTheme"];
+  setFontSize: ReturnType<typeof usePrefs>["setFontSize"];
+  setDefaultLayout: ReturnType<typeof usePrefs>["setDefaultLayout"];
+  setMath: ReturnType<typeof usePrefs>["setMath"];
+  rpc: <T>(method: string, params?: unknown) => Promise<T>;
+  call: <T>(method: string, params?: unknown, prefix?: string) => Promise<T | null>;
+  notifyError: (error: unknown, prefix?: string) => void;
+  toast: (kind: Toast["kind"], message: string) => void;
+  login: (password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refreshSessions: () => Promise<SessionListPayload | null>;
+  refreshApprovals: (sessionId: string) => Promise<void>;
+  ensureTranscript: (sessionId: string) => Promise<void>;
+  reloadTranscript: (sessionId: string) => Promise<void>;
+  loadOlder: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: { focus?: boolean }) => Promise<void>;
+  createSession: (params: CreateSessionParams) => Promise<Session | null>;
+  addPane: (sessionId: string) => Promise<void>;
+  removePane: (sessionId: string) => void;
+  focusPane: (sessionId: string) => void;
+  rotatePane: (direction: 1 | -1) => void;
+  setLayout: (layout: string) => void;
+  cycleLayout: () => void;
+  sendPrompt: (sessionId: string, text: string, images?: string[]) => Promise<SubmitResult>;
+  cancelTurn: (sessionId: string) => Promise<void>;
+  uploadImage: (file: File | Blob, name?: string) => Promise<UploadedImage>;
+  openPanel: (panel: string, context?: Record<string, unknown>) => void;
+  closePanel: () => void;
+  setStatus: (status: string) => void;
+  setError: (error: string | null) => void;
+  refreshCommands: (sessionId?: string | null) => Promise<void>;
+  refreshPluginHealth: () => Promise<{ total: number; failed: number; degraded: number }>;
+  openText: (context: Record<string, unknown>) => void;
+  openPluginSurface: (
+    plugin: string,
+    id: string,
+    surface: string,
+    title: string,
+    context?: Record<string, unknown>,
+  ) => void;
+}
+
+export const RuntimeContext = createContext<RuntimeValue | null>(null);
+
+export function useRuntime(): RuntimeValue {
+  const value = useContext(RuntimeContext);
+  if (!value) throw new Error("useRuntime must be used inside RuntimeProvider");
+  return value;
+}
+
+export function isUnauthorized(error: unknown): boolean {
+  return (
+    error instanceof EixError &&
+    (error.status === 401 || error.code === "unauthorized")
+  );
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof EixError) return error.message || error.code;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+export function workspaceKeyForSession(
+  session: Pick<Session, "cwd" | "project_id">,
+  projects: ProjectRow[],
+): string {
+  if (session.project_id) {
+    const project = projects.find((item) => item.id === session.project_id);
+    if (project?.root) return project.root;
+  }
+  return session.cwd;
+}
+
+function transcriptScoped(method: string): boolean {
+  return (
+    method === "session.event" ||
+    method === "message.delta" ||
+    method === "reasoning.delta" ||
+    method === "message.reset" ||
+    method === "turn.started" ||
+    method === "turn.completed" ||
+    method === "prompt.queued" ||
+    method === "prompt.steered" ||
+    method === "prompt.cancelled" ||
+    method === "tool.started" ||
+    method === "tool.completed" ||
+    method === "tool.approval_required" ||
+    method === "input.required" ||
+    method === "goal.updated" ||
+    method === "btw.delta" ||
+    method === "btw.completed" ||
+    method === "memory.suggested" ||
+    method === "agent.spawned" ||
+    method === "agent.completed"
+  );
+}
+
+function notificationSessionId(notification: Notification): string | undefined {
+  const p = notification.params as Record<string, any>;
+  if (typeof p?.session_id === "string") return p.session_id;
+  if (notification.method === "session.updated" && typeof p?.id === "string") return p.id;
+  return undefined;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export function RuntimeProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, undefined, initialAppState);
+  const narrow = useMediaQuery("(max-width: 959px)");
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const prefsApi = usePrefs();
+  const prefRef = useRef(prefsApi.prefs);
+  prefRef.current = prefsApi.prefs;
+
+  const notifyError = useCallback((error: unknown, prefix?: string) => {
+    if (isUnauthorized(error)) return;
+    const message = prefix ? `${prefix}: ${errorMessage(error)}` : errorMessage(error);
+    dispatch({ type: "toast/push", kind: "error", message });
+  }, []);
+
+  const toast = useCallback((kind: Toast["kind"], message: string) => {
+    dispatch({ type: "toast/push", kind, message });
+  }, []);
+
+  const rpc = useCallback(async <T,>(method: string, params: unknown = {}): Promise<T> => {
+    try {
+      return await api().rpc<T>(method, params);
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        dispatch({
+          type: "auth/set",
+          auth: "unauthenticated",
+          version: stateRef.current.probeVersion,
+        });
+        dispatch({
+          type: "toast/push",
+          kind: "warning",
+          message: "Session expired. Sign in again.",
+        });
+      }
+      throw error;
+    }
+  }, []) as <T>(method: string, params?: unknown) => Promise<T>;
+
+  const call = useCallback(
+    async <T,>(method: string, params: unknown = {}, prefix?: string): Promise<T | null> => {
+      try {
+        return await rpc<T>(method, params);
+      } catch (error) {
+        notifyError(error, prefix ?? method);
+        return null;
+      }
+    },
+    [notifyError, rpc],
+  ) as <T>(method: string, params?: unknown, prefix?: string) => Promise<T | null>;
+
+  const refreshSessionsInternal = useCallback(async (): Promise<SessionListPayload | null> => {
+    const result = await call<SessionListPayload>("session.list", { include_archived: true }, "sessions");
+    if (!result) return null;
+    const sessions = result.sessions ?? [];
+    const projects = result.projects ?? [];
+    dispatch({ type: "sessions/set", sessions, projects });
+    return { sessions, projects };
+  }, [call]);
+
+  const refreshSessions = useCallback(async () => refreshSessionsInternal(), [refreshSessionsInternal]);
+
+  const loadWorkspaceInternal = useCallback(
+    async (
+      key: string,
+      options: { preferredSession?: string; sessionsList?: Session[]; refreshApprovals?: boolean } = {},
+    ): Promise<SharedWorkspace & { dirty?: boolean }> => {
+      let raw: SharedWorkspace;
+      try {
+        raw = await rpc<SharedWorkspace>("workspace.get", { cwd: key });
+      } catch (error) {
+        notifyError(error, "workspace");
+        raw = { sessions: [], focused: null, layout: null };
+      }
+      const sessions = options.sessionsList ?? stateRef.current.sessions;
+      const validIds = new Set(sessions.map((session) => session.id));
+      const valid = (raw.sessions ?? []).filter((id) => validIds.has(id));
+      let focused = raw.focused && valid.includes(raw.focused) ? raw.focused : null;
+      if (!focused && options.preferredSession && valid.includes(options.preferredSession)) {
+        focused = options.preferredSession;
+      }
+      if (!focused && valid.length > 0) focused = valid[0];
+      const loaded = { sessions: valid, focused, layout: raw.layout ?? null };
+      dispatch({ type: "workspace/load", cwd: key, workspace: loaded });
+      dispatch({ type: "cwd/set", cwd: key });
+      const changed =
+        valid.length !== (raw.sessions ?? []).length || focused !== (raw.focused ?? null);
+      if (changed) {
+        dispatch({
+          type: "workspace/update",
+          cwd: key,
+          patch: { sessions: valid, focused, layout: loaded.layout, dirty: true },
+        });
+      }
+      return loaded;
+    },
+    [notifyError, rpc],
+  );
+
+  const refreshApprovals = useCallback(
+    async (sessionId: string): Promise<void> => {
+      if (!stateRef.current.transcripts[sessionId]) return;
+      const startedAt = Date.now() - 2000;
+      let result: ApprovalListResult;
+      try {
+        result = await rpc<ApprovalListResult>("approval.list", { session_id: sessionId });
+      } catch (error) {
+        if (!isUnauthorized(error)) console.warn("approval.list failed", error);
+        return;
+      }
+      const transcript = stateRef.current.transcripts[sessionId];
+      const events = transcript?.events ?? [];
+      const existing = transcript?.pendingApprovals ?? [];
+      const out: PendingApproval[] = [];
+      for (const row of result.approvals ?? []) {
+        if (row.session_id && row.session_id !== sessionId) continue;
+        const base = existing.find((item) => item.approval_id === row.approval_id);
+        if (row.kind === "patch") {
+          let proposed: Record<string, any> | undefined;
+          for (let index = events.length - 1; index >= 0; index--) {
+            const event = events[index];
+            const payload = event.payload as Record<string, any>;
+            if (
+              event.kind === "patch_proposed" &&
+              payload.patch_id === row.approval_id
+            ) {
+              proposed = payload;
+              break;
+            }
+          }
+          out.push({
+            ...(base ?? {}),
+            approval_id: row.approval_id,
+            kind: "patch",
+            patch_id: row.approval_id,
+            tool: row.tool || proposed?.tool || base?.tool || "",
+            summary: proposed?.summary ?? row.summary ?? base?.summary ?? "",
+            path: proposed?.path ?? base?.path,
+            diff: proposed?.diff ?? base?.diff,
+            hunks: proposed?.hunks ?? base?.hunks,
+            session_id: sessionId,
+            session_name: row.session_name,
+            created_ms: row.created_ms ?? base?.created_ms,
+          });
+        } else {
+          const reqEvent = events.find(
+            (event) =>
+              event.kind === "approval_required" &&
+              (event.payload as Record<string, any>).approval_id === row.approval_id,
+          )?.payload as Record<string, any> | undefined;
+          out.push({
+            ...(reqEvent ?? {}),
+            ...(base ?? {}),
+            approval_id: row.approval_id,
+            kind: "tool",
+            tool: row.tool || base?.tool || reqEvent?.tool || "",
+            summary: row.summary || base?.summary || reqEvent?.summary || "",
+            session_id: sessionId,
+            session_name: row.session_name,
+            agent_name: base?.agent_name ?? reqEvent?.agent_name ?? row.agent_name,
+            created_ms: row.created_ms ?? base?.created_ms ?? reqEvent?.created_ms,
+          } as PendingApproval);
+        }
+      }
+      const ids = new Set(out.map((item) => item.approval_id));
+      for (const recent of existing) {
+        if (!ids.has(recent.approval_id) && (recent.created_ms ?? 0) >= startedAt) {
+          out.push(recent);
+        }
+      }
+      out.sort((a, b) => (a.created_ms ?? 0) - (b.created_ms ?? 0));
+      dispatch({ type: "approvals/set", sessionId, approvals: out });
+    },
+    [rpc],
+  );
+
+  const ensureTranscript = useCallback(
+    async (sessionId: string): Promise<void> => {
+      const current = stateRef.current.transcripts[sessionId];
+      if (current?.loaded || current?.loading) return;
+      dispatch({ type: "transcript/loading", sessionId, loading: true });
+      try {
+        const attach = await rpc<AttachResult>("session.attach", {
+          session_id: sessionId,
+          tail: 400,
+        });
+        dispatch({ type: "session/upsert", session: attach.session });
+        dispatch({
+          type: "transcript/attach",
+          sessionId,
+          session: attach.session,
+          events: attach.events ?? [],
+          hasMore: Boolean(attach.has_more),
+          queued: attach.queued ?? [],
+          goal: attach.goal ?? null,
+        });
+        await refreshApprovals(sessionId);
+      } catch (error) {
+        if (isUnauthorized(error)) return;
+        dispatch({
+          type: "transcript/loading",
+          sessionId,
+          loading: false,
+          error: errorMessage(error),
+        });
+        notifyError(error, "load transcript");
+      }
+    },
+    [notifyError, refreshApprovals, rpc],
+  );
+
+  const reloadTranscript = useCallback(
+    async (sessionId: string): Promise<void> => {
+      dispatch({ type: "session/reset", sessionId });
+      dispatch({ type: "transcript/loading", sessionId, loading: true });
+      // Let the reset land before the fresh attach merges into an empty set.
+      await Promise.resolve();
+      try {
+        const attach = await rpc<AttachResult>("session.attach", {
+          session_id: sessionId,
+          tail: 400,
+        });
+        dispatch({ type: "session/upsert", session: attach.session });
+        dispatch({
+          type: "transcript/attach",
+          sessionId,
+          session: attach.session,
+          events: attach.events ?? [],
+          hasMore: Boolean(attach.has_more),
+          queued: attach.queued ?? [],
+          goal: attach.goal ?? null,
+        });
+        await refreshApprovals(sessionId);
+      } catch (error) {
+        if (!isUnauthorized(error)) {
+          dispatch({ type: "transcript/loading", sessionId, loading: false, error: errorMessage(error) });
+          notifyError(error, "reload transcript");
+        }
+      }
+    },
+    [notifyError, refreshApprovals, rpc],
+  );
+
+  const loadOlder = useCallback(
+    async (sessionId: string): Promise<void> => {
+      const transcript = stateRef.current.transcripts[sessionId];
+      if (!transcript || transcript.loading || transcript.events.length === 0) return;
+      const oldest = transcript.events[0].seq;
+      dispatch({ type: "transcript/loading", sessionId, loading: true });
+      try {
+        const page = await rpc<{
+          events: typeof transcript.events;
+          has_more?: boolean;
+        }>("session.events", {
+          session_id: sessionId,
+          before_seq: oldest,
+          limit: 200,
+        });
+        dispatch({
+          type: "transcript/attach",
+          sessionId,
+          session: transcript.session,
+          events: page.events ?? [],
+          hasMore: Boolean(page.has_more),
+          queued: transcript.queued,
+          goal: transcript.goal,
+          older: true,
+        });
+      } catch (error) {
+        dispatch({ type: "transcript/loading", sessionId, loading: false });
+        notifyError(error, "load older events");
+      }
+    },
+    [notifyError, rpc],
+  );
+
+  const openSession = useCallback(
+    async (sessionId: string, options: { focus?: boolean } = {}): Promise<void> => {
+      const session = stateRef.current.sessions.find((item) => item.id === sessionId);
+      if (!session) return;
+      const key = workspaceKeyForSession(session, stateRef.current.projects);
+      const existing = stateRef.current.workspaces[key];
+      let base: WorkspaceState | SharedWorkspace | null = null;
+      if (!existing?.loaded) {
+        base = await loadWorkspaceInternal(key, {
+          preferredSession: sessionId,
+          sessionsList: stateRef.current.sessions,
+        });
+      } else if (!existing.dirty) {
+        // Refresh from disk so changes made by the TUI are picked up when the
+        // workspace is focused again.
+        try {
+          const raw = await rpc<SharedWorkspace>("workspace.get", { cwd: key });
+          const validIds = new Set(stateRef.current.sessions.map((item) => item.id));
+          const valid = (raw.sessions ?? []).filter((id) => validIds.has(id));
+          let focused = raw.focused && valid.includes(raw.focused) ? raw.focused : null;
+          if (!focused && valid.length > 0) focused = valid[0];
+          const loaded = { sessions: valid, focused, layout: raw.layout ?? null };
+          dispatch({ type: "workspace/load", cwd: key, workspace: loaded });
+          base = loaded;
+          if (
+            valid.length !== (raw.sessions ?? []).length ||
+            focused !== (raw.focused ?? null)
+          ) {
+            dispatch({
+              type: "workspace/update",
+              cwd: key,
+              patch: { sessions: valid, focused, layout: loaded.layout, dirty: true },
+            });
+          }
+        } catch {
+          base = existing;
+        }
+      } else {
+        base = existing;
+      }
+      const sessions = base?.sessions ?? [];
+      const patch = sessions.includes(sessionId)
+        ? { focused: sessionId }
+        : { sessions: [...sessions, sessionId], focused: sessionId };
+      dispatch({ type: "workspace/update", cwd: key, patch });
+      dispatch({ type: "cwd/set", cwd: key });
+      if (narrowRef.current) {
+        dispatch({ type: "ui/patch", patch: { railOpen: false } });
+      }
+      void ensureTranscript(sessionId);
+    },
+    [ensureTranscript, loadWorkspaceInternal, rpc],
+  );
+
+  const createSession = useCallback(
+    async (params: CreateSessionParams): Promise<Session | null> => {
+      let result: SessionResult;
+      try {
+        result = await rpc<SessionResult>("session.create", params);
+      } catch (error) {
+        notifyError(error, "create session");
+        return null;
+      }
+      const session = result.session;
+      dispatch({ type: "session/upsert", session });
+      const listed = await refreshSessionsInternal();
+      const projects = listed?.projects ?? stateRef.current.projects;
+      const key = workspaceKeyForSession(session, projects);
+      let base: WorkspaceState | SharedWorkspace | null = stateRef.current.workspaces[key] ?? null;
+      if (!base || !("loaded" in base) || !base.loaded) {
+        base = await loadWorkspaceInternal(key, {
+          preferredSession: session.id,
+          sessionsList: listed?.sessions ?? [...stateRef.current.sessions, session],
+        });
+      }
+      const sessions = base.sessions ?? [];
+      const patch = sessions.includes(session.id)
+        ? { focused: session.id }
+        : { sessions: [...sessions, session.id], focused: session.id };
+      dispatch({ type: "workspace/update", cwd: key, patch });
+      dispatch({ type: "cwd/set", cwd: key });
+      if (narrowRef.current) {
+        dispatch({ type: "ui/patch", patch: { railOpen: false } });
+      }
+      void ensureTranscript(session.id);
+      return session;
+    },
+    [ensureTranscript, loadWorkspaceInternal, notifyError, refreshSessionsInternal, rpc],
+  );
+
+  const addPane = useCallback(
+    async (sessionId: string): Promise<void> => {
+      await openSession(sessionId, { focus: true });
+    },
+    [openSession],
+  );
+
+  const removePane = useCallback((sessionId: string): void => {
+    const current = stateRef.current;
+    const key = current.activeCwd;
+    const workspace = current.workspaces[key];
+    if (!workspace) return;
+    const sessions = workspace.sessions.filter((id) => id !== sessionId);
+    const focused =
+      workspace.focused === sessionId ? sessions[0] ?? null : workspace.focused;
+    dispatch({
+      type: "workspace/update",
+      cwd: key,
+      patch: { sessions, focused, dirty: true },
+    });
+    // Closing an untouched pane mirrors the TUI: discard the empty session so
+    // opening and closing a thread does not leave a row in the picker forever.
+    const transcript = current.transcripts[sessionId];
+    const untouched = !transcript || !transcript.events.some((event) => event.kind === "user_message");
+    if (untouched) {
+      void rpc<{ deleted: boolean }>("session.delete_if_empty", { session_id: sessionId })
+        .then((result) => {
+          if (result.deleted) {
+            dispatch({ type: "session/remove", sessionId });
+            void refreshSessionsInternal();
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [refreshSessionsInternal, rpc]);
+
+  const focusPane = useCallback((sessionId: string): void => {
+    const key = stateRef.current.activeCwd;
+    if (!key) return;
+    const workspace = stateRef.current.workspaces[key];
+    if (!workspace?.sessions.includes(sessionId)) return;
+    if (workspace.focused === sessionId) return;
+    dispatch({ type: "workspace/update", cwd: key, patch: { focused: sessionId } });
+    void ensureTranscript(sessionId);
+  }, [ensureTranscript]);
+
+  const rotatePane = useCallback((direction: 1 | -1): void => {
+    const current = stateRef.current;
+    const key = current.activeCwd;
+    const workspace = current.workspaces[key];
+    if (!workspace || workspace.sessions.length < 2 || !workspace.focused) return;
+    const index = workspace.sessions.indexOf(workspace.focused);
+    if (index < 0) return;
+    const target = (index + direction + workspace.sessions.length) % workspace.sessions.length;
+    const sessions = [...workspace.sessions];
+    [sessions[index], sessions[target]] = [sessions[target], sessions[index]];
+    dispatch({
+      type: "workspace/update",
+      cwd: key,
+      patch: { sessions, focused: workspace.focused, dirty: true },
+    });
+  }, []);
+
+  const setLayout = useCallback((layout: string): void => {
+    const key = stateRef.current.activeCwd;
+    if (!key) {
+      prefsApi.setDefaultLayout(layout);
+      return;
+    }
+    dispatch({
+      type: "workspace/update",
+      cwd: key,
+      patch: { layout, dirty: true },
+    });
+  }, [prefsApi]);
+
+  const cycleLayout = useCallback((): void => {
+    const current = stateRef.current;
+    const key = current.activeCwd;
+    const workspace = current.workspaces[key];
+    const config = current.config;
+    const enabled =
+      config?.layouts.enabled && config.layouts.enabled.length > 0
+        ? config.layouts.enabled
+        : [...DEFAULT_LAYOUTS];
+    const resolved = resolveLayout(
+      workspace?.layout ?? prefRef.current.defaultLayout,
+      enabled,
+      config?.layouts.default ?? enabled[0],
+    );
+    const index = enabled.indexOf(resolved);
+    const next = enabled[(index + 1 + enabled.length) % enabled.length];
+    if (key) {
+      dispatch({ type: "workspace/update", cwd: key, patch: { layout: next, dirty: true } });
+    } else {
+      prefsApi.setDefaultLayout(next);
+    }
+  }, [prefsApi]);
+
+  const sendPrompt = useCallback(
+    async (sessionId: string, text: string, images: string[] = []): Promise<SubmitResult> => {
+      const result = await rpc<SubmitResult>("prompt.submit", {
+        session_id: sessionId,
+        text,
+        images,
+      });
+      if (result.session) dispatch({ type: "session/upsert", session: result.session });
+      if (result.queued) {
+        dispatch({ type: "transcript/queued", sessionId, text });
+      }
+      return result;
+    },
+    [rpc],
+  );
+
+  const cancelTurn = useCallback(
+    async (sessionId: string): Promise<void> => {
+      try {
+        const result = await rpc<{ cancelled: boolean }>("prompt.cancel", {
+          session_id: sessionId,
+        });
+        if (!result.cancelled) toast("info", "Nothing is running");
+      } catch (error) {
+        notifyError(error, "cancel turn");
+      }
+    },
+    [notifyError, rpc, toast],
+  );
+
+  const login = useCallback(async (password: string): Promise<void> => {
+    await webLogin(password);
+    dispatch({ type: "auth/set", auth: "authenticated" });
+  }, []);
+
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await webLogout();
+    } catch {
+      // A dead session still logs the UI out.
+    }
+    dispatch({ type: "auth/set", auth: "unauthenticated", version: stateRef.current.probeVersion });
+  }, []);
+
+  const openPanel = useCallback((panel: string, context: Record<string, unknown> = {}): void => {
+    dispatch({ type: "ui/panel", panel, context });
+  }, []);
+
+  const closePanel = useCallback((): void => {
+    dispatch({ type: "ui/panel", panel: null });
+  }, []);
+
+  const setStatus = useCallback((status: string): void => {
+    dispatch({ type: "status/set", status });
+  }, []);
+
+  const setError = useCallback((error: string | null): void => {
+    dispatch({ type: "error/set", error });
+  }, []);
+
+  const refreshCommands = useCallback(
+    async (sessionId?: string | null): Promise<void> => {
+      let custom = sessionId ? stateRef.current.customCommands : [];
+      let plugin = stateRef.current.pluginCommands;
+      try {
+        const listed = await rpc<PluginCommandList>("plugin.commands", {});
+        plugin = listed.commands ?? [];
+      } catch (error) {
+        if (isUnauthorized(error)) return;
+      }
+      if (sessionId) {
+        try {
+          const listed = await rpc<CustomCommandList>("commands.list", { session_id: sessionId });
+          custom = listed.commands ?? [];
+        } catch (error) {
+          if (isUnauthorized(error)) return;
+        }
+      }
+      dispatch({ type: "commands/set", custom, plugin });
+    },
+    [rpc],
+  );
+
+  const refreshPluginHealth = useCallback(async (): Promise<{
+    total: number;
+    failed: number;
+    degraded: number;
+  }> => {
+    let result: PluginListResult;
+    try {
+      result = await rpc<PluginListResult>("plugin.list", {});
+    } catch (error) {
+      if (!isUnauthorized(error)) console.warn("plugin.list failed", error);
+      return { total: 0, failed: 0, degraded: 0 };
+    }
+    const plugins = result.plugins ?? [];
+    const failed = plugins.filter((plugin) => plugin.state === "failed").length;
+    const degraded = plugins.filter((plugin) => plugin.state === "degraded").length;
+    if (failed + degraded > 0) {
+      dispatch({
+        type: "status/set",
+        status: `plugin health: ${failed + degraded}/${plugins.length} need attention (/plugins doctor)`,
+      });
+    }
+    return { total: plugins.length, failed, degraded };
+  }, [rpc]);
+
+  const openText = useCallback((context: Record<string, unknown>): void => {
+    dispatch({ type: "ui/panel", panel: "text", context, pluginPanel: null });
+  }, []);
+
+  const openPluginSurface = useCallback(
+    (
+      plugin: string,
+      id: string,
+      surface: string,
+      title: string,
+      context: Record<string, unknown> = {},
+    ): void => {
+      dispatch({
+        type: "ui/panel",
+        panel: "plugins",
+        context: { tab: "ui", plugin, id, surface, title, ...context },
+        pluginPanel: { plugin, id, surface, title },
+      });
+    },
+    [],
+  );
+
+  const uploadImage = useCallback(
+    async (file: File | Blob, name?: string): Promise<UploadedImage> => {
+      try {
+        return await uploadImageRequest(file, name);
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          dispatch({ type: "auth/set", auth: "unauthenticated" });
+        }
+        throw error;
+      }
+    },
+    [],
+  );
+
+  // Probe the login state once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const probe = await probeSession();
+        if (cancelled) return;
+        dispatch({
+          type: "auth/set",
+          auth: probe.authenticated ? "authenticated" : "unauthenticated",
+          version: probe.version,
+        });
+      } catch (error) {
+        if (cancelled) return;
+        dispatch({ type: "auth/set", auth: "unauthenticated" });
+        dispatch({
+          type: "toast/push",
+          kind: "error",
+          message: `Cannot reach eixd: ${errorMessage(error)}`,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Boot config and initial workspace after login.
+  const bootstrapping = useRef(false);
+  useEffect(() => {
+    if (state.auth !== "authenticated") {
+      bootstrapping.current = false;
+      return;
+    }
+    if (bootstrapping.current) return;
+    bootstrapping.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const config = await fetchWebConfig();
+        if (cancelled) return;
+        dispatch({ type: "config/set", config });
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          dispatch({ type: "auth/set", auth: "unauthenticated" });
+          return;
+        }
+        notifyError(error, "web config");
+      }
+      void refreshPluginHealth();
+      void refreshCommands(null);
+      const listed = await refreshSessionsInternal();
+      if (cancelled || !listed) return;
+      const recent = [...listed.sessions]
+        .filter((session) => !session.archived)
+        .sort((a, b) => b.updated_at - a.updated_at)[0];
+      if (recent) {
+        const key = workspaceKeyForSession(recent, listed.projects);
+        const loaded = await loadWorkspaceInternal(key, {
+          preferredSession: recent.id,
+          sessionsList: listed.sessions,
+        });
+        if (cancelled) return;
+        const sessions = loaded.sessions;
+        if (sessions.length === 0) {
+          // First visit: show the most recent session and let the debounced
+          // saver record the workspace for the TUI to share.
+          dispatch({
+            type: "workspace/update",
+            cwd: key,
+            patch: { sessions: [recent.id], focused: recent.id, dirty: true },
+          });
+        } else if (!loaded.focused) {
+          dispatch({
+            type: "workspace/update",
+            cwd: key,
+            patch: { focused: sessions[0], dirty: true },
+          });
+        }
+        for (const id of sessions.length === 0 ? [recent.id] : sessions) {
+          void ensureTranscript(id);
+        }
+      }
+    })().finally(() => {
+      bootstrapping.current = false;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    state.auth,
+    ensureTranscript,
+    loadWorkspaceInternal,
+    notifyError,
+    refreshCommands,
+    refreshPluginHealth,
+    refreshSessionsInternal,
+  ]);
+
+  // Keep custom and plugin commands in sync with the focused session.
+  const focusedSessionId = state.workspaces[state.activeCwd]?.focused ?? null;
+  useEffect(() => {
+    if (state.auth !== "authenticated") return;
+    void refreshCommands(focusedSessionId);
+  }, [state.auth, state.activeCwd, focusedSessionId, refreshCommands]);
+
+  // Persist workspace changes with a debounce whenever anything is dirty.
+  const saverRef = useRef<WorkspaceSaver | null>(null);
+  if (!saverRef.current) {
+    saverRef.current = new WorkspaceSaver({
+      save: (cwd, workspace) => api().rpc<SharedWorkspace>("workspace.set", { cwd, ...workspace }),
+      getState: () => stateRef.current,
+      dispatch,
+      delayMs: 450,
+      shouldRetry: (error) => !isUnauthorized(error),
+      onError: (error) => {
+        if (isUnauthorized(error)) {
+          dispatch({ type: "auth/set", auth: "unauthenticated" });
+          return;
+        }
+        notifyError(error, "save workspace");
+      },
+    });
+  }
+  useEffect(() => {
+    if (state.auth !== "authenticated") {
+      saverRef.current?.cancelAll();
+      return;
+    }
+    for (const [key, workspace] of Object.entries(state.workspaces)) {
+      if (workspace.loaded && workspace.dirty) saverRef.current?.schedule(key);
+    }
+  }, [state.workspaces, state.auth]);
+  useEffect(() => () => saverRef.current?.dispose(), []);
+
+  // Single SSE stream, always subscribed to all notifications so background
+  // sessions and approvals keep the rail live; gap fill on every open handles
+  // frames missed while reconnecting.
+  useEffect(() => {
+    if (state.auth !== "authenticated") return;
+    let stopped = false;
+    const abort = new AbortController();
+    let attempt = 0;
+    let openedBefore = false;
+
+    let syncing = false;
+    let syncQueued = false;
+    let syncQueuedRefresh = false;
+    const fillSession = async (sessionId: string) => {
+      const latest = stateRef.current.transcripts[sessionId];
+      if (!latest?.loaded) return;
+      const lastSeq = latest.events.length
+        ? latest.events[latest.events.length - 1].seq
+        : 0;
+      try {
+        const result = await rpc<AttachResult>("session.attach", {
+          session_id: sessionId,
+          since_seq: lastSeq,
+        });
+        const current = stateRef.current.transcripts[sessionId];
+        if (!current) return;
+        dispatch({
+          type: "transcript/attach",
+          sessionId,
+          session: result.session ?? current.session,
+          events: result.events ?? [],
+          hasMore: result.has_more ?? current.hasMore,
+          queued: result.queued ?? current.queued,
+          goal: result.goal ?? current.goal,
+          since: true,
+        });
+        await refreshApprovals(sessionId);
+      } catch (error) {
+        if (isUnauthorized(error)) throw error;
+      }
+    };
+    const syncGaps = async (refreshList: boolean) => {
+      if (syncing) {
+        syncQueued = true;
+        syncQueuedRefresh = syncQueuedRefresh || refreshList;
+        return;
+      }
+      syncing = true;
+      try {
+        if (refreshList) await refreshSessionsInternal();
+        const entries = Object.entries(stateRef.current.transcripts).filter(
+          ([, transcript]) => transcript.loaded,
+        );
+        // Fill gaps in parallel batches so a reconnect with many open panes
+        // finishes quickly without flooding the daemon with hundreds of calls.
+        for (let index = 0; index < entries.length; index += 4) {
+          const batch = entries.slice(index, index + 4);
+          await Promise.allSettled(batch.map(([sessionId]) => fillSession(sessionId)));
+        }
+      } finally {
+        syncing = false;
+        if (syncQueued) {
+          const refresh = syncQueuedRefresh;
+          syncQueued = false;
+          syncQueuedRefresh = false;
+          void syncGaps(refresh);
+        }
+      }
+    };
+
+    const handleNotification = (notification: Notification) => {
+      const sessionId = notificationSessionId(notification);
+      if (
+        sessionId &&
+        transcriptScoped(notification.method) &&
+        !stateRef.current.transcripts[sessionId]
+      ) {
+        return;
+      }
+      for (const action of actionsForNotification(notification)) {
+        dispatch(action);
+      }
+      if (sessionId) {
+        const p = notification.params as Record<string, any>;
+        if (
+          notification.method === "turn.completed" ||
+          notification.method === "tool.approval_required" ||
+          notification.method === "input.required" ||
+          notification.method === "patch.proposed" ||
+          notification.method === "patch.applied" ||
+          notification.method === "patch.rejected" ||
+          notification.method === "patch.conflict" ||
+          notification.method === "session.attention" ||
+          (notification.method === "session.updated" &&
+            (p.status === "awaiting_approval" ||
+              p.status === "awaiting_input" ||
+              p.status === "idle"))
+        ) {
+          void refreshApprovals(sessionId);
+        }
+        if (notification.method === "turn.completed" && p.error?.message) {
+          dispatch({
+            type: "toast/push",
+            kind: "error",
+            message: String(p.error.message),
+          });
+        }
+        if (notification.method === "stream.lagged" && sessionId) {
+          void fillSession(sessionId).catch(() => undefined);
+        }
+        if (notification.method === "session.deleted" || notification.method === "session.reset") {
+          // Nothing else to do; the reducer handles workspace cleanup.
+        }
+      }
+      if (notification.method === "config.reloaded") {
+        const params = notification.params as Record<string, any>;
+        const layers = Array.isArray(params.paths) ? params.paths.length : 0;
+        void (async () => {
+          try {
+            const config = await fetchWebConfig();
+            dispatch({ type: "config/set", config });
+          } catch (error) {
+            if (isUnauthorized(error)) return;
+          }
+          await refreshSessionsInternal();
+          const focused = stateRef.current.workspaces[stateRef.current.activeCwd]?.focused ?? null;
+          await refreshCommands(focused);
+          const status = `config reloaded (${layers} layer(s))`;
+          dispatch({ type: "status/set", status });
+          dispatch({ type: "toast/push", kind: "success", message: status });
+          await refreshPluginHealth();
+        })().catch(() => undefined);
+      }
+    };
+
+    const run = async () => {
+      while (!stopped) {
+        dispatch({
+          type: "connection/set",
+          connection: openedBefore ? "reconnecting" : "connecting",
+        });
+        let sawOpen = false;
+        try {
+          for await (const notification of api().events({ all: true, signal: abort.signal })) {
+            if (stopped) break;
+            if (!sawOpen) {
+              sawOpen = true;
+              attempt = 0;
+              dispatch({ type: "connection/set", connection: "open" });
+              dispatch({ type: "eventStream/opened" });
+              const wasReconnect = openedBefore;
+              openedBefore = true;
+              void syncGaps(wasReconnect);
+            }
+            handleNotification(notification);
+          }
+        } catch (error) {
+          if (stopped || abort.signal.aborted) break;
+          if (isUnauthorized(error)) {
+            dispatch({ type: "auth/set", auth: "unauthenticated" });
+            break;
+          }
+        }
+        if (stopped) break;
+        dispatch({ type: "connection/set", connection: "reconnecting" });
+        attempt += 1;
+        const delay = Math.min(10000, 500 * 2 ** Math.min(attempt, 5));
+        await sleep(delay, abort.signal);
+      }
+    };
+    void run();
+    return () => {
+      stopped = true;
+      abort.abort();
+      dispatch({ type: "connection/set", connection: "closed" });
+    };
+  }, [
+    state.auth,
+    notifyError,
+    refreshApprovals,
+    refreshCommands,
+    refreshPluginHealth,
+    refreshSessionsInternal,
+    rpc,
+  ]);
+
+  const value = useMemo<RuntimeValue>(
+    () => ({
+      state,
+      dispatch,
+      prefs: prefsApi.prefs,
+      setTheme: prefsApi.setTheme,
+      setFontSize: prefsApi.setFontSize,
+      setDefaultLayout: prefsApi.setDefaultLayout,
+      setMath: prefsApi.setMath,
+      rpc,
+      call,
+      notifyError,
+      toast,
+      login,
+      logout,
+      refreshSessions,
+      refreshApprovals,
+      ensureTranscript,
+      reloadTranscript,
+      loadOlder,
+      openSession,
+      createSession,
+      addPane,
+      removePane,
+      focusPane,
+      rotatePane,
+      setLayout,
+      cycleLayout,
+      sendPrompt,
+      cancelTurn,
+      uploadImage,
+      openPanel,
+      closePanel,
+      setStatus,
+      setError,
+      refreshCommands,
+      refreshPluginHealth,
+      openText,
+      openPluginSurface,
+    }),
+    [
+      state,
+      prefsApi.prefs,
+      prefsApi.setTheme,
+      prefsApi.setFontSize,
+      prefsApi.setDefaultLayout,
+      prefsApi.setMath,
+      rpc,
+      call,
+      notifyError,
+      toast,
+      login,
+      logout,
+      refreshSessions,
+      refreshApprovals,
+      ensureTranscript,
+      reloadTranscript,
+      loadOlder,
+      openSession,
+      createSession,
+      addPane,
+      removePane,
+      focusPane,
+      rotatePane,
+      setLayout,
+      cycleLayout,
+      sendPrompt,
+      cancelTurn,
+      uploadImage,
+      openPanel,
+      closePanel,
+      setStatus,
+      setError,
+      refreshCommands,
+      refreshPluginHealth,
+      openText,
+      openPluginSurface,
+    ],
+  );
+
+  return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
+}

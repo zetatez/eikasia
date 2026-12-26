@@ -11,6 +11,7 @@
 /dist/
 clients/ts/dist/
 node_modules/
+/web/dist/
 
 # Python
 __pycache__/

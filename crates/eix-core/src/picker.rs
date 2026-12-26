@@ -8,8 +8,8 @@
 //!
 //! Providers today: `files` (workspace paths), `images` (workspace images),
 //! `grep` (workspace file contents as `path:line` rows), `git` (worktrees +
-//! branches), `worktrees` and `branches` (git), and `context` (the session's
-//! ledger).
+//! branches), `worktrees` and `branches` (git), `skills` and `commands`
+//! (workspace-discovered Markdown extensions).
 //! Frontends may also synthesize rows locally (the TUI command palette), so
 //! nothing here assumes the daemon sent every item.
 
@@ -29,19 +29,25 @@ pub const KIND_GIT: &str = "git";
 pub const KIND_GREP: &str = "grep";
 /// Provider name for workspace image files (`png`, `jpg`, ...).
 pub const KIND_IMAGES: &str = "images";
+/// Provider name for workspace skills.
+pub const KIND_SKILLS: &str = "skills";
+/// Provider name for user-defined prompt commands.
+pub const KIND_COMMANDS: &str = "commands";
 /// Preview provider name for a session's recent conversation.
 pub const KIND_SESSION_PREVIEW: &str = "sessions";
 /// Preview provider name for the files a `/rewind` checkpoint would put back.
 pub const KIND_REWIND_PREVIEW: &str = "rewind";
 
 /// Every provider the daemon answers for `picker.query`.
-pub const DATA_KINDS: [&str; 6] = [
+pub const DATA_KINDS: [&str; 8] = [
     KIND_FILES,
     KIND_WORKTREES,
     KIND_BRANCHES,
     KIND_GIT,
     KIND_GREP,
     KIND_IMAGES,
+    KIND_SKILLS,
+    KIND_COMMANDS,
 ];
 
 /// True when `kind` is a daemon-backed provider.

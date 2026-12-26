@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context};
 use eix_core::{
     Config, Event, EventKind, PickerItem, PickerPreviewResult, PickerResult, KIND_BRANCHES,
-    KIND_FILES, KIND_GIT, KIND_GREP, KIND_IMAGES, KIND_REWIND_PREVIEW, KIND_SESSION_PREVIEW,
-    KIND_WORKTREES,
+    KIND_COMMANDS, KIND_FILES, KIND_GIT, KIND_GREP, KIND_IMAGES, KIND_REWIND_PREVIEW,
+    KIND_SESSION_PREVIEW, KIND_SKILLS, KIND_WORKTREES,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
@@ -220,6 +220,80 @@ pub async fn images(cwd: &Path, query: Option<&str>, limit: Option<u32>) -> Pick
         .unwrap_or_default();
     PickerResult {
         kind: KIND_IMAGES.to_string(),
+        items,
+    }
+}
+
+/// List the workspace skills with their description and body preview.
+pub async fn skills(
+    cwd: &Path,
+    compat: &eix_core::CompatConfig,
+    query: Option<&str>,
+    limit: Option<u32>,
+) -> PickerResult {
+    let root = cwd.to_path_buf();
+    let compat = compat.clone();
+    let needle = lower(query);
+    let limit = clamp_rows(limit);
+    let items = tokio::task::spawn_blocking(move || {
+        eix_core::load_skills(&root, &compat)
+            .into_iter()
+            .filter(|skill| {
+                needle.as_deref().is_none_or(|needle| {
+                    skill.name.to_lowercase().contains(needle)
+                        || skill.description.to_lowercase().contains(needle)
+                })
+            })
+            .take(limit)
+            .map(|skill| {
+                PickerItem::new(skill.name.clone())
+                    .with_label(skill.name)
+                    .with_detail(skill.description)
+                    .with_preview(skill.body)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    PickerResult {
+        kind: KIND_SKILLS.to_string(),
+        items,
+    }
+}
+
+/// List user-defined prompt commands from the workspace and config dirs.
+pub async fn commands(
+    cwd: &Path,
+    compat: &eix_core::CompatConfig,
+    query: Option<&str>,
+    limit: Option<u32>,
+) -> PickerResult {
+    let root = cwd.to_path_buf();
+    let compat = compat.clone();
+    let needle = lower(query);
+    let limit = clamp_rows(limit);
+    let items = tokio::task::spawn_blocking(move || {
+        eix_core::load_commands(&root, &compat)
+            .into_iter()
+            .filter(|command| {
+                needle.as_deref().is_none_or(|needle| {
+                    command.name.to_lowercase().contains(needle)
+                        || command.description.to_lowercase().contains(needle)
+                })
+            })
+            .take(limit)
+            .map(|command| {
+                PickerItem::new(command.name.clone())
+                    .with_label(command.name)
+                    .with_detail(command.description)
+                    .with_preview(command.template)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    PickerResult {
+        kind: KIND_COMMANDS.to_string(),
         items,
     }
 }

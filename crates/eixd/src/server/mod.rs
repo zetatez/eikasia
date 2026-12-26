@@ -1189,6 +1189,7 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
         self_config_write: AtomicBool::new(false),
         pairing: std::sync::Mutex::new(HashMap::new()),
         pairing_failures: std::sync::Mutex::new(PairingFailures::default()),
+        web_login_failures: std::sync::Mutex::new(web::WebLoginFailures::default()),
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
     });
@@ -1404,6 +1405,23 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
             .unwrap_or_default();
         if token.trim().is_empty() {
             bail!("server.http is configured but server.token is empty");
+        }
+        // The static shell is served from disk rather than embedded in the
+        // binary. Fail at startup instead of answering every page with a 404.
+        let web_dir = daemon.web_dir_path();
+        if let Some(dir) = web_dir.as_deref() {
+            let index = dir.join("index.html");
+            if !index.is_file() {
+                bail!(
+                    "server.web_dir {} does not contain index.html; build the web client or fix the path",
+                    dir.display()
+                );
+            }
+            crate::log_info!("  web    {} (independent password)", dir.display());
+        } else if daemon.config.load().web_password_value().is_some() {
+            crate::log_info!(
+                "  web    disabled static shell (server.web_dir unset); API cookie auth is available"
+            );
         }
         let listener = TcpListener::bind(&addr)
             .await
@@ -2101,6 +2119,9 @@ pub(crate) struct Daemon {
     pairing: std::sync::Mutex<HashMap<String, PairingCode>>,
     /// Failed redemptions in the current window, so guessing stays expensive.
     pairing_failures: std::sync::Mutex<PairingFailures>,
+    /// Failed browser logins share one global fixed window; there is no
+    /// trustworthy client IP behind a reverse proxy to key a per-peer limit on.
+    web_login_failures: std::sync::Mutex<web::WebLoginFailures>,
     /// Browser login sessions for active shares, keyed by the SHA-256 of the
     /// cookie token. In-memory: restarting the daemon forces guests to log in
     /// again, while the share password stays valid.
@@ -5298,6 +5319,16 @@ enum Transport {
 pub(crate) enum Origin {
     Local,
     Remote,
+    /// A browser logged in with the dedicated web password. It is an owner
+    /// credential: shell access, pairing/share management, `full` mode and
+    /// unrestricted directories behave like the local Unix socket.
+    Web,
+}
+
+impl Origin {
+    pub(crate) fn is_owner(self) -> bool {
+        matches!(self, Self::Local | Self::Web)
+    }
 }
 
 impl Transport {
@@ -5321,12 +5352,14 @@ mod tooling;
 mod transport;
 mod turns;
 mod util;
+mod web;
 
 use helpers::*;
 use prompts::*;
 use util::*;
 
 pub(crate) use util::{required_scope, RpcError};
+pub(crate) use web::WEB_SESSION_COOKIE;
 
 /// Build a daemon with the same field wiring as [`run`], but without starting
 /// the background loops (`integration_loop`, `schedule_loop`,
@@ -5440,6 +5473,7 @@ pub(crate) async fn test_daemon(config: Config) -> Result<Arc<Daemon>> {
         self_config_write: AtomicBool::new(false),
         pairing: std::sync::Mutex::new(HashMap::new()),
         pairing_failures: std::sync::Mutex::new(PairingFailures::default()),
+        web_login_failures: std::sync::Mutex::new(web::WebLoginFailures::default()),
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
     }))

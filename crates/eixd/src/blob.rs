@@ -242,6 +242,38 @@ pub fn is_valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Sniff a small set of raster formats from the bytes themselves. Prompt
+/// images and uploads never trust a filename or client-provided MIME.
+pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        match &bytes[8..12] {
+            b"avif" | b"avis" => Some("image/avif"),
+            b"heic" | b"heix" | b"mif1" | b"msf1" => Some("image/heic"),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// The subset of image formats accepted for prompt attachments.
+pub fn prompt_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    match sniff_image_mime(bytes)? {
+        mime @ ("image/png" | "image/jpeg" | "image/gif" | "image/webp") => Some(mime),
+        _ => None,
+    }
+}
+
 struct BlobFile {
     id: String,
     path: PathBuf,

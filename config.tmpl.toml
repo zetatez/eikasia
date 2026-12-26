@@ -21,6 +21,16 @@
 # http = "127.0.0.1:7421"
 # token = "{env:EIX_REMOTE_TOKEN}"
 # remote_full = false   # true lets an authenticated remote client use full mode
+#
+# Browser client (owner access). `web_password` is a separate owner credential:
+# it is never accepted as a bearer token, and `token` is never a fallback for
+# it. Anyone who knows this password has full control of the daemon, so use a
+# long random secret and TLS (`public_url = "https://..."`) for public access.
+# Requires `http`. `web_dir` accepts `~`, absolute paths, or paths relative to
+# this config file; `make install` copies the built client to
+# ~/.local/share/eix/web, while a checkout can point at "web/dist".
+# web_password = "{env:EIX_WEB_PASSWORD}"
+# web_dir = "~/.local/share/eix/web"
 
 # --- Providers --------------------------------------------------------------
 # The table key is the model prefix. Exactly one provider sets default = true.

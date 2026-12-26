@@ -714,12 +714,34 @@ as soon as either address is set.
 tcp = "127.0.0.1:7420"
 http = "127.0.0.1:7421"
 token = "$EIX_TCP_TOKEN"
+web_password = "{env:EIX_WEB_PASSWORD}"   # separate browser owner password
+web_dir = "~/.local/share/eix/web"        # built web client; or "web/dist"
 public_url = "https://eix.example.com"
 ```
 
-`public_url` is optional and only used by `/share`: it is the base URL guests should open, for
-example a TLS reverse proxy in front of the HTTP listener. Without it, links reuse `http` and warn
-when the address is loopback or a wildcard bind. `/share` requires `http` to be set.
+`public_url` is optional and used by `/share` and the browser client: it is the base URL guests
+should open, for example a TLS reverse proxy in front of the HTTP listener. Without it, share links
+reuse `http` and warn when the address is loopback or a wildcard bind. `/share` requires `http` to
+be set. When `public_url` starts with `https://`, the web login cookie is marked `Secure`.
+
+`web_password` enables the browser client (see [Web client](./DESIGN-web.md)). It is a separate
+owner credential, independent of `token`: the web password is never accepted as a bearer token,
+and `token` is never accepted as a web password or fallback. Setting `web_password` or `web_dir`
+requires `server.http`, and setting `web_dir` requires `web_password`. A project layer cannot set
+any `server.*` field. `EIX_WEB_PASSWORD` and `EIX_WEB_DIR` override the file values.
+
+`web_dir` points to the built client (`index.html` plus assets). An absolute path is used as-is,
+`~/` expands to the home directory, and a relative path is resolved against the config file that
+supplied it, not the daemon's working directory. `make web` builds `web/dist`; `make install`
+installs the built client to `$PREFIX/share/eix/web` (by default `~/.local/share/eix/web`), and
+Linux packages install it to `/usr/share/eix/web`. If `web_dir` is configured but missing or does
+not contain `index.html`, `eixd` refuses to start while serving the HTTP listener.
+
+> **Security:** signing in to the web client grants owner access equal to the local TUI: it can
+> read every session, approve tool calls, run shell commands, manage shares/pairing, and use full
+> mode. Only enable it on a trusted network or behind HTTPS (set `public_url` accordingly), and
+> use a long random password. Prefer loopback plus an SSH tunnel or a reverse proxy; do not expose
+> the HTTP listener directly to the internet. The daemon does not terminate TLS itself.
 
 `remote_full` is `false` unless set. A shared token proves a caller may talk to the daemon; it does
 not decide whether `full` — external writes and unsandboxed commands — is reachable from another

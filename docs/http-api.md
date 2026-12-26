@@ -38,8 +38,14 @@ The equivalent environment variables are `EIX_TCP` and `EIX_TCP_TOKEN`.
 | `POST` | `/pair`                           | no (exchanges a one-time code for a token) | Pairing                                                           |
 | `GET`  | `/stats`                          | yes                                        | Aggregate statistics                                              |
 | `GET`  | `/events`                         | yes                                        | SSE event stream                                                  |
-| `POST` | `/rpc`                            | yes                                        | Every JSON-RPC call                                               |
+| `POST` | `/rpc`                            | yes (bearer or web cookie + CSRF)           | Every JSON-RPC call                                               |
 | `POST` | `/asr/<utterance>/pcm`            | yes                                        | Speech chunk upload, see [Voice input](./voice.md)                |
+| `GET`  | `/web/session`                    | no                                         | `{web, authenticated, version, csrf}` for the SPA login gate      |
+| `POST` | `/web/login`                      | no (JSON password)                          | Exchange the web password for an HttpOnly session cookie          |
+| `POST` | `/web/logout`                     | web cookie + CSRF                          | Revoke the cookie session and clear the cookie                    |
+| `GET`  | `/web/config`                     | yes                                        | Web client feature config (layouts, image limits)                 |
+| `POST` | `/web/uploads`                    | web cookie + CSRF                          | Upload an image blob for a prompt attachment                      |
+| `GET`  | `/*` (static)                     | no                                         | Built SPA from `server.web_dir`, with SPA fallback                |
 | `GET`  | `/share/<share>`                  | no                                         | Share login and chat page                                         |
 | `POST` | `/share/<share>/login`            | no (password)                              | Exchange the share password for a cookie                          |
 | `GET`  | `/share/<share>/api/session`      | share cookie                               | Session name, status and mode                                     |
@@ -48,6 +54,9 @@ The equivalent environment variables are `EIX_TCP` and `EIX_TCP_TOKEN`.
 | `GET`  | `/share/<share>/api/image/<blob>` | share cookie                               | Image attached to a shared message                                |
 
 Two headers authenticate a request: `Authorization: Bearer <token>` or `X-Eix-Token`.
+Protected routes also accept a browser owner session cookie (`eix_web_session`) issued by
+`POST /web/login`; cookie-authenticated mutations additionally require `X-Eix-Web: 1` and a
+same-origin `Origin`/`Host` (see [Browser web client](#8-browser-web-client)).
 
 `/pair` is the only write endpoint that is deliberately unauthenticated: the one-time pairing code
 is itself the credential, so a client does not need the token first. Its request body is read
@@ -314,3 +323,66 @@ For the TypeScript client, see `clients/ts/README.md`.
   projected conversation. Treat the URL and password as sensitive, use HTTPS (`public_url` starting
   with `https://` marks the cookie `Secure`), and revoke with `/share stop` when the conversation is
   over.
+
+## 8. Browser web client
+
+`eixd` can serve the React client from `web/` and expose a browser login without embedding the
+frontend into the binary. Configure `server.web_password` and `server.web_dir` (both require
+`server.http`; see [Configuration](./config.md#15-server-and-remote-access)). Build the client
+with `make web` (`web/dist`), then point `web_dir` at it. `make install` installs it to
+`$PREFIX/share/eix/web`; Linux packages use `/usr/share/eix/web`.
+
+### Authentication flow
+
+1. `POST /web/login` with `content-type: application/json` and `{"password":"..."}`. The web
+   password is a separate owner credential and is never accepted as a bearer token; `server.token`
+   is never a fallback. Failures are rate-limited globally (10 failures in 60 seconds → `429` with
+   `Retry-After`).
+2. On success the response sets `eix_web_session=<token>; Path=/; HttpOnly; SameSite=Lax;
+   Max-Age=2592000`, plus `Secure` when `public_url` starts with `https://`. Only the token's
+   SHA-256 hash is stored in SQLite, so sessions survive daemon restarts. The session slides up to
+   30 days; changing `web_password` revokes every existing cookie via its password fingerprint.
+3. The browser then calls `/rpc`, `/api/v1/*`, `/events`, `/stats`, and `/web/config` with the
+   cookie and no bearer token. A valid cookie is full owner access (`Origin::Web`): it may use
+   `shell.run`, pairing/share management, full mode regardless of `remote_full`, and workspaces
+   outside the daemon's default workspace. Bearer-token remote restrictions are unchanged.
+4. `POST /web/logout` revokes the current row and clears the cookie.
+
+### CSRF and origin rules
+
+Cookie-authenticated mutations (`POST /rpc`, `/api/v1/*`, `/web/logout`, `/web/uploads`, and any
+future write route) require:
+
+- `X-Eix-Web: 1` — missing → `403 {"error":"csrf_required"}`.
+- If `Origin` is present, its host must match the request's `Host` header or the host of
+  `server.public_url`; otherwise `403 {"error":"bad_origin"}`.
+- `Sec-Fetch-Site: cross-site` is rejected with the same code.
+
+`POST /web/login` requires JSON content type plus the same `Origin` check (it does not require
+`X-Eix-Web`, since no cookie exists yet). Bearer-token requests are not subject to CSRF checks.
+CORS remains `Access-Control-Allow-Origin: *` without credentialed CORS, so a cross-origin browser
+cannot ride the cookie. `GET` requests (SSE, blob reads) do not require `X-Eix-Web`.
+
+### Static files and reverse proxies
+
+Static assets are resolved under `web_dir` with path traversal and symlink escape rejected; API
+prefixes (`/rpc`, `/api/`, `/events`, `/web/`, `/share/`, etc.) stay JSON even if they do not
+exist. Unknown SPA paths fall back to `index.html`; hashed assets are immutable and `index.html`
+is not cached. Security headers (CSP, `nosniff`, frame denial) are sent on static responses.
+
+The frontend uses relative asset URLs and derives its API/SSE base from `document.baseURI`, so it
+works at `/` or behind a stripped subpath reverse proxy without rebuilding. Point `public_url` at
+the external URL; the proxy must disable buffering and use a long read timeout for `/events`.
+Caddy/nginx examples are in [`DESIGN-web.md`](./DESIGN-web.md#42-三种访问形态).
+
+### Uploads and web-only RPCs
+
+- `POST /web/uploads` (web cookie + CSRF) accepts an image body (`content-type` is the image MIME
+  type, optional `X-Eix-Filename`) up to the configured image limits and returns
+  `{blob, mime, bytes, name?}`. Submitting a prompt with `images: ["blob:<id>"]` is accepted for
+  local and web-origin sessions, and rejected for bearer `Origin::Remote` clients. Non-images are
+  `415`, oversized uploads `413`.
+- `fs.browse` lists directories/files for the new-session picker (`path`, `show_hidden`, `query`)
+  with hidden entries, git markers, truncation, and common `places`.
+- `workspace.get` / `workspace.set` read and write the same per-workspace pane/focus/layout state
+  as the TUI (`workspaces.json`), including legacy layout migration.

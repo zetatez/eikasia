@@ -1,0 +1,313 @@
+import { useEffect, useRef } from "react";
+import type { Session } from "../../clients/ts/src/index.ts";
+import { useCommandRunner, resolvedWorkspaceLayout } from "./commandRunner";
+import { CommandPalette } from "./components/CommandPalette";
+import { PanelHost } from "./components/PanelHost";
+import { ToastHost } from "./components/ToastHost";
+import { useMediaQuery, useVisualViewportHeight } from "./layout/hooks";
+import { PaneGrid } from "./panes/PaneGrid";
+import { SessionRail } from "./panes/SessionRail";
+import { WorkspaceBar } from "./panes/WorkspaceBar";
+import { useRuntime } from "./state/runtime";
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+function isButtonLike(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest("button, a, summary, [role='button'], [role='tab']"));
+}
+
+export function Workbench() {
+  useVisualViewportHeight();
+  const {
+    state,
+    dispatch,
+    cancelTurn,
+    focusPane,
+    rotatePane,
+    openPanel,
+    closePanel,
+  } = useRuntime();
+  const { runCommand, activeSession } = useCommandRunner();
+
+  const runCommandRef = useRef(runCommand);
+  runCommandRef.current = runCommand;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const activeRef = useRef(activeSession);
+  activeRef.current = activeSession;
+
+  const workspace = state.workspaces[state.activeCwd];
+  const openSessions = (workspace?.sessions ?? [])
+    .map((id) => state.sessions.find((session) => session.id === id))
+    .filter((session): session is Session => Boolean(session));
+  const focusedId =
+    workspace?.focused && openSessions.some((session) => session.id === workspace.focused)
+      ? workspace.focused
+      : openSessions[0]?.id ?? null;
+  const focusedSession = openSessions.find((session) => session.id === focusedId) ?? null;
+  const { layout } = resolvedWorkspaceLayout(state);
+  const narrow = useMediaQuery("(max-width: 959px)");
+  const railOpen = state.ui.railOpen;
+
+  useEffect(() => {
+    let pendingSpace = false;
+    let spaceTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearSpace = () => {
+      pendingSpace = false;
+      if (spaceTimer) clearTimeout(spaceTimer);
+      spaceTimer = undefined;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const current = stateRef.current;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key;
+      const lower = key.toLowerCase();
+
+      if (key === "Escape") {
+        if (current.ui.paletteOpen) {
+          event.preventDefault();
+          dispatch({ type: "ui/patch", patch: { paletteOpen: false } });
+        } else if (current.ui.panel) {
+          event.preventDefault();
+          closePanel();
+        } else if (current.ui.railOpen && (narrow || isTypingTarget(event.target))) {
+          event.preventDefault();
+          dispatch({ type: "ui/patch", patch: { railOpen: false } });
+        }
+        clearSpace();
+        return;
+      }
+
+      // While typing or inside modal panels/palette, leave plain keys alone
+      // except for the global shortcuts that the app promises.
+      if (current.ui.panel && !mod && key !== "F1") return;
+      if (current.ui.paletteOpen && !mod && key !== "F1") return;
+
+      if (key === "F1") {
+        event.preventDefault();
+        void runCommandRef.current("help");
+        return;
+      }
+
+      if (mod && !event.altKey) {
+        if (lower === "n") {
+          event.preventDefault();
+          void runCommandRef.current("new");
+          return;
+        }
+        if (lower === "p") {
+          event.preventDefault();
+          if (current.ui.panel) closePanel();
+          dispatch({ type: "ui/patch", patch: { paletteOpen: !current.ui.paletteOpen } });
+          return;
+        }
+        if (lower === "b") {
+          event.preventDefault();
+          if (event.shiftKey) {
+            dispatch({ type: "ui/patch", patch: { railOpen: !current.ui.railOpen } });
+          } else if (narrow) {
+            dispatch({ type: "ui/patch", patch: { railOpen: !current.ui.railOpen } });
+          } else if (!current.ui.railOpen) {
+            dispatch({ type: "ui/patch", patch: { railOpen: true, paletteOpen: false } });
+            setTimeout(() => window.dispatchEvent(new Event("eix:focus-rail")), 40);
+          } else {
+            window.dispatchEvent(new Event("eix:focus-rail"));
+          }
+          return;
+        }
+        if (lower === "/") {
+          event.preventDefault();
+          openPanel("models", { sessionId: activeRef.current?.id });
+          return;
+        }
+        if (lower === ".") {
+          event.preventDefault();
+          const session = activeRef.current;
+          if (session) void cancelTurn(session.id);
+          return;
+        }
+        if (lower === "i") {
+          event.preventDefault();
+          openPanel("details", { sessionId: activeRef.current?.id });
+          return;
+        }
+        if (lower === "f") {
+          event.preventDefault();
+          openPanel("search", { sessionId: activeRef.current?.id });
+          return;
+        }
+        if (key === "`" || event.code === "Backquote") {
+          event.preventDefault();
+          void runCommandRef.current("terminal");
+          return;
+        }
+        if (lower === ",") {
+          event.preventDefault();
+          openPanel("settings");
+          return;
+        }
+        return;
+      }
+
+      if (isTypingTarget(event.target)) {
+        clearSpace();
+        return;
+      }
+
+      if (event.altKey && !mod) {
+        if (/^[1-9]$/.test(key)) {
+          const ws = current.workspaces[current.activeCwd];
+          const target = ws?.sessions[Number(key) - 1];
+          if (target) {
+            event.preventDefault();
+            focusPane(target);
+          }
+          return;
+        }
+        if (key === "ArrowLeft") {
+          event.preventDefault();
+          rotatePane(-1);
+          return;
+        }
+        if (key === "ArrowRight") {
+          event.preventDefault();
+          rotatePane(1);
+          return;
+        }
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      if (pendingSpace) {
+        event.preventDefault();
+        clearSpace();
+        if (lower === "l") void runCommandRef.current("cycle-layout");
+        else if (lower === "n") void runCommandRef.current("new");
+        else if (lower === "p") {
+          dispatch({ type: "ui/patch", patch: { paletteOpen: !stateRef.current.ui.paletteOpen } });
+        } else if (lower === "t") void runCommandRef.current("terminal");
+        else if (lower === "?") void runCommandRef.current("help");
+        return;
+      }
+
+      if (key === " " && !isButtonLike(event.target)) {
+        pendingSpace = true;
+        spaceTimer = setTimeout(() => {
+          pendingSpace = false;
+        }, 1200);
+        return;
+      }
+
+      if (key === "?") {
+        event.preventDefault();
+        void runCommandRef.current("help");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      clearSpace();
+    };
+  }, [cancelTurn, closePanel, dispatch, focusPane, openPanel, rotatePane, narrow]);
+
+  return (
+    <div className={`app-shell ${railOpen ? "rail-open" : "rail-closed"}`}>
+      <SessionRail />
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-button rail-toggle"
+              aria-label={railOpen ? "Hide sidebar" : "Show sidebar"}
+              title="Toggle sidebar (Ctrl+B)"
+              onClick={() => dispatch({ type: "ui/patch", patch: { railOpen: !railOpen } })}
+            >
+              ☰
+            </button>
+            <div className="topbar-title">
+              <span className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`} aria-hidden="true" />
+              <span className="topbar-title-text">{focusedSession ? focusedSession.name : "eix workbench"}</span>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="ghost tiny-button optional"
+              title="Context ledger (/context)"
+              onClick={() => openPanel("context", { sessionId: focusedSession?.id })}
+            >
+              Context
+            </button>
+            <button
+              type="button"
+              className="ghost tiny-button optional"
+              title="Workspace diff (/diff)"
+              onClick={() => openPanel("diff", { sessionId: focusedSession?.id })}
+            >
+              Diff
+            </button>
+            <button
+              type="button"
+              className="ghost tiny-button"
+              title="Terminal panel (Ctrl+`)"
+              onClick={() => void runCommand("terminal")}
+            >
+              <span className="mono" aria-hidden="true">&gt;_</span> Terminal
+            </button>
+            <button
+              type="button"
+              className="primary tiny-button palette-button"
+              title="Command palette (Ctrl+P)"
+              onClick={() => dispatch({ type: "ui/patch", patch: { paletteOpen: true } })}
+            >
+              ⌘ Commands
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="Help (F1)"
+              aria-label="Help"
+              onClick={() => openPanel("help")}
+            >
+              ?
+            </button>
+          </div>
+        </header>
+
+        {state.connection === "reconnecting" || state.connection === "connecting" ? (
+          <div className="connection-banner" role="status">
+            <span className="spinner tiny" aria-hidden="true" />
+            {state.connection === "connecting" ? "Connecting to eixd…" : "Connection lost — reconnecting and filling missed events…"}
+          </div>
+        ) : null}
+
+        {state.activeCwd ? (
+          <WorkspaceBar sessions={openSessions} focused={focusedSession} />
+        ) : null}
+
+        <main className="workspace-main">
+          <PaneGrid
+            sessions={openSessions}
+            focusedId={focusedId}
+            layout={layout}
+            onFocus={(id) => focusPane(id)}
+            onNew={() => void runCommand("new")}
+            onBrowse={() => openPanel("browse", { purpose: "new" })}
+          />
+        </main>
+      </div>
+      <PanelHost />
+      <CommandPalette />
+      <ToastHost />
+    </div>
+  );
+}

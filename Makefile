@@ -1,6 +1,7 @@
 # eix workspace shortcuts. `make` lists targets plus host details.
 #
 #   make build            debug build
+#   make web              build the browser client into web/dist
 #   make release          release build + native package for this distro
 #   make dist             every package format this host can build
 #   make dist-glibc       build in a glibc-old container, then package
@@ -32,6 +33,8 @@ BINDIR ?= $(PREFIX)/bin
 DESTDIR ?=
 ARGS ?=
 DIST_DIR ?= dist
+WEB_DIR ?= web
+WEB_DIST = $(WEB_DIR)/dist
 STAGE_DIR = $(DIST_DIR)/stage
 RPM_BUILDDIR = $(abspath $(DIST_DIR))/rpm
 MAKEPKG_BUILDDIR = $(abspath $(DIST_DIR))/makepkg
@@ -136,7 +139,7 @@ unstage = rm -rf '$(1)'; rmdir '$(STAGE_DIR)' 2>/dev/null || true
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build build-install build-release build-glibc test run \
+.PHONY: help build build-install build-release build-glibc test run web web-if-node \
 	deps install release package \
 	package-arch package-deb package-rpm package-darwin package-tar \
 	eval eval-selftest eval-offline eval-real eval-doctor eval-verify \
@@ -176,6 +179,20 @@ build-install: ## Build the install binaries (eix + eixd)
 	fi
 	$(INSTALL_BUILD_ENV) $(CARGO) build --profile $(INSTALL_PROFILE) --locked \
 		-p eix-tui -p eixd
+
+web: ## Build the browser client into web/dist (requires Node 20+)
+	@command -v node >/dev/null 2>&1 || { printf 'node/npm are required for `make web` (Node >= 20)\n' >&2; exit 1; }
+	@node -e 'const major = Number(process.versions.node.split(".")[0]); if (major < 20) { console.error("Node >= 20 is required, found " + process.versions.node); process.exit(1); }'
+	@if [ ! -d '$(WEB_DIR)/node_modules' ]; then npm --prefix '$(WEB_DIR)' ci; fi
+	npm --prefix '$(WEB_DIR)' run build
+	@printf 'web client built in %s\n' '$(WEB_DIST)'
+
+web-if-node: ## Build the browser client only when npm is available (packaging)
+	@if command -v npm >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory web; \
+	else \
+		printf 'note: npm not found; packaging without the browser client\n'; \
+	fi
 
 test: ## Run all workspace tests
 	$(CARGO) test --workspace
@@ -251,13 +268,20 @@ deps: ## Check build tools and print this distribution's install command
 
 release: package ## Build release and package for this OS/arch
 
-install: build-install ## Install eix/eixd to PREFIX/bin
+install: build-install ## Install eix/eixd to PREFIX/bin and web/dist to PREFIX/share/eix/web
 	@mkdir -p '$(DESTDIR)$(BINDIR)'
 	install -m 0755 '$(INSTALL_TARGET_DIR)/eix' '$(DESTDIR)$(BINDIR)/eix'
 	install -m 0755 '$(INSTALL_TARGET_DIR)/eixd' '$(DESTDIR)$(BINDIR)/eixd'
+	@if [ -d '$(WEB_DIST)' ]; then \
+		mkdir -p '$(DESTDIR)$(PREFIX)/share/eix/web'; \
+		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eix/web/'; \
+		printf 'installed web client to %s\n' '$(PREFIX)/share/eix/web'; \
+	else \
+		printf 'note: %s not found; skipping the web client (run `make web` first)\n' '$(WEB_DIST)'; \
+	fi
 	@printf 'installed eix and eixd to %s\n' '$(BINDIR)'
 
-package: glibc-note package-$(NATIVE_FORMAT) ## Build the native package for this OS/arch
+package: web-if-node glibc-note package-$(NATIVE_FORMAT) ## Build the native package for this OS/arch
 
 # Warn (never fail) when packaging against a newer glibc than the supported
 # floor: the binaries work here, but not on the oldest distributions.
@@ -285,8 +309,13 @@ package-deb: $(BUILD_DEPS) ## Build a Debian/Ubuntu .deb for this arch
 	}
 	@rm -rf '$(STAGE_DIR)/deb'
 	@mkdir -p '$(STAGE_DIR)/deb/DEBIAN' '$(STAGE_DIR)/deb/usr/bin' \
-		'$(STAGE_DIR)/deb/usr/share/doc/eix'
+		'$(STAGE_DIR)/deb/usr/share/doc/eix' '$(STAGE_DIR)/deb/usr/share/eix/web'
 	$(call stage,$(STAGE_DIR)/deb/usr/bin,$(STAGE_DIR)/deb/usr/share/doc/eix)
+	@if [ -d '$(WEB_DIST)' ]; then \
+		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/deb/usr/share/eix/web/'; \
+	else \
+		rmdir '$(STAGE_DIR)/deb/usr/share/eix/web' '$(STAGE_DIR)/deb/usr/share/eix' 2>/dev/null || true; \
+	fi
 	@printf 'Package: eix\nVersion: %s\nArchitecture: %s\nMaintainer: eix contributors <noreply@github.com>\nDepends: libc6 (>= %s), libgcc-s1\nSection: devel\nPriority: optional\nDescription: Coding agent with a multi-session TUI\n eix is a daemon-backed coding agent with a native multi-session TUI\n and a Neovim frontend.\n' \
 		'$(VERSION)' '$(DEB_ARCH)' '$(GLIBC_FLOOR)' > '$(STAGE_DIR)/deb/DEBIAN/control'
 	@chmod 0644 '$(STAGE_DIR)/deb/DEBIAN/control'
@@ -318,13 +347,18 @@ package-rpm: package-tar ## Build a Fedora/RHEL RPM (rpmbuild, or a Fedora conta
 package-tar: $(BUILD_DEPS) ## Build a portable tar.gz for this OS/arch
 	@mkdir -p '$(DIST_DIR)'
 	@rm -rf '$(STAGE_DIR)/tar' '$(ARCHIVE)'
-	@mkdir -p '$(STAGE_DIR)/tar/eix-$(VERSION)'
+	@mkdir -p '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web'
 	$(call stage,$(STAGE_DIR)/tar/eix-$(VERSION),$(STAGE_DIR)/tar/eix-$(VERSION))
+	@if [ -d '$(WEB_DIST)' ]; then \
+		cp -R '$(WEB_DIST)'/. '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web/'; \
+	else \
+		rmdir '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix/web' '$(STAGE_DIR)/tar/eix-$(VERSION)/share/eix' '$(STAGE_DIR)/tar/eix-$(VERSION)/share' 2>/dev/null || true; \
+	fi
 	@tar -czf '$(ARCHIVE)' -C '$(STAGE_DIR)/tar' 'eix-$(VERSION)'
 	@$(call unstage,$(STAGE_DIR)/tar)
 	@printf 'Portable archive: %s\n' '$(ARCHIVE)'
 
-package-darwin: ## Build Darwin/macOS tar.gz + Homebrew binary formula
+package-darwin: web-if-node ## Build Darwin/macOS tar.gz + Homebrew binary formula
 	@[ "$(UNAME_S)" = "Darwin" ] || { \
 		printf 'macOS packages must be built on macOS (current host: %s)\n' '$(UNAME_S)' >&2; exit 1; \
 	}
@@ -346,14 +380,14 @@ package-darwin: ## Build Darwin/macOS tar.gz + Homebrew binary formula
 	printf 'macOS package: %s\nHomebrew formula: %s\nInstall: brew install --formula %s\n' \
 		'$(ARCHIVE)' '$(BREW_FORMULA)' '$(BREW_FORMULA)'
 
-dist: ## Build every package format this host can build
+dist: web-if-node ## Build every package format this host can build
 	@case '$(UNAME_S)' in \
 		Linux) $(MAKE) --no-print-directory dist-linux ;; \
 		Darwin) $(MAKE) --no-print-directory package-darwin ;; \
 		*) printf 'unsupported OS: %s\n' '$(UNAME_S)' >&2; exit 1 ;; \
 	esac
 
-dist-linux: glibc-note
+dist-linux: web-if-node glibc-note
 	@set -e; formats='$(DIST_FORMATS)'; \
 	if [ -z "$$formats" ]; then \
 		formats='tar'; \
@@ -409,5 +443,5 @@ compat-glibc: build-glibc ## Smoke-test the GLIBC_FLOOR binaries on supported di
 
 clean: ## Remove build and packaging artifacts
 	$(CARGO) clean
-	rm -rf '$(DIST_DIR)' ./src ./pkg
+	rm -rf '$(DIST_DIR)' ./src ./pkg '$(WEB_DIST)'
 	rm -f ./*.pkg.tar.*

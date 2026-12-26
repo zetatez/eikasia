@@ -2747,6 +2747,97 @@ _No parameters._
 }
 ```
 
+### `fs.browse`
+
+List a server directory for the web folder picker. Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIX/rpc" \
+  -H "Authorization: Bearer $EIX_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"fs.browse","params":{}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `path` | string|null | no |  |
+| `query` | string|null | no |  |
+| `show_hidden` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "entries": [
+    {}
+  ],
+  "path": "string",
+  "places": [
+    {}
+  ],
+  "truncated": false
+}
+```
+
+### `workspace.get`
+
+Read the shared per-workspace pane state used by the TUI and web client. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIX/rpc" \
+  -H "Authorization: Bearer $EIX_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"workspace.get","params":{"cwd":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `cwd` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "sessions": [
+    "string"
+  ]
+}
+```
+
+### `workspace.set`
+
+Write the shared per-workspace pane state; an empty session list clears it. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIX/rpc" \
+  -H "Authorization: Bearer $EIX_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"workspace.set","params":{"cwd":"string","sessions":["string"]}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `cwd` | string | yes |  |
+| `focused` | string|null | no |  |
+| `layout` | string|null | no |  |
+| `sessions` | array | yes |  |
+
+**Response**
+
+```json
+{
+  "sessions": [
+    "string"
+  ]
+}
+```
+
 ### `integration.list`
 
 Merge queue state, optionally for one session. Scope: `read`. Read-only.
@@ -2909,6 +3000,33 @@ _No parameters._
 {
   "lines": [
     "string"
+  ]
+}
+```
+
+### `commands.list`
+
+Custom prompt commands visible from a session's workspace. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIX/rpc" \
+  -H "Authorization: Bearer $EIX_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"commands.list","params":{"session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "commands": [
+    {}
   ]
 }
 ```
