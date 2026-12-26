@@ -467,38 +467,17 @@ fn merge_commands(
     commands
 }
 
-/// Rows the attachment strip under the draft needs: none without images, one
-/// text line of `[image N]` tags otherwise. Taken out of the prompt's
-/// twelve-row cap, never on top of it.
-pub(super) fn attachment_rows(images: &[String]) -> usize {
-    usize::from(!images.is_empty())
-}
-
-/// One-line text list of the pending attachments for the strip, e.g.
-/// `[image 1] [image 2]`. No thumbnail is drawn and no file name is shown: the
-/// numbers follow the `[image N]` placeholders still present in the draft, so
-/// deleting a placeholder drops that tag and keeps the remaining numbers. A
-/// draft with no placeholder lists the attachments as `1..N`. Sized to the
-/// strip so the tags cannot spill into the border.
-pub(super) fn attachment_label(images: &[String], text: &str, width: usize) -> String {
-    if images.is_empty() {
-        return String::new();
+/// Show a fallback strip only for attachments without inline placeholders.
+/// Like submission, a draft without placeholders treats all images as attached.
+fn attachment_label(images: &[String], input: &Editor, width: usize) -> Option<String> {
+    if images.is_empty() || !event::image_placeholders(&input.text()).is_empty() {
+        return None;
     }
-    let placeholders = event::image_placeholders(text);
-    let numbers: Vec<usize> = if placeholders.is_empty() {
-        (1..=images.len()).collect()
-    } else {
-        placeholders
-            .into_iter()
-            .filter(|number| *number <= images.len())
-            .collect()
-    };
-    let label = numbers
-        .iter()
+    let label = (1..=images.len())
         .map(|number| format!("[image {number}]"))
         .collect::<Vec<_>>()
         .join(" ");
-    truncate(&label, width)
+    Some(truncate(&label, width))
 }
 
 /// Prompt height: at least [`super::editor::PROMPT_ROWS`] content rows plus the

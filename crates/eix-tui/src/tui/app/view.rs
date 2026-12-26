@@ -56,17 +56,21 @@ impl App {
         // input row plus its borders, so the draft's row count must not shrink
         // it off screen.
         // Attachments take a strip under the draft, out of the same height cap.
-        let strip = if self.reason_prompt.is_some() {
-            0
+        let attachment_label = if fullscreen_git || self.reason_prompt.is_some() {
+            None
         } else {
-            attachment_rows(&self.pending_images)
+            attachment_label(&self.pending_images, &self.input, inner_width)
         };
         let input_height = if fullscreen_git {
             0
         } else if self.reason_prompt.is_some() {
             3
         } else {
-            prompt_input_height_for_rows(area.height, input_layout.segments.len(), strip)
+            prompt_input_height_for_rows(
+                area.height,
+                input_layout.segments.len(),
+                usize::from(attachment_label.is_some()),
+            )
         };
         let chunks = Layout::vertical([
             Constraint::Min(3),
@@ -94,7 +98,7 @@ impl App {
         } else if self.reason_prompt.is_some() {
             self.draw_reason_prompt(frame, chunks[1]);
         } else {
-            self.draw_input(frame, chunks[1], input_layout);
+            self.draw_input(frame, chunks[1], input_layout, attachment_label);
         }
         self.draw_status_bar(frame, chunks[2]);
         self.draw_cmdline(frame, chunks[3]);
