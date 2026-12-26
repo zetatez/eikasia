@@ -2114,7 +2114,7 @@ impl Store {
         let count = tx.execute(
             "UPDATE events SET undone = ?1
              WHERE session_id = ?2 AND seq >= ?3 AND undone = 0",
-            params![round, id, cutoff],
+            params![round, id, cutoff as i64],
         )?;
         tx.execute(
             "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
@@ -2134,12 +2134,12 @@ impl Store {
             Some(end) => tx.execute(
                 "UPDATE events SET undone = ?1
                  WHERE session_id = ?2 AND seq >= ?3 AND seq < ?4 AND undone = 0",
-                params![round, id, start, end],
+                params![round, id, start as i64, end as i64],
             )?,
             None => tx.execute(
                 "UPDATE events SET undone = ?1
                  WHERE session_id = ?2 AND seq >= ?3 AND undone = 0",
-                params![round, id, start],
+                params![round, id, start as i64],
             )?,
         };
         tx.execute(
@@ -2199,7 +2199,7 @@ impl Store {
                 "SELECT 1 FROM events
                  WHERE session_id = ?1 AND seq = ?2 AND undone = 0
                    AND kind = 'user_message'",
-                params![id, seq],
+                params![id, seq as i64],
                 |row| row.get(0),
             )
             .optional()?;
@@ -2215,7 +2215,7 @@ impl Store {
                 "SELECT seq FROM events
                  WHERE session_id = ?1 AND undone = 0 AND kind = 'user_message' AND seq > ?2
                  ORDER BY seq ASC LIMIT 1",
-                params![id, before],
+                params![id, before as i64],
                 |row| row.get(0),
             )
             .optional()?;
@@ -3673,7 +3673,7 @@ impl Store {
             "SELECT seq, ts, kind, payload FROM events
              WHERE session_id = ?1 AND seq > ?2 AND undone = 0 ORDER BY seq ASC",
         )?;
-        let rows = stmt.query_map(params![id, after_seq], |row| {
+        let rows = stmt.query_map(params![id, after_seq as i64], |row| {
             let kind: String = row.get(2)?;
             let payload: String = row.get(3)?;
             Ok(Event {
@@ -3704,7 +3704,7 @@ impl Store {
             .query_row(
                 "SELECT seq, ts, kind, payload FROM events
              WHERE session_id = ?1 AND seq = ?2 AND undone = 0",
-                params![id, seq],
+                params![id, seq as i64],
                 |row| {
                     let kind: String = row.get(2)?;
                     let payload: String = row.get(3)?;
