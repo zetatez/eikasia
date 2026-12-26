@@ -955,9 +955,6 @@ fn startup_resumes_every_paused_session() {
 
 #[test]
 fn attachments_take_rows_from_the_prompt_instead_of_growing_it() {
-    assert_eq!(attachment_rows(&[]), 0);
-    assert_eq!(attachment_rows(&["/tmp/paste-1.png".to_string()]), 1);
-
     // A full draft plus a strip still stops at the same twelve-row cap, so the
     // attachment never eats the transcript.
     assert_eq!(prompt_input_height_for_rows(40, 1_000, 0), 12);
@@ -965,72 +962,6 @@ fn attachments_take_rows_from_the_prompt_instead_of_growing_it() {
     assert_eq!(prompt_input_height_for_rows(40, 1_000, 3), 12);
     // The draft keeps its three rows even when the strip is tall.
     assert_eq!(prompt_input_height_for_rows(40, 1_000, 7), 12);
-}
-
-#[test]
-fn attachment_label_lists_placeholders_without_file_names() {
-    let dir = std::env::temp_dir().join(format!(
-        "eix-strip-label-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("paste-1790.png");
-    std::fs::write(&file, vec![0u8; 2_048]).unwrap();
-    let path = file.to_string_lossy().into_owned();
-
-    assert_eq!(attachment_label(&[], "", 40), "");
-    // A draft with no placeholder lists the attachments as 1..N.
-    let label = attachment_label(std::slice::from_ref(&path), "", 40);
-    assert_eq!(label, "[image 1]");
-    // No thumbnail, no file name, no size: the strip is a text placeholder.
-    assert!(!label.contains("paste-1790.png"), "{label}");
-    assert!(!label.contains("KiB"), "{label}");
-    // With a placeholder in the draft the tag is that `[image N]`.
-    let numbered = attachment_label(std::slice::from_ref(&path), "[image 1]", 40);
-    assert_eq!(numbered, "[image 1]");
-    // Several images are listed in order, one tag each.
-    let many = attachment_label(&[path.clone(), path.clone()], "[image 1] [image 2]", 40);
-    assert_eq!(many, "[image 1] [image 2]");
-    // Tags are cut instead of running into the border.
-    let narrow = attachment_label(std::slice::from_ref(&path), "", 12);
-    assert!(narrow.chars().count() <= 12, "{narrow}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn attachment_label_follows_the_placeholders_left_in_the_draft() {
-    let dir = std::env::temp_dir().join(format!(
-        "eix-strip-number-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let first = dir.join("a.png").to_string_lossy().into_owned();
-    let second = dir.join("b.png").to_string_lossy().into_owned();
-    let two = vec![first.clone(), second.clone()];
-
-    // `[image 1]` and `[image 2]` in the draft: both tags are listed.
-    let label = attachment_label(&two, "[image 1] [image 2]", 60);
-    assert_eq!(label, "[image 1] [image 2]");
-
-    // Deleting `[image 1]` leaves only `[image 2]`: the strip must not claim
-    // `[image 1]` any more.
-    let label = attachment_label(&two, "keep [image 2]", 60);
-    assert_eq!(label, "[image 2]");
-    assert!(!label.contains("[image 1"), "{label}");
-
-    // Deleting `[image 2]` instead leaves `[image 1]` and drops the count.
-    let label = attachment_label(&two, "keep [image 1]", 60);
-    assert_eq!(label, "[image 1]");
-    assert!(!label.contains("/2]"), "{label}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -2164,7 +2095,7 @@ fn turn_metrics_attach_a_completion_summary_to_the_final_answer() {
 }
 
 #[test]
-fn composer_strip_shows_text_placeholders_only() {
+fn composer_shows_each_inline_attachment_only_once() {
     let dir = std::env::temp_dir().join(format!(
         "eix-composer-strip-{}-{}",
         std::process::id(),
@@ -2190,12 +2121,14 @@ fn composer_strip_shows_text_placeholders_only() {
     // No attachments: the composer has no strip at all.
     let plain = render_text(&mut app, 80, 24);
     assert!(!plain.contains("[image 1]"), "{plain}");
+    let plain_pane_height = app.pane_areas[0].height;
 
     // One image: exactly one text placeholder and no file name / size.
     app.pending_images = vec![one.clone()];
     app.input.set_text("[image 1]");
     let single = render_text(&mut app, 80, 24);
-    assert!(single.contains("[image 1]"), "{single}");
+    assert_eq!(single.matches("[image 1]").count(), 1, "{single}");
+    assert_eq!(app.pane_areas[0].height, plain_pane_height);
     assert!(!single.contains("first.png"), "{single}");
     assert!(!single.contains("2.0 KiB"), "{single}");
 
@@ -2204,10 +2137,13 @@ fn composer_strip_shows_text_placeholders_only() {
     app.input.set_text("[image 1] [image 2]");
     let double = render_text(&mut app, 80, 24);
     assert!(double.contains("[image 1] [image 2]"), "{double}");
+    for tag in ["[image 1]", "[image 2]"] {
+        assert_eq!(double.matches(tag).count(), 1, "{double}");
+    }
     assert!(!double.contains("first.png"), "{double}");
     assert!(!double.contains("second.png"), "{double}");
 
-    // Deleting the first placeholder drops only its tag from the strip.
+    // Editing the draft does not bring back the removed placeholder.
     app.input.set_text("keep [image 2]");
     let after_delete = render_text(&mut app, 80, 24);
     assert!(after_delete.contains("keep [image 2]"), "{after_delete}");

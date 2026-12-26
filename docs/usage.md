@@ -166,9 +166,9 @@ Shift/Alt-Enter adds a line, and the status badge shows `T` (typing) rather than
 `/editor vim` / `/editor plain` set it directly; either way the choice is remembered in
 `prefs.json` across restarts.
 
-A pasted screenshot is attached to the next prompt instead of its path being typed. The strip under
-the draft names the attachment and previews it on terminals with a graphics protocol. Press
-`Backspace` with the cursor at the start of the draft to drop the image the strip shows, or use
+A pasted screenshot is attached to the next prompt and shown as `[image N]` at the cursor. When the
+draft has no inline image placeholders, pending attachments are listed below it. Press
+`Backspace` with the cursor at the start of the draft to drop the first pending image, or use
 `/image clear` for all of them. The files stay in the spill directory, so a queued turn that already
 references one still resolves.
 

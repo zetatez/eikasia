@@ -379,6 +379,8 @@ fn pasting_images_inserts_numbered_placeholders() {
     assert_eq!(app.input.text(), "[image 1]");
     assert_eq!(app.pending_images.len(), 1);
     assert_eq!(app.next_image_index(), 2);
+    let rendered = render_text(&mut app, 80, 24);
+    assert_eq!(rendered.matches("[image 1]").count(), 1, "{rendered}");
 
     app.attach_clipboard_image(&[0xff, 0xd8, 0xff, 0xe0, 0x01])
         .expect("second image attaches");

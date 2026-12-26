@@ -222,6 +222,7 @@ impl App {
         frame: &mut Frame,
         area: Rect,
         mut layout: crate::tui::editor::Layout,
+        attachment_label: Option<String>,
     ) {
         let focused = self.focus == Focus::Input;
         let panel = composer_background(self.theme);
@@ -248,10 +249,8 @@ impl App {
         // while it is showing instead of scrolling the preview out of sight.
         let preview = self.voice_preview.clone();
         let preview_rows = usize::from(preview.is_some());
-        // Attachments keep a strip of their own under the draft: one text line
-        // of `[image N]` tags, never a thumbnail. The caller sized the box with
-        // the same numbers.
-        let strip = attachment_rows(&self.pending_images).min(inner_height.saturating_sub(1));
+        let attachment_label = attachment_label.filter(|_| inner_height > 1);
+        let strip = usize::from(attachment_label.is_some());
         let text_rows = inner_height.saturating_sub(strip).max(1);
         let draft_rows = text_rows.saturating_sub(preview_rows).max(1);
         self.input.fit(&mut layout, draft_rows);
@@ -290,26 +289,18 @@ impl App {
             Paragraph::new(lines).style(Style::default().fg(text).bg(panel)),
             draft_area,
         );
-        if strip > 0 {
+        if let Some(label) = attachment_label {
             let strip_area = Rect {
                 y: inner.y.saturating_add(draft_area.height),
-                height: (strip as u16).min(inner.height.saturating_sub(draft_area.height)),
+                height: 1,
                 ..inner
             };
-            let label = attachment_label(
-                &self.pending_images,
-                &self.input.text(),
-                strip_area.width as usize,
-            );
             frame.render_widget(
                 Paragraph::new(Line::from(Span::styled(
                     label,
                     Style::default().fg(warn).bg(panel),
                 ))),
-                Rect {
-                    height: 1,
-                    ..strip_area
-                },
+                strip_area,
             );
         }
 
