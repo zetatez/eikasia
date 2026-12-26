@@ -62,6 +62,10 @@ pub fn enabled() -> bool {
     false
 }
 
+pub async fn image_ready() {
+    std::future::pending::<()>().await;
+}
+
 /// True when the user turned math off, so formulas stay as literal TeX.
 pub fn raw_source() -> bool {
     RAW_SOURCE.load(Ordering::Relaxed)
@@ -87,6 +91,14 @@ pub fn settle_probe() {}
 /// Paint an encoded image over the cells its placeholder reserved. Unreachable
 /// while [`enabled`] is false; it exists so the draw sites stay shared.
 pub fn paint(_frame: &mut ratatui::Frame<'_>, _rect: ratatui::layout::Rect, _image: &MathImage) {}
+
+pub fn paint_slice(
+    _frame: &mut ratatui::Frame<'_>,
+    _rect: ratatui::layout::Rect,
+    _image: &MathImage,
+    _skipped_rows: u16,
+) {
+}
 
 pub fn render(_source: &str, _width: usize, _color: Option<Color>) -> Option<MathImage> {
     None

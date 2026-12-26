@@ -314,6 +314,7 @@ pub async fn run(
         }
 
         tokio::select! {
+            _ = math_image::image_ready() => redraw = true,
             maybe = events.next() => match maybe {
                 Some(Ok(TermEvent::Key(key))) => {
                     redraw = true;

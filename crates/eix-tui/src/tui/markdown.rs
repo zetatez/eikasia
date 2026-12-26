@@ -2212,19 +2212,29 @@ pub(crate) fn raw_math_lines(source: &str, width: usize) -> Vec<String> {
     wrap_text(&format!("$${}$$", source.trim()), width)
 }
 
-/// Text colour for a LaTeX image. The image is painted over the terminal
-/// background, so a transparent theme needs an explicit foreground rather
-/// than `Reset`.
-///
-/// The colour is also part of the compile-cache key, and compiling one formula
-/// costs `latex` plus `dvipng` (roughly 150 ms). Bucketing by lightness keeps
-/// every theme on one of two keys, so switching colorschemes no longer throws
-/// away the whole rendered set.
+/// Pick contrasting ink for a painted page. When the background is inherited
+/// and its polarity cannot be inferred, the encoder adds a dark outline.
+/// Only the encoded-image cache depends on the ink, not the compiled PNG.
 pub(super) fn math_text_color(theme: Theme) -> Option<Color> {
-    if light_background(theme) {
+    let light = theme
+        .background
+        .and_then(super::theme::rgb)
+        .map(|(r, g, b)| super::syntax::luminance(Color::Rgb(r, g, b)) >= 0.5)
+        .or_else(|| {
+            let (r, g, b) = super::theme::rgb(theme.normal?)?;
+            let ink = super::syntax::luminance(Color::Rgb(r, g, b));
+            if ink < 0.4 {
+                Some(true)
+            } else if ink > 0.6 {
+                Some(false)
+            } else {
+                None
+            }
+        })?;
+    if light {
         Some(Color::Rgb(30, 34, 42))
     } else {
-        None
+        Some(Color::Rgb(0xD8, 0xDE, 0xE9))
     }
 }
 
@@ -3245,6 +3255,14 @@ mod tests {
         assert_eq!(
             math_text_color(dark(Color::Rgb(205, 214, 244))),
             math_text_color(dark(Color::Rgb(248, 248, 242)))
+        );
+        assert_eq!(math_text_color(Theme::default()), None);
+        assert_eq!(
+            math_text_color(Theme {
+                background: Some(Color::Indexed(255)),
+                ..Theme::default()
+            }),
+            Some(Color::Rgb(30, 34, 42))
         );
     }
 

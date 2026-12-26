@@ -20,7 +20,7 @@ pub struct MathImage {
     /// The encoded image. Android has no protocol to encode into, so the field
     /// only exists where `ratatui-image` does.
     #[cfg(not(target_os = "android"))]
-    pub protocol: std::sync::Arc<ratatui_image::protocol::Protocol>,
+    pub protocol: std::sync::Arc<ratatui_image::sliced::SlicedProtocol>,
     pub cols: u16,
     pub rows: u16,
 }

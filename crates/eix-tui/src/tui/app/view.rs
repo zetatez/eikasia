@@ -491,6 +491,9 @@ impl App {
             crate::tui::widgets::blocks::max_rows(inner_height),
         );
         let inner_height = inner_height.saturating_sub(strip_rows as usize);
+        // Use the same quantized pane budget for readiness checks and encoding.
+        let image_rows = math_image::viewport_rows(inner_height);
+        math_image::set_viewport_rows(image_rows);
         // A formula that finished compiling since the last frame becomes an
         // image only after a re-layout. Use the previous viewport, since the
         // caches below are about to be refreshed.
@@ -511,14 +514,6 @@ impl App {
         self.views[index].bump_math_if_ready(prev_scroll, prev_end, prev_history_len);
         // Stored history is rendered once and cached; only the live tail is
         // rebuilt on each frame. This keeps streaming cheap for long sessions.
-        // Thumbnails scale to the row budget of the pane the user is looking
-        // at, so a tall image fits the viewport instead of a fixed guess. The
-        // budget is quantized because the prompt box grows with the draft, and
-        // an exact height would rebuild the transcript on every gained row.
-        let image_rows = math_image::viewport_rows(inner_height);
-        // Each pane draws immediately after this, so publishing its own budget
-        // is safe even though the budget is process-global.
-        math_image::set_viewport_rows(image_rows);
         self.views[index].ensure_history(inner_width.max(1), image_rows, theme);
         // Borrow the queue instead of copying it: `queues` and `views` are
         // separate fields, so the tail can read one while the view is drawn.
@@ -1084,9 +1079,6 @@ impl App {
             .as_ref()
             .map(|cache| cache.lines.len())
             .unwrap_or(0);
-        let visible = |line: usize| line >= scroll && line < end;
-        // Clip before cloning: a long session can hold hundreds of placements
-        // and only the viewport's few are drawn each frame.
         let placements = view
             .history_cache
             .as_ref()
@@ -1104,13 +1096,14 @@ impl App {
                     .map(|placement| (history_len + placement.line, placement)),
             );
         for (line, placement) in placements {
-            if !visible(line) {
+            if line >= end {
                 continue;
             }
             let Some(rect) = placement_rect(placement, line, area, scroll) else {
                 continue;
             };
-            crate::tui::math_image::paint(frame, rect, &placement.image);
+            let skipped_rows = scroll.saturating_sub(line) as u16;
+            math_image::paint_slice(frame, rect, &placement.image, skipped_rows);
         }
     }
 
@@ -1341,14 +1334,13 @@ pub(super) fn placement_rect(
     area: Rect,
     scroll: usize,
 ) -> Option<Rect> {
-    // An image anchored above the viewport is not drawn at all, matching the
-    // caller's `line >= scroll` visibility check.
-    let row = line.checked_sub(scroll)?;
+    let skipped = u16::try_from(scroll.saturating_sub(line)).ok()?;
+    let row = u16::try_from(line.saturating_sub(scroll)).ok()?;
     let rect = Rect {
         x: area.x.saturating_add(placement.column),
-        y: area.y.saturating_add(row.min(u16::MAX as usize) as u16),
+        y: area.y.saturating_add(row),
         width: placement.image.cols,
-        height: placement.image.rows,
+        height: placement.image.rows.saturating_sub(skipped),
     }
     .intersection(area);
     (rect.width > 0 && rect.height > 0).then_some(rect)
@@ -2421,13 +2413,12 @@ mod placement_rect_tests {
     fn test_image(cols: u16, rows: u16) -> math_image::MathImage {
         let picker = ratatui_image::picker::Picker::halfblocks();
         let decoded = image::DynamicImage::new_rgba8(u32::from(cols) * 10, u32::from(rows) * 20);
-        let protocol = picker
-            .new_protocol(
-                decoded,
-                ratatui::layout::Size::new(cols, rows),
-                ratatui_image::Resize::Fit(None),
-            )
-            .expect("protocol");
+        let protocol = ratatui_image::sliced::SlicedProtocol::new(
+            &picker,
+            decoded,
+            Some(ratatui::layout::Size::new(cols, rows)),
+        )
+        .expect("protocol");
         math_image::MathImage {
             protocol: std::sync::Arc::new(protocol),
             cols,
@@ -2465,6 +2456,8 @@ mod placement_rect_tests {
         assert_eq!(rect, Rect::new(8, 12, 20, 6));
         let top = placement_rect(&placement(30, 3, 20, 6), 30, area, 30).expect("visible");
         assert_eq!(top, Rect::new(8, 10, 20, 6));
+        let clipped = placement_rect(&placement(30, 3, 20, 6), 30, area, 32).expect("visible tail");
+        assert_eq!(clipped, Rect::new(8, 10, 20, 4));
     }
 
     /// An image hanging off the bottom or right edge is clipped to the pane.

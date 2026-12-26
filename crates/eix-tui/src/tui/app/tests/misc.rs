@@ -2227,13 +2227,12 @@ fn escape_keeps_the_transcript_and_scroll_position() {
 fn image_protocol(cols: u16, rows: u16) -> math_image::MathImage {
     let picker = ratatui_image::picker::Picker::halfblocks();
     let decoded = image::DynamicImage::new_rgba8(u32::from(cols) * 10, u32::from(rows) * 20);
-    let protocol = picker
-        .new_protocol(
-            decoded,
-            ratatui::layout::Size::new(cols, rows),
-            ratatui_image::Resize::Fit(None),
-        )
-        .expect("protocol");
+    let protocol = ratatui_image::sliced::SlicedProtocol::new(
+        &picker,
+        decoded,
+        Some(ratatui::layout::Size::new(cols, rows)),
+    )
+    .expect("protocol");
     math_image::MathImage {
         protocol: std::sync::Arc::new(protocol),
         cols,

@@ -4745,19 +4745,18 @@ fn push_diff(out: &mut Transcript, path: &str, diff: &str, width: usize, theme: 
 mod tests {
     use super::*;
     #[cfg(not(target_os = "android"))]
-    use ratatui::layout::Size;
-    #[cfg(not(target_os = "android"))]
     use ratatui_image::picker::Picker;
-    #[cfg(not(target_os = "android"))]
-    use ratatui_image::Resize;
 
     #[cfg(not(target_os = "android"))]
     fn test_image(cols: u16, rows: u16) -> math_image::MathImage {
         let picker = Picker::halfblocks();
         let decoded = image::DynamicImage::new_rgba8(u32::from(cols) * 10, u32::from(rows) * 20);
-        let protocol = picker
-            .new_protocol(decoded, Size::new(cols, rows), Resize::Fit(None))
-            .expect("protocol");
+        let protocol = ratatui_image::sliced::SlicedProtocol::new(
+            &picker,
+            decoded,
+            Some(ratatui::layout::Size::new(cols, rows)),
+        )
+        .expect("protocol");
         math_image::MathImage {
             protocol: std::sync::Arc::new(protocol),
             cols,

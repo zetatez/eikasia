@@ -38,6 +38,7 @@ use ratatui::style::Color;
 #[cfg(unix)]
 use ratatui_image::picker::cap_parser::{Parser, QueryStdioOptions, Response};
 use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::sliced::{SlicedImage, SlicedProtocol};
 #[cfg(unix)]
 use ratatui_image::FontSize;
 use ratatui_image::{FilterType, Resize};
@@ -56,8 +57,38 @@ pub use super::math_image_shared::ImageSource;
 /// Paint an encoded image over the cells its placeholder reserved. Clipping
 /// keeps a scrolled image inside the pane that owns it.
 pub fn paint(frame: &mut ratatui::Frame<'_>, rect: ratatui::layout::Rect, image: &MathImage) {
+    paint_slice(frame, rect, image, 0);
+}
+
+pub fn paint_slice(
+    frame: &mut ratatui::Frame<'_>,
+    rect: ratatui::layout::Rect,
+    image: &MathImage,
+    skipped_rows: u16,
+) {
+    if let SlicedProtocol::Sliced(rows) = image.protocol.as_ref() {
+        // iTerm2 stores one encoded image per row. Bound the count after
+        // skipping; the upstream widget can overdraw when both edges clip.
+        for (offset, row) in rows
+            .iter()
+            .skip(usize::from(skipped_rows))
+            .take(usize::from(rect.height))
+            .enumerate()
+        {
+            frame.render_widget(
+                ratatui_image::Image::new(row),
+                ratatui::layout::Rect::new(rect.x, rect.y + offset as u16, rect.width, 1),
+            );
+        }
+        return;
+    }
+    let Ok(skipped_rows) = i16::try_from(skipped_rows) else {
+        return;
+    };
+    let mut rect = rect;
+    rect.height = rect.height.min(i16::MAX as u16);
     frame.render_widget(
-        ratatui_image::Image::new(&image.protocol).allow_clipping(true),
+        SlicedImage::new(&image.protocol, (0, -skipped_rows).into()),
         rect,
     );
 }
@@ -67,6 +98,7 @@ struct CacheKey {
     kind: Kind,
     source: String,
     width: usize,
+    rows: u16,
     color: Option<Color>,
     /// Inline math is scaled to one row, so it cannot share an encoded image
     /// with the same formula rendered as display math.
@@ -441,7 +473,11 @@ fn compile_worker(shared: Arc<Shared>) {
                 }
             }
             if let Ok(mut cache) = shared.renders.lock() {
+                let ready = rendered.is_ok();
                 cache.insert(key.clone(), rendered);
+                if ready {
+                    IMAGE_READY.notify_one();
+                }
             }
         } else if !shared.is_ready(job.kind, &job.source, job.inline) {
             // A cached failure (for example a corrupt on-disk entry) must not
@@ -467,6 +503,12 @@ struct Service {
 }
 
 static SERVICE: OnceLock<Mutex<Option<Service>>> = OnceLock::new();
+static IMAGE_READY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Wake the UI after background rendering or a download, even when idle.
+pub async fn image_ready() {
+    IMAGE_READY.notified().await;
+}
 /// The user disabled math (`/math off` or `[math] images = false`) or the
 /// `EIX_MATH_IMAGES=0` kill switch is set. Formulas keep their literal TeX
 /// instead of using an image or the 2D ASCII grid.
@@ -919,6 +961,7 @@ fn render_mode(
         kind,
         source: source.to_string(),
         width,
+        rows: formula_rows(inline),
         color,
         inline,
     };
@@ -942,14 +985,13 @@ fn render_mode(
         }
         return None;
     };
-    let rendered =
-        match png.and_then(|bytes| service.encode_for(kind, &bytes, width, color, inline)) {
-            Ok(image) => Some(image),
-            Err(error) => {
-                record_error(source, &error);
-                None
-            }
-        };
+    let rendered = match png.and_then(|bytes| service.encode_for(&key, &bytes)) {
+        Ok(image) => Some(image),
+        Err(error) => {
+            record_error(source, &error);
+            None
+        }
+    };
     if let Ok(mut cache) = service.cache.lock() {
         cache.insert(key, rendered.clone());
     }
@@ -979,6 +1021,7 @@ pub fn displayable(
         kind,
         source: source.to_string(),
         width,
+        rows: formula_rows(inline),
         color,
         inline,
     };
@@ -1014,6 +1057,7 @@ pub fn pending(kind: Kind, source: &str, width: usize, color: Option<Color>, inl
         kind,
         source: source.to_string(),
         width,
+        rows: formula_rows(inline),
         color,
         inline,
     };
@@ -1153,6 +1197,14 @@ fn row_budget_for(max_rows: Option<u16>, viewport: u16) -> u16 {
 fn row_budget(max_rows: Option<u16>) -> u16 {
     row_budget_for(max_rows, VIEWPORT_ROWS.load(Ordering::Relaxed))
 }
+
+fn formula_rows(inline: bool) -> u16 {
+    if inline {
+        1
+    } else {
+        VIEWPORT_ROWS.load(Ordering::Relaxed)
+    }
+}
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Keep the raw download cache bounded; a long session may reference hundreds
 /// of distinct images.
@@ -1193,6 +1245,7 @@ impl RemoteShared {
             queued.remove(&url);
         }
         self.revision.fetch_add(1, Ordering::Relaxed);
+        IMAGE_READY.notify_one();
     }
 }
 
@@ -1648,31 +1701,28 @@ impl Service {
     /// this terminal and width. The stored PNG is always compiled in
     /// [`CANONICAL_INK`], so a colorscheme switch costs a decode and a resize
     /// instead of another `latex` run.
-    fn encode_for(
-        &self,
-        kind: Kind,
-        image: &[u8],
-        width: usize,
-        color: Option<Color>,
-        inline: bool,
-    ) -> Result<MathImage, String> {
-        let width = width.clamp(1, u16::MAX as usize) as u16;
+    fn encode_for(&self, key: &CacheKey, image: &[u8]) -> Result<MathImage, String> {
+        let width = key.width.clamp(1, u16::MAX as usize) as u16;
         let decoded = image::load_from_memory(image)
             .map_err(|error| format!("could not decode the image: {error}"))?;
-        let decoded = if kind == Kind::Latex {
-            tint(decoded.to_rgba8(), color)
+        let decoded = if key.kind == Kind::Latex {
+            tint(decoded.to_rgba8(), key.color)
         } else {
             decoded.to_rgba8()
         };
-        if inline {
-            return self.encode_inline(decoded, width);
+        if key.inline {
+            return self.encode_inline(decoded, width, key.color.is_none());
         }
         self.fit(
             image::DynamicImage::ImageRgba8(decoded),
             width,
-            self.settings.max_rows,
+            match (self.settings.max_rows, u32::from(key.rows)) {
+                (0, rows) | (rows, 0) => rows,
+                (configured, viewport) => configured.min(viewport),
+            },
             self.settings.min_scale,
             self.settings.min_scale,
+            key.kind == Kind::Latex && key.color.is_none(),
         )
     }
 
@@ -1680,7 +1730,12 @@ impl Service {
     /// text row. The formula is scaled to the surrounding prose and placed so
     /// its baseline matches the text baseline; letting `ratatui-image` fit the
     /// bare PNG would top-align it and make short formulas float.
-    fn encode_inline(&self, decoded: RgbaImage, max_cols: u16) -> Result<MathImage, String> {
+    fn encode_inline(
+        &self,
+        decoded: RgbaImage,
+        max_cols: u16,
+        outline: bool,
+    ) -> Result<MathImage, String> {
         let font = self.picker.font_size();
         let cell_w = f64::from(font.width.max(1));
         let cell_h = f64::from(font.height.max(1));
@@ -1729,20 +1784,11 @@ impl Service {
         let top = (cell_baseline - baseline * scale).round();
         let top = top.clamp(0.0, (cell_h - f64::from(height)).max(0.0));
         imageops::overlay(&mut canvas, &resized, x, top as i64);
-        let protocol = self
-            .picker
-            .new_protocol(
-                DynamicImage::ImageRgba8(canvas),
-                Size::new(cols as u16, 1),
-                Resize::Fit(Some(FilterType::Lanczos3)),
-            )
-            .map_err(|error| format!("terminal protocol: {error}"))?;
-        let size = protocol.size();
-        Ok(MathImage {
-            protocol: Arc::new(protocol),
-            cols: size.width.max(1),
-            rows: 1,
-        })
+        self.encode_image(
+            DynamicImage::ImageRgba8(canvas),
+            Size::new(cols as u16, 1),
+            outline,
+        )
     }
 
     fn render_file_uncached(&self, path: &Path, max_cols: u16, max_rows: u16) -> Option<MathImage> {
@@ -1763,7 +1809,8 @@ impl Service {
         let decoded = reader.decode().ok()?;
         let font = self.picker.font_size();
         let decoded = shrink_to_box(decoded, (font.width, font.height), max_cols, max_rows);
-        self.fit(decoded, max_cols, max_rows.into(), 0.0, 0.0).ok()
+        self.fit(decoded, max_cols, max_rows.into(), 0.0, 0.0, false)
+            .ok()
     }
 
     /// Decode already-fetched bytes (inline payload or HTTP body) and cache the
@@ -1820,6 +1867,7 @@ impl Service {
         max_rows: u32,
         min_width_scale: f64,
         min_height_scale: f64,
+        outline: bool,
     ) -> Result<MathImage, String> {
         let font = self.picker.font_size();
         let font_width = u32::from(font.width.max(1));
@@ -1834,13 +1882,24 @@ impl Service {
             min_width_scale,
             min_height_scale,
         )?;
-        let protocol = self
-            .picker
-            .new_protocol(
-                decoded,
-                Size::new(cols, rows),
-                Resize::Fit(Some(FilterType::Lanczos3)),
-            )
+        self.encode_image(decoded, Size::new(cols, rows), outline)
+    }
+
+    fn encode_image(
+        &self,
+        mut decoded: DynamicImage,
+        size: Size,
+        outline: bool,
+    ) -> Result<MathImage, String> {
+        let resize = Resize::Fit(Some(FilterType::Lanczos3));
+        if outline {
+            let font = self.picker.font_size();
+            let size = resize.size_for(&decoded, font, size);
+            decoded = DynamicImage::ImageRgba8(outline_ink(
+                resize.resize(&decoded, font, size, None).to_rgba8(),
+            ));
+        }
+        let protocol = SlicedProtocol::new_with_resize(&self.picker, decoded, size, resize)
             .map_err(|error| format!("terminal protocol: {error}"))?;
         let size = protocol.size();
         Ok(MathImage {
@@ -2498,13 +2557,11 @@ fn unsafe_latex(source: &str) -> bool {
     DENY.iter().any(|needle| lower.contains(needle))
 }
 
-/// Ink the compiled PNG is tinted with. `None` means the theme leaves the
-/// formula on the terminal foreground, which suits dark pages.
+/// Ink the compiled PNG is tinted with. `None` uses the canonical light ink
+/// with a dark outline when encoded for an unknown terminal background.
 fn ink_rgb(color: Option<Color>) -> [u8; 3] {
     match color {
         Some(Color::Rgb(red, green, blue)) => [red, green, blue],
-        // Transparent themes use the terminal foreground; a light gray stays
-        // readable on the dark backgrounds those themes usually run on.
         _ => [0xD8, 0xDE, 0xE9],
     }
 }
@@ -2525,6 +2582,23 @@ fn tint(mut image: RgbaImage, color: Option<Color>) -> RgbaImage {
         }
     }
     image
+}
+
+/// Pair light ink with a one-pixel dark edge when the terminal background is
+/// unknown. Work at display resolution so the edge survives downsampling.
+fn outline_ink(image: RgbaImage) -> RgbaImage {
+    let mut outlined = RgbaImage::from_fn(image.width(), image.height(), |x, y| {
+        let alpha = (y.saturating_sub(1)..=(y + 1).min(image.height() - 1))
+            .flat_map(|row| {
+                (x.saturating_sub(1)..=(x + 1).min(image.width() - 1)).map(move |col| (col, row))
+            })
+            .map(|(col, row)| image.get_pixel(col, row)[3])
+            .max()
+            .unwrap_or(0);
+        Rgba([30, 34, 42, alpha])
+    });
+    imageops::overlay(&mut outlined, &image, 0, 0);
+    outlined
 }
 
 struct TempDir {
@@ -2828,8 +2902,61 @@ mod tests {
         assert_eq!(*tinted.get_pixel(1, 0), Rgba([30, 34, 42, 128]));
         // A colour the formula sets itself survives the tint.
         assert_eq!(*tinted.get_pixel(2, 0), Rgba([0xFF, 0x00, 0x00, 255]));
-        // The dark bucket keeps the compiled PNG untouched.
+        // The canonical tint keeps the compiled PNG untouched.
         assert_eq!(tint(image.clone(), None), image);
+    }
+
+    #[test]
+    fn unknown_background_keeps_light_ink_and_adds_a_dark_edge() {
+        let mut image = RgbaImage::new(5, 5);
+        image.put_pixel(2, 2, Rgba([216, 222, 233, 255]));
+        let outlined = outline_ink(image);
+        assert_eq!(*outlined.get_pixel(2, 2), Rgba([216, 222, 233, 255]));
+        assert_eq!(*outlined.get_pixel(2, 1), Rgba([30, 34, 42, 255]));
+        assert_eq!(outlined.get_pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn terminal_protocols_paint_rows_inside_a_clipped_pane() {
+        use ratatui::{backend::TestBackend, layout::Rect, Terminal};
+
+        let mut picker = Picker::halfblocks();
+        let font = picker.font_size();
+        let pixels = RgbaImage::from_pixel(
+            u32::from(font.width) * 4,
+            u32::from(font.height) * 4,
+            Rgba([220, 90, 30, 255]),
+        );
+        for kind in [
+            ProtocolType::Kitty,
+            ProtocolType::Sixel,
+            ProtocolType::Iterm2,
+        ] {
+            picker.set_protocol_type(kind);
+            let protocol = SlicedProtocol::new(
+                &picker,
+                DynamicImage::ImageRgba8(pixels.clone()),
+                Some(Size::new(4, 4)),
+            )
+            .expect("encoded image");
+            let image = MathImage {
+                protocol: Arc::new(protocol),
+                cols: 4,
+                rows: 4,
+            };
+            let mut terminal = Terminal::new(TestBackend::new(12, 8)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = Rect::new(3, 2, 4, 2);
+                    paint_slice(frame, area, &image, 1);
+                    let buffer = frame.buffer_mut();
+                    assert_ne!(buffer[(3, 2)].symbol(), " ", "{kind:?}");
+                    for (x, y) in [(3, 1), (3, 4), (2, 2), (7, 2)] {
+                        assert_eq!(buffer[(x, y)].symbol(), " ", "{kind:?}");
+                    }
+                })
+                .unwrap();
+        }
     }
 
     #[test]
@@ -3257,23 +3384,26 @@ cp '{}' "$out""#,
     /// the source, so a theme switch cannot serve the previous palette.
     #[test]
     fn the_layout_key_separates_theme_colour_and_width() {
-        let key = |color, width| CacheKey {
+        let key = |color, width, rows| CacheKey {
             kind: Kind::Latex,
             source: r"\pi r^2".to_string(),
             width,
+            rows,
             color,
             inline: false,
         };
-        let dark = key(None, 40);
-        let light = key(Some(Color::Rgb(30, 34, 42)), 40);
+        let dark = key(None, 40, 24);
+        let light = key(Some(Color::Rgb(30, 34, 42)), 40, 24);
         // `CacheKey` has no `Debug` (it is an internal map key), so compare
         // values directly instead of through `assert_ne!`.
         assert!(dark != light, "theme colour must be part of the key");
         assert!(
-            light != key(Some(Color::Rgb(1, 2, 3)), 40),
+            light != key(Some(Color::Rgb(1, 2, 3)), 40, 24),
             "two dark inks must not share a slot"
         );
-        assert!(dark != key(None, 41), "width must be part of the key");
+        assert!(dark != key(None, 41, 24), "width must be part of the key");
+
+        assert!(dark != key(None, 40, 8), "height must be part of the key");
 
         // The on-disk key is palette-independent on purpose: formulas compile
         // in one canonical ink and are recoloured in memory, so only the
