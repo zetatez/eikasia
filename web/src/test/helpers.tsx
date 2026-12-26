@@ -13,8 +13,9 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): RuntimeValue {
   return {
     state,
     dispatch: vi.fn(),
-    prefs: { theme: "system", fontSize: 14, defaultLayout: null, math: true },
+    prefs: { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true },
     setTheme: vi.fn(),
+    setColorscheme: vi.fn(),
     setFontSize: vi.fn(),
     setDefaultLayout: vi.fn(),
     setMath: vi.fn(),
@@ -47,6 +48,9 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): RuntimeValue {
     refreshPluginHealth: vi.fn(async () => ({ total: 0, failed: 0, degraded: 0 })),
     openText: vi.fn(),
     openPluginSurface: vi.fn(),
+    showPluginPanel: vi.fn(),
+    applyPluginUiActionResult: vi.fn(async () => undefined),
+    applyPluginCommandResult: vi.fn(async () => undefined),
     ...rest,
     rpc: (rpcOverride ?? vi.fn(async () => ({}))) as RuntimeValue["rpc"],
   };

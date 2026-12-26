@@ -601,6 +601,26 @@ pub fn specs() -> Vec<MethodSpec> {
             P,
         ),
         d(
+            "session.apply_patch",
+            "Stage or unstage one unified diff patch in the workspace index.",
+            obj(
+                &["session_id", "patch"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "patch": { "type": "string" },
+                    "unstage": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["ok"],
+                json!({
+                    "ok": { "type": "boolean" },
+                    "output": { "type": "string" }
+                }),
+            ),
+            P,
+        ),
+        d(
             "session.export",
             "A self-contained JSON document accepted by `session.import`.",
             session_ref(),

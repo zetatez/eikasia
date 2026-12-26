@@ -270,9 +270,10 @@ export function findCommandInCatalog(
 export function parseSlashInCatalog(
   catalog: readonly CommandDef[],
   text: string,
-): { command: CommandDef; argument: string; typed: string } | null {
+): { command: CommandDef; argument: string; typed: string; prefix: "/" | ":" } | null {
   const rest = text.trimStart();
-  if (!rest.startsWith("/")) return null;
+  const prefix = rest.startsWith("/") ? "/" : rest.startsWith(":") ? ":" : null;
+  if (!prefix) return null;
   const body = rest.slice(1);
   const match = body.match(/^(\S*)\s*([\s\S]*)$/);
   if (!match) return null;
@@ -280,14 +281,16 @@ export function parseSlashInCatalog(
   if (!typed) return null;
   const argument = match[2].trim();
   const command = findCommandInCatalog(catalog, typed);
-  return command ? { command, argument, typed } : null;
+  return command ? { command, argument, typed, prefix } : null;
 }
 
 export function parseSlash(
   text: string,
-): { command: CommandDef; argument: string } | null {
+): { command: CommandDef; argument: string; prefix: "/" | ":" } | null {
   const parsed = parseSlashInCatalog(COMMANDS, text);
-  return parsed ? { command: parsed.command, argument: parsed.argument } : null;
+  return parsed
+    ? { command: parsed.command, argument: parsed.argument, prefix: parsed.prefix }
+    : null;
 }
 
 export function commandLabel(command: Pick<CommandDef, "name" | "args">, prefix = "/"): string {

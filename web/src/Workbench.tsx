@@ -294,6 +294,22 @@ export function Workbench() {
           <WorkspaceBar sessions={openSessions} focused={focusedSession} />
         ) : null}
 
+        {state.error || state.status ? (
+          <div className={`workbench-notice ${state.error ? "tone-error" : "tone-info"}`} role={state.error ? "alert" : "status"}>
+            <span className="workbench-notice-text">{state.error ?? state.status}</span>
+            {state.error ? (
+              <button
+                type="button"
+                className="icon-button tiny"
+                aria-label="Dismiss error"
+                onClick={() => dispatch({ type: "error/set", error: null })}
+              >
+                ✕
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <main className="workspace-main">
           <PaneGrid
             sessions={openSessions}

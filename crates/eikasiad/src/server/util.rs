@@ -669,6 +669,45 @@ pub(super) async fn turn_diff(cwd: &Path, baseline: &str) -> Option<(String, usi
     Some((diff, files))
 }
 
+/// Apply one unified patch assembled by `/diff` to the workspace index.
+/// `unstage` reverses it, mirroring `git apply --cached --reverse -`.
+pub(super) async fn apply_workspace_patch(
+    cwd: &Path,
+    patch: &str,
+    unstage: bool,
+) -> Result<ShellRunResult> {
+    let mut command = crate::git::command(cwd, crate::git::Operation::WorkingTree).await;
+    command.args(["apply", "--cached"]);
+    if unstage {
+        command.arg("--reverse");
+    }
+    command.arg("-");
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().context("cannot run git apply")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(patch.as_bytes())
+            .await
+            .context("cannot write patch to git apply")?;
+    }
+    let output = child.wait_with_output().await.context("git apply failed")?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(stderr.trim_end());
+    }
+    Ok(ShellRunResult {
+        ok: output.status.success(),
+        output: text,
+    })
+}
+
 pub(super) async fn workspace_diff(cwd: &Path, staged: bool) -> Result<WorkspaceDiffResult> {
     let mut command = crate::git::command(cwd, crate::git::Operation::WorkingTree).await;
     if staged {

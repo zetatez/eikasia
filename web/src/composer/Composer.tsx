@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { Session, SessionMode } from "../../../clients/ts/src/index.ts";
-import { COMMANDS, parseSlash, type CommandDef } from "../commands";
+import { parseSlashInCatalog, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
 import { useRuntime } from "../state/runtime";
 
@@ -55,7 +55,7 @@ export function Composer({ session }: { session: Session }) {
     toast,
     openPanel,
   } = useRuntime();
-  const { runSlash } = useCommandRunner();
+  const { catalog, runSlash } = useCommandRunner();
   const sessionId = session.id;
   const transcript = state.transcripts[sessionId];
 
@@ -162,6 +162,17 @@ export function Composer({ session }: { session: Session }) {
     dirtyRef.current = true;
     setText(next);
     textRef.current = next;
+    if (signal.clearImages) {
+      setImages((previous) => {
+        for (const item of previous) {
+          if (item.preview) {
+            URL.revokeObjectURL(item.preview);
+            previewsRef.current.delete(item.preview);
+          }
+        }
+        return [];
+      });
+    }
     if (signal.images && signal.images.length > 0) {
       setImages((previous) => {
         const room = Math.max(0, maxImages - previous.length);
@@ -268,21 +279,29 @@ export function Composer({ session }: { session: Session }) {
     setSlashIndex(0);
   }, [text]);
 
-  const slashQuery = text.startsWith("/") && !/\s/.test(text) && images.length === 0 ? text.slice(1) : null;
+  const commandMatch = text.match(/^\s*([/:])([^\s]*)/);
+  const slashPrefix = commandMatch && images.length === 0 ? (commandMatch[1] as "/" | ":") : null;
+  const slashQuery =
+    commandMatch && slashPrefix && !/\s/.test(text) ? commandMatch[2] : null;
   const suggestions = useMemo<CommandDef[]>(() => {
     if (slashQuery === null) return [];
     const needle = slashQuery.toLowerCase();
-    if (!needle) return COMMANDS;
-    return COMMANDS.filter(
-      (command) =>
-        command.slash.startsWith(needle) ||
-        command.id.startsWith(needle) ||
-        command.label.toLowerCase().includes(needle),
-    ).slice(0, 12);
-  }, [slashQuery]);
+    const matches = (command: CommandDef) =>
+      (needle
+        ? command.name.toLowerCase().startsWith(needle) ||
+          command.slash.toLowerCase().startsWith(needle) ||
+          command.id.toLowerCase().startsWith(needle) ||
+          command.label.toLowerCase().includes(needle)
+        : true);
+    const found = catalog.filter(matches).slice(0, 12);
+    if (!needle) return found;
+    // An alias in the TUI menu resolves to its canonical command; show the
+    // canonical row once instead of a duplicate.
+    return found;
+  }, [catalog, slashQuery]);
 
   const pickSuggestion = (command: CommandDef) => {
-    const value = `/${command.slash} `;
+    const value = `${slashPrefix ?? "/"}${command.name} `;
     updateText(value);
     setSlashIndex(0);
     requestAnimationFrame(() => {
@@ -383,15 +402,19 @@ export function Composer({ session }: { session: Session }) {
     });
   };
 
-  const clearComposer = () => {
+  const clearPrompt = () => {
     dirtyRef.current = true;
     setText("");
     textRef.current = "";
     dispatch({ type: "draft/set", sessionId, text: "" });
     serverDraftRef.current = "";
     void rpc("draft.set", { session_id: sessionId, text: "" }).catch(() => undefined);
-    clearImages();
     setError(null);
+  };
+
+  const clearComposer = () => {
+    clearPrompt();
+    clearImages();
   };
 
   const running =
@@ -413,18 +436,20 @@ export function Composer({ session }: { session: Session }) {
       return;
     }
     if (!trimmed && ready.length === 0) return;
-    if (trimmed && ready.length === 0) {
-      const parsed = parseSlash(trimmed);
-      if (parsed) {
-        clearComposer();
-        setSending(true);
-        try {
-          await runSlash(trimmed);
-        } finally {
-          setSending(false);
+    if (trimmed && ready.length === 0 && /^[\/:]/.test(trimmed)) {
+      const parsed = parseSlashInCatalog(catalog, trimmed);
+      setSending(true);
+      try {
+        if (parsed) {
+          // TUI prompt commands clear the draft before dispatch; /init then
+          // installs its own prompt. Attachments stay untouched.
+          clearPrompt();
         }
-        return;
+        await runSlash(trimmed);
+      } finally {
+        setSending(false);
       }
+      return;
     }
     setSending(true);
     setError(null);
@@ -519,7 +544,7 @@ export function Composer({ session }: { session: Session }) {
       }
       if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         const active = suggestions[Math.min(slashIndex, suggestions.length - 1)];
-        if (active && slashQuery !== active.slash) {
+        if (active && (slashQuery ?? "").toLowerCase() !== active.name.toLowerCase()) {
           event.preventDefault();
           pickSuggestion(active);
           return;
@@ -657,7 +682,7 @@ export function Composer({ session }: { session: Session }) {
               onMouseEnter={() => setSlashIndex(index)}
               onClick={() => pickSuggestion(command)}
             >
-              <span className="slash-name mono">/{command.slash}</span>
+              <span className="slash-name mono">{slashPrefix ?? "/"}{command.name}</span>
               <span className="slash-label">{command.label}</span>
               <span className="slash-hint muted tiny">{command.hint}</span>
               {command.keys ? <kbd>{command.keys}</kbd> : null}

@@ -4549,7 +4549,6 @@ mod tests {
         config.server.web_password = Some(password.clone());
         config.server.web_dir = Some(web_dir.to_string_lossy().into_owned());
         config.server.public_url = Some("https://eikasia.example.test".to_string());
-        config.server.remote_full = false;
         config.load_cwd = dir.clone();
         let data_dir = dir.join("data");
         let socket = dir.join("eikasia.sock");
@@ -4856,7 +4855,7 @@ mod tests {
             .expect("session id")
             .to_string();
 
-        // Full mode is allowed even though server.remote_full is false.
+        // Web owner can enable full mode.
         let (status, _, body) = send_http(
             daemon.port,
             &rpc(

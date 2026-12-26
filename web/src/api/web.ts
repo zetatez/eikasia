@@ -1,9 +1,35 @@
 import { baseUrl, webFetch, EikasiaError } from "./client";
 import type { Session, Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 
+export interface ThemeSlots {
+  background?: string | null;
+  normal?: string | null;
+  comment?: string | null;
+  string?: string | null;
+  function?: string | null;
+  error?: string | null;
+  diff_add?: string | null;
+  diff_delete?: string | null;
+  panel?: string | null;
+  stripe?: string | null;
+}
+
+export interface ThemePalette {
+  name: string;
+  description: string;
+  slots: ThemeSlots;
+}
+
+export interface WebThemes {
+  current: string;
+  presets: ThemePalette[];
+  custom: ThemePalette[];
+}
+
 export interface WebConfig {
   version: string;
   config_path?: string;
+  themes?: WebThemes;
   layouts: { enabled: string[]; default: string };
   images: { max_prompt_images: number; max_image_bytes: number };
   features: Record<string, boolean>;

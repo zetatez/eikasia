@@ -59,7 +59,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
       - name: Build packages
-        run: make ${{ matrix.package }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            make ${{ matrix.package }} VERSION="${GITHUB_REF_NAME#v}"
+          else
+            make ${{ matrix.package }}
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -93,16 +98,39 @@ jobs:
           path: "dist/*.pkg.tar.*"
           if-no-files-found: error
 
+  windows:
+    name: windows-x86_64
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and package Windows binaries
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.0.0' }
+          ./scripts/build-windows.ps1
+          ./packaging/windows/package.ps1 -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, arch]
+    needs: [build, arch, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Generate installer checksums
+        working-directory: dist
+        run: sha256sum -- *.tar.gz *.zip > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

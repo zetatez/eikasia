@@ -14,8 +14,8 @@
 - 一次交付完整 owner 客户端能力（覆盖 TUI/daemon 的会话、审批、工作区与诊断面板），
   而不是只做聊天 MVP。
 - 认证只为 Web 配置独立密码，不依赖 `server.token`，也不回退到它。
-- Web 登录后就是 **owner**，不叠加 Web 专属权限限制（不限制目录、不限制 RPC 子集、
-  `full` 模式不依赖 `server.remote_full`）。
+- Web 登录后就是 **owner**，不叠加 Web 专属权限限制（不限制目录、不限制 RPC 子集，
+  `full` 模式默认允许）。
 - 布局严格对齐 TUI 的 pane 布局系统与 workspace 持久化语义，而不是另造一套
   Workbench/Focus/Tabs/Split 预设。
 - UI 现代、干净、mobile-first；桌面与移动端都可用。
@@ -75,7 +75,6 @@ token = "{env:EIKASIA_REMOTE_TOKEN}"      # 现有字段，仍是 HTTP/TCP API �
 web_password = "{file:~/.config/eikasia/web-password}"  # 新增：Web 登录密码（独立）
 web_dir = "web/dist"                 # 新增：构建好的前端目录
 public_url = "https://eikasia.example.com"  # 已有：HTTPS 下用于 Secure cookie、分享链接
-remote_full = false                  # 继续只管 bearer remote；不影响 Web owner
 ```
 
 - `web_password`：非空字符串；支持现有 `{env:NAME}` / `{file:path}` 占位符；新增环境变量
@@ -267,9 +266,8 @@ impl Origin {
 | 现有检查 | `Origin::Remote`（bearer token） | `Origin::Web`（cookie owner） |
 | --- | --- | --- |
 | `shell.run` / `pair.*` / `share.*` 仅 Unix socket | 继续拒绝 | 允许 |
-| `session.mode` `full` 需 `server.remote_full` | 继续受开关控制 | 无条件允许 |
+| `session.mode` `full` | 允许 | 允许 |
 | `session.create`/`session.cd` cwd 围栏、`remote_workspace_root` | 继续限制在 daemon workspace 下 | 不围栏，可访问 daemon 主机可读写的任意目录 |
-| `remote_full_allowed()` | 读配置 | 不参与判断 |
 
 **安全后果（必须写进文档与配置模板）**：`web_password` 是完整的 owner 凭据。登录后可在
 daemon 主机上执行任意 shell 命令（`shell.run`）、创建/吊销 pairing token、创建 share
@@ -584,8 +582,8 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
 - store：web session 创建/查找/滑动续期/删除/过期清理/`password_tag` 不匹配拒绝。
 - HTTP：登录成功/失败/限流 429；cookie 鉴权访问 `/rpc`、`/api/v1`、`/events`；缺失/
   错误 `X-Eikasia-Web` 403；错误 Origin 403；bearer 不受 CSRF 约束；登出清 cookie。
-- owner 语义：`Origin::Web` 可用 `shell.run`、`pair.*`、`share.*`、`session.mode full`
-  （即使 `remote_full=false`）、可创建/切换 workspace 外目录；`Origin::Remote` 行为不变
+- owner 语义：`Origin::Web` 可用 `shell.run`、`pair.*`、`share.*`、`session.mode full`、
+  可创建/切换 workspace 外目录；`Origin::Remote` 仍受限 owner-only 方法与 workspace 围栏
   （回归测试）。
 - 静态服务：文件 MIME、index 缓存头、资源 immutable、SPA fallback 白名单、`..`/编码
   穿越/符号链接逃逸拒绝、未知 API 仍 JSON 404、无 `web_dir` 时 404。

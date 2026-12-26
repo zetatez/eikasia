@@ -5,7 +5,7 @@ A local coding agent with persistent sessions.
 The agent runs in a long-lived daemon, so a turn keeps going after you close the terminal. The
 terminal UI and other frontends attach to that same state.
 
-<p align="center"><img src="assets/eikasia-two-panes-math.png" alt="eikasia TUI with two panes and rendered math" width="70%"></p>
+<p align="center"><img src="assets/20261227020958.png" alt="eikasia TUI with two panes and rendered math" width="70%"></p>
 
 ## Why eikasia
 
@@ -19,6 +19,22 @@ attach to the same state, so a turn survives switching clients.
 - Any OpenAI-compatible endpoint, or a native Anthropic, Gemini or DeepSeek protocol.
 
 ## Install
+
+Install or update to the latest stable [GitHub release](https://github.com/zetatez/eikasia/releases):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zetatez/eikasia/master/scripts/install.sh | sh
+```
+
+The script selects the build for Linux or macOS (x86-64 and ARM64), or Windows
+(x86-64, run the command in Git Bash). On Termux it builds the tagged source
+after `pkg install git rust clang`. It installs `e` and `eikasiad` into
+`~/.local/bin` (`$PREFIX/bin` on Termux); add that directory to `PATH` if needed.
+Run the same command to update, or set `EIKASIA_INSTALL_DIR` for a custom install
+directory. Installations managed by a system package manager should be updated
+through that package manager. A running daemon keeps serving until it is restarted.
+
+To build from a local checkout:
 
 ```sh
 make install   # incremental build; installs e and eikasiad to ~/.local/bin

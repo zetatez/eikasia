@@ -1,4 +1,5 @@
 import { Panel } from "../components/Panel";
+import { INHERIT_THEME, themePalettes } from "../theme";
 import { DEFAULT_LAYOUTS, LAYOUT_LABELS, layoutLabel, resolveLayout } from "../layout/layoutNames";
 import { useRuntime } from "../state/runtime";
 
@@ -7,6 +8,7 @@ export function SettingsPanel() {
     state,
     prefs,
     setTheme,
+    setColorscheme,
     setFontSize,
     setDefaultLayout,
     closePanel,
@@ -58,6 +60,23 @@ export function SettingsPanel() {
             ))}
           </div>
           <span className="muted tiny">Saved in this browser only.</span>
+        </div>
+        <div className="field">
+          <span>Colorscheme</span>
+          <select
+            value={prefs.colorscheme ?? INHERIT_THEME}
+            onChange={(event) =>
+              setColorscheme(event.target.value === INHERIT_THEME ? null : event.target.value)
+            }
+          >
+            <option value={INHERIT_THEME}>Inherit (web theme)</option>
+            {themePalettes(config).map((palette) => (
+              <option key={palette.name} value={palette.name}>
+                {palette.name} — {palette.description}
+              </option>
+            ))}
+          </select>
+          <span className="muted tiny">Shared palette names from daemon config [theme].</span>
         </div>
         <div className="field">
           <span>Conversation text size — {prefs.fontSize}px</span>
@@ -121,6 +140,7 @@ export function SettingsPanel() {
             onClick={() => {
               try { localStorage.removeItem("eikasia.web.prefs.v1"); } catch { /* ignore */ }
               setTheme("system");
+              setColorscheme(null);
               setFontSize(14);
               setDefaultLayout(null);
               toast("success", "UI preferences reset");

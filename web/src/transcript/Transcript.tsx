@@ -346,6 +346,24 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     if (element) element.scrollTop = element.scrollHeight;
   }, [sessionId]);
 
+  const jumpRef = useRef(0);
+  useEffect(() => {
+    const jump = state.ui.historyJump;
+    if (!jump || jump.sessionId !== sessionId || jump.nonce === jumpRef.current) return;
+    jumpRef.current = jump.nonce;
+    const index = events.findIndex((event) => event.seq === jump.seq);
+    if (index >= 0 && events.length - index > windowLimit) {
+      setWindowLimit(events.length - index);
+    }
+    stickRef.current = false;
+    const scroll = () => {
+      const target = document.getElementById(`event-${jump.seq}`);
+      target?.scrollIntoView({ block: "center" });
+    };
+    requestAnimationFrame(scroll);
+    setTimeout(scroll, 60);
+  }, [events, sessionId, state.ui.historyJump, windowLimit]);
+
   useEffect(() => {
     const element = scrollRef.current;
     if (!element || !stickRef.current) return;

@@ -367,23 +367,18 @@ impl App {
         self.layout
     }
 
-    /// Horizontal layout shows the first pane plus the next four panes after
-    /// it. If focus moved into a hidden pane, slide the tail window so the
-    /// focused pane stays visible.
-    pub(super) fn horizontal_visible_indices(&self) -> Vec<usize> {
+    /// Keep the first pane and slide the remaining slots to include the focus.
+    fn visible_pane_indices(&self, capacity: usize) -> Vec<usize> {
         let len = self.views.len();
-        if len <= HORIZONTAL_TAIL_PANES + 1 {
+        if len <= capacity {
             return (0..len).collect();
         }
-        let start = if self.focused > HORIZONTAL_TAIL_PANES {
-            self.focused + 1 - HORIZONTAL_TAIL_PANES
-        } else {
-            1
-        };
-        let mut indices = Vec::with_capacity(HORIZONTAL_TAIL_PANES + 1);
-        indices.push(0);
-        indices.extend(start..(start + HORIZONTAL_TAIL_PANES).min(len));
-        indices
+        if capacity == 1 {
+            return vec![self.focused];
+        }
+        let tail = capacity - 1;
+        let start = (self.focused + 1).saturating_sub(tail).max(1);
+        std::iter::once(0).chain(start..start + tail).collect()
     }
 
     pub(super) fn draw_panes(&mut self, frame: &mut Frame, area: Rect) {
@@ -409,11 +404,12 @@ impl App {
             self.draw_pane(frame, area, self.focused);
             return;
         }
-        let indices: Vec<usize> = if layout == PaneLayout::Horizontal {
-            self.horizontal_visible_indices()
-        } else {
-            (0..self.views.len()).collect()
+        let capacity = match layout {
+            PaneLayout::Horizontal => HORIZONTAL_TAIL_PANES + 1,
+            PaneLayout::Columns => columns_capacity(area),
+            _ => self.views.len(),
         };
+        let indices = self.visible_pane_indices(capacity);
         let rects = layout_pane_rects(layout, area, indices.len());
         self.pane_areas.clear();
         self.pane_areas

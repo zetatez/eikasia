@@ -37,10 +37,12 @@ import {
 import { useMediaQuery } from "../layout/hooks";
 import { DEFAULT_LAYOUTS, resolveLayout } from "../layout/layoutNames";
 import { usePrefs } from "./prefs";
+import { applyColorscheme } from "../theme";
 import {
   actionsForNotification,
   initialAppState,
   reducer,
+  renderUiNodeText,
   type Action,
   type AppState,
   type ProjectRow,
@@ -54,11 +56,33 @@ export interface SessionListPayload {
   projects: ProjectRow[];
 }
 
+export interface PluginUiActionResult {
+  ok?: boolean;
+  node?: Record<string, any> | null;
+  body?: string | null;
+  prompt?: string | null;
+  close?: boolean;
+  error?: string | null;
+}
+
+export interface PluginUiRenderResult {
+  title?: string;
+  node?: Record<string, any> | null;
+  body?: string;
+}
+
+export interface PluginCommandResult {
+  ok?: boolean;
+  prompt?: string | null;
+  output?: string | null;
+}
+
 export interface RuntimeValue {
   state: AppState;
   dispatch: (action: Action) => void;
   prefs: ReturnType<typeof usePrefs>["prefs"];
   setTheme: ReturnType<typeof usePrefs>["setTheme"];
+  setColorscheme: ReturnType<typeof usePrefs>["setColorscheme"];
   setFontSize: ReturnType<typeof usePrefs>["setFontSize"];
   setDefaultLayout: ReturnType<typeof usePrefs>["setDefaultLayout"];
   setMath: ReturnType<typeof usePrefs>["setMath"];
@@ -98,6 +122,23 @@ export interface RuntimeValue {
     title: string,
     context?: Record<string, unknown>,
   ) => void;
+  showPluginPanel: (
+    plugin: string,
+    id: string,
+    surface: string,
+    title: string,
+    result: PluginUiRenderResult,
+  ) => void;
+  applyPluginUiActionResult: (
+    plugin: string,
+    id: string,
+    action: string,
+    result: PluginUiActionResult,
+  ) => Promise<void>;
+  applyPluginCommandResult: (
+    sessionId: string,
+    result: PluginCommandResult,
+  ) => Promise<void>;
 }
 
 export const RuntimeContext = createContext<RuntimeValue | null>(null);
@@ -192,6 +233,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const prefsApi = usePrefs();
   const prefRef = useRef(prefsApi.prefs);
   prefRef.current = prefsApi.prefs;
+
+  useEffect(() => {
+    applyColorscheme(state.config, prefsApi.prefs.colorscheme);
+  }, [state.config, prefsApi.prefs.colorscheme]);
 
   const notifyError = useCallback((error: unknown, prefix?: string) => {
     if (isUnauthorized(error)) return;
@@ -778,6 +823,117 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const showPluginPanel = useCallback(
+    (
+      plugin: string,
+      id: string,
+      surface: string,
+      title: string,
+      result: PluginUiRenderResult,
+    ): void => {
+      const body = result.node
+        ? renderUiNodeText(result.node, plugin, id)
+        : result.body && result.body.trim()
+          ? result.body
+          : "plugin returned an empty panel";
+      const finalTitle = title.trim() ? title : id;
+      dispatch({
+        type: "ui/panel",
+        panel: "text",
+        context: {
+          title: `${plugin} · ${finalTitle}`,
+          plugin,
+          id,
+          surface,
+          panelTitle: finalTitle,
+          body,
+        },
+        pluginPanel: { plugin, id, surface, title: finalTitle },
+      });
+      dispatch({ type: "status/set", status: `${plugin} · ${finalTitle} · Esc closes` });
+    },
+    [],
+  );
+
+  const applyPluginUiActionResult = useCallback(
+    async (
+      plugin: string,
+      id: string,
+      action: string,
+      result: PluginUiActionResult,
+    ): Promise<void> => {
+      if (!result.ok) {
+        const message = result.error || "plugin rejected the action";
+        dispatch({ type: "status/set", status: `plugin ${plugin}: ${action} failed` });
+        dispatch({ type: "error/set", error: message });
+      }
+      if (result.prompt && result.prompt.trim()) {
+        const focused =
+          stateRef.current.workspaces[stateRef.current.activeCwd]?.focused ?? null;
+        if (focused) {
+          try {
+            await sendPrompt(focused, result.prompt);
+          } catch (error) {
+            notifyError(error, "plugin prompt");
+          }
+        } else {
+          dispatch({
+            type: "error/set",
+            error: "attach a session to run a plugin prompt",
+          });
+        }
+      }
+      if (result.close) {
+        dispatch({ type: "plugin/uiClose", plugin, id });
+        dispatch({
+          type: "status/set",
+          status: `plugin ${plugin}: ${action} closed the panel`,
+        });
+      } else if (result.ok && (result.node || result.body !== undefined)) {
+        const panel = stateRef.current.ui.pluginPanel;
+        const current =
+          panel && panel.plugin === plugin && panel.id === id
+            ? panel
+            : { surface: "panel", title: id };
+        showPluginPanel(plugin, id, current.surface, current.title, {
+          title: current.title,
+          node: result.node,
+          body: result.body ?? undefined,
+        });
+      } else if (result.ok) {
+        dispatch({ type: "status/set", status: `plugin ${plugin}: ${action} ok` });
+      }
+      await refreshPluginHealth();
+    },
+    [notifyError, refreshPluginHealth, sendPrompt, showPluginPanel],
+  );
+
+  const applyPluginCommandResult = useCallback(
+    async (sessionId: string, result: PluginCommandResult): Promise<void> => {
+      if (!result.ok) {
+        dispatch({ type: "error/set", error: "plugin command failed" });
+        dispatch({ type: "status/set", status: "plugin command failed" });
+      }
+      if (result.prompt && result.prompt.trim()) {
+        try {
+          await sendPrompt(sessionId, result.prompt);
+        } catch (error) {
+          notifyError(error, "plugin command");
+        }
+      } else if (result.output && result.output.trim()) {
+        const status = result.output.replace(/\n/g, " ").slice(0, 100);
+        dispatch({ type: "status/set", status });
+        dispatch({
+          type: "ui/panel",
+          panel: "text",
+          context: { title: "plugin command", body: result.output },
+          pluginPanel: null,
+        });
+      }
+    },
+    [notifyError, sendPrompt],
+  );
+
   const uploadImage = useCallback(
     async (file: File | Blob, name?: string): Promise<UploadedImage> => {
       try {
@@ -1119,6 +1275,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       dispatch,
       prefs: prefsApi.prefs,
       setTheme: prefsApi.setTheme,
+      setColorscheme: prefsApi.setColorscheme,
       setFontSize: prefsApi.setFontSize,
       setDefaultLayout: prefsApi.setDefaultLayout,
       setMath: prefsApi.setMath,
@@ -1152,11 +1309,15 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       refreshPluginHealth,
       openText,
       openPluginSurface,
+      showPluginPanel,
+      applyPluginUiActionResult,
+      applyPluginCommandResult,
     }),
     [
       state,
       prefsApi.prefs,
       prefsApi.setTheme,
+      prefsApi.setColorscheme,
       prefsApi.setFontSize,
       prefsApi.setDefaultLayout,
       prefsApi.setMath,
@@ -1190,6 +1351,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       refreshPluginHealth,
       openText,
       openPluginSurface,
+      showPluginPanel,
+      applyPluginUiActionResult,
+      applyPluginCommandResult,
     ],
   );
 

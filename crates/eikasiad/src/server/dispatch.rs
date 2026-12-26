@@ -1,17 +1,14 @@
 use super::*;
 
-impl Daemon {
-    /// Whether the owner let authenticated remote clients use `full` mode.
-    ///
-    /// Read from the trusted config on every call, so turning the option off
-    /// takes effect for the next request instead of at the next restart. It is
-    /// deliberately not a session field: a client cannot set it, and it never
-    /// widens what any session may do — it only stops the remote fence from
-    /// hiding a `full` capability the owner already granted locally.
-    pub(super) fn remote_full_allowed(&self) -> bool {
-        self.config.load().server.remote_full
-    }
+#[derive(Deserialize)]
+struct ApplyPatchParams {
+    session_id: eikasia_core::SessionId,
+    patch: String,
+    #[serde(default)]
+    unstage: bool,
+}
 
+impl Daemon {
     pub(super) async fn handle_from(
         self: &Arc<Self>,
         request: &Request,
@@ -32,7 +29,6 @@ impl Daemon {
         origin: Origin,
     ) -> Result<Value> {
         if !origin.is_owner() {
-            let full_allowed = self.remote_full_allowed();
             match request.method.as_str() {
                 // A formatted shell command runs with the daemon user's own
                 // environment; a shared token must not reach it.
@@ -56,15 +52,8 @@ impl Daemon {
                         "sharing is only available over the local Unix socket",
                     ))
                 }
-                // `full` mode is the owner's blanket opt-in: it permits
-                // external writes and unsandboxed commands. `create_session`
-                // and `set_cwd` also fence the workspace for remote callers.
-                "session.mode" => {
-                    let params: ModeParams = parse_params(request.params.clone())?;
-                    if params.mode == SessionMode::Full && !full_allowed {
-                        return Err(rpc("forbidden", "remote clients cannot enable full mode"));
-                    }
-                }
+                // `create_session` and `set_cwd` also fence the workspace for
+                // remote callers.
                 "prompt.submit" => {
                     let params: SubmitParams = parse_params(request.params.clone())?;
                     let session = self.require_session(&params.session_id)?;
@@ -75,28 +64,13 @@ impl Daemon {
                         ));
                     }
                     self.validate_remote_cwd(&session.cwd)?;
-                    if self.session_mode(&session) == SessionMode::Full && !full_allowed {
-                        return Err(rpc(
-                            "forbidden",
-                            "remote clients cannot run turns in full-mode sessions",
-                        ));
-                    }
                 }
                 // Integration can run tests and start an internal agent turn,
-                // so it follows the same workspace and mode restrictions.
+                // so it follows the same workspace restriction.
                 "session.ready" | "integration.continue" => {
                     let params: SessionRef = parse_params(request.params.clone())?;
                     let session = self.require_session(&params.session_id)?;
                     self.validate_remote_cwd(&session.cwd)?;
-                    if !full_allowed
-                        && (session.mode == SessionMode::Full
-                            || self.session_mode(&session) == SessionMode::Full)
-                    {
-                        return Err(rpc(
-                            "forbidden",
-                            "remote clients cannot prepare full-mode sessions",
-                        ));
-                    }
                 }
                 "session.worktree.remove" => {
                     let params: WorktreeRemoveParams = parse_params(request.params.clone())?;
@@ -107,51 +81,27 @@ impl Daemon {
                     let params: ForkParams = parse_params(request.params.clone())?;
                     let source = self.require_session(&params.session_id)?;
                     self.validate_remote_cwd(&source.cwd)?;
-                    // A fork copies the persisted mode, so a temporary
-                    // override must not make a full-mode session look safe.
-                    if !full_allowed
-                        && (source.mode == SessionMode::Full
-                            || self.session_mode(&source) == SessionMode::Full)
-                    {
-                        return Err(rpc(
-                            "forbidden",
-                            "remote clients cannot fork full-mode sessions",
-                        ));
-                    }
                 }
                 "session.rewind" => {
                     let params: RewindParams = parse_params(request.params.clone())?;
                     let session = self.require_session(&params.session_id)?;
                     self.validate_remote_cwd(&session.cwd)?;
-                    // Rewind forks the persisted mode as well.
-                    if !full_allowed
-                        && (session.mode == SessionMode::Full
-                            || self.session_mode(&session) == SessionMode::Full)
-                    {
-                        return Err(rpc(
-                            "forbidden",
-                            "remote clients cannot rewind full-mode sessions",
-                        ));
-                    }
+                }
+                "session.apply_patch" => {
+                    let params: ApplyPatchParams = parse_params(request.params.clone())?;
+                    let session = self.require_session(&params.session_id)?;
+                    self.validate_remote_cwd(&session.cwd)?;
                 }
                 "project.open" => {
                     let params: ProjectOpenParams = parse_params(request.params.clone())?;
                     self.validate_remote_cwd(&params.cwd)?;
                 }
                 "session.import" => {
-                    // The document carries its own mode and working directory;
-                    // a remote caller must not smuggle in either.
+                    // A remote caller must not import a working directory
+                    // outside the daemon's workspace.
                     let params: SessionImportParams = parse_params(request.params.clone())?;
                     if let Some(cwd) = params.cwd.as_deref() {
                         self.validate_remote_cwd(cwd)?;
-                    }
-                    let document: SessionExport = serde_json::from_str(&params.json)
-                        .map_err(|err| rpc("invalid_export", format!("invalid export: {err}")))?;
-                    if document.session.mode == SessionMode::Full && !full_allowed {
-                        return Err(rpc(
-                            "forbidden",
-                            "remote clients cannot import full-mode sessions",
-                        ));
                     }
                 }
                 _ => {}
@@ -1658,6 +1608,18 @@ impl Daemon {
                 let result = workspace_diff(&session.cwd, params.staged)
                     .await
                     .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(result)?)
+            }
+            "session.apply_patch" => {
+                let params: ApplyPatchParams = parse_params(request.params.clone())?;
+                if params.patch.trim().is_empty() {
+                    return Err(rpc("invalid_params", "patch is empty"));
+                }
+                let session = self.require_session(&params.session_id)?;
+                let result = apply_workspace_patch(&session.cwd, &params.patch, params.unstage)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                self.read_cache.lock().await.invalidate();
                 Ok(serde_json::to_value(result)?)
             }
             "doctor.report" => Ok(serde_json::to_value(DoctorReport {

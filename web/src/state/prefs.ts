@@ -4,6 +4,7 @@ export type ThemePreference = "system" | "light" | "dark";
 
 export interface Prefs {
   theme: ThemePreference;
+  colorscheme: string | null;
   fontSize: number;
   defaultLayout: string | null;
   math: boolean;
@@ -14,7 +15,9 @@ const STORAGE_KEY = "eikasia.web.prefs.v1";
 function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { theme: "system", fontSize: 14, defaultLayout: null, math: true };
+    if (!raw) {
+      return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true };
+    }
     const parsed = JSON.parse(raw) as Partial<Prefs>;
     const theme =
       parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
@@ -26,12 +29,13 @@ function loadPrefs(): Prefs {
         : 14;
     return {
       theme,
+      colorscheme: typeof parsed.colorscheme === "string" ? parsed.colorscheme : null,
       fontSize,
       defaultLayout: typeof parsed.defaultLayout === "string" ? parsed.defaultLayout : null,
       math: typeof parsed.math === "boolean" ? parsed.math : true,
     };
   } catch {
-    return { theme: "system", fontSize: 14, defaultLayout: null, math: true };
+    return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true };
   }
 }
 
@@ -49,6 +53,10 @@ export function usePrefs() {
 
   const setTheme = useCallback(
     (theme: ThemePreference) => save({ ...prefs, theme }),
+    [prefs, save],
+  );
+  const setColorscheme = useCallback(
+    (colorscheme: string | null) => save({ ...prefs, colorscheme }),
     [prefs, save],
   );
   const setFontSize = useCallback(
@@ -90,5 +98,5 @@ export function usePrefs() {
     return () => media.removeEventListener("change", apply);
   }, [prefs.theme, prefs.fontSize]);
 
-  return { prefs, setTheme, setFontSize, setDefaultLayout, setMath };
+  return { prefs, setTheme, setColorscheme, setFontSize, setDefaultLayout, setMath };
 }

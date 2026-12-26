@@ -502,23 +502,13 @@ async fn http_transport_serves_health_rpc_and_server_sent_events_body() -> anyho
         .expect("created session id")
         .to_string();
 
-    // Remote clients cannot execute local shell commands, enable full mode, or
-    // point a session outside the daemon's workspace.
+    // Remote clients cannot execute local shell commands or point a session
+    // outside the daemon's workspace.
     for (id, method, params) in [
         (
             4,
             "shell.run",
             json!({"session_id": target.clone(), "command": "printf remote-pwn"}),
-        ),
-        (
-            5,
-            "session.mode",
-            json!({"session_id": target.clone(), "mode": "full"}),
-        ),
-        (
-            6,
-            "session.create",
-            json!({"name": "full", "cwd": dir.clone(), "mode": "full"}),
         ),
         (7, "session.create", json!({"name": "escape", "cwd": "/"})),
         (
@@ -541,72 +531,33 @@ async fn http_transport_serves_health_rpc_and_server_sent_events_body() -> anyho
         );
     }
 
-    // A local full-mode session stays with the owner: importing, forking,
-    // rewinding or prompting it is forbidden for a shared token.
-    let local_session: SessionResult = local
-        .request(
-            "session.create",
-            json!({"name": "local-full", "cwd": dir.clone()}),
-        )
+    // Full mode is available to authenticated remote clients by default.
+    let response = http
+        .post(format!("{base}/rpc"))
+        .bearer_auth("http-secret")
+        .json(&json!({
+            "id": 5,
+            "method": "session.mode",
+            "params": {"session_id": target.clone(), "mode": "full"},
+        }))
+        .send()
         .await?;
-    local
-        .request::<Value>(
-            "session.mode",
-            json!({"session_id": local_session.session.id, "mode": "full"}),
-        )
+    assert_eq!(response.status(), 200);
+    let response: Value = response.json().await?;
+    assert_eq!(response["result"]["session"]["mode"], "full", "{response}");
+    let response = http
+        .post(format!("{base}/rpc"))
+        .bearer_auth("http-secret")
+        .json(&json!({
+            "id": 6,
+            "method": "session.create",
+            "params": {"name": "full", "cwd": dir.clone(), "mode": "full"},
+        }))
+        .send()
         .await?;
-    let exported: Value = local
-        .request(
-            "session.export",
-            json!({"session_id": local_session.session.id}),
-        )
-        .await?;
-    let export_json = exported["json"].as_str().expect("export json").to_string();
-    for (id, method, params) in [
-        (
-            9,
-            "session.import",
-            json!({"json": export_json, "cwd": dir.clone()}),
-        ),
-        (
-            10,
-            "session.fork",
-            json!({"session_id": local_session.session.id}),
-        ),
-        (
-            11,
-            "session.rewind",
-            json!({"session_id": local_session.session.id}),
-        ),
-        (
-            12,
-            "prompt.submit",
-            json!({"session_id": local_session.session.id, "text": "remote full"}),
-        ),
-        (
-            14,
-            "session.ready",
-            json!({"session_id": local_session.session.id}),
-        ),
-        (
-            15,
-            "integration.continue",
-            json!({"session_id": local_session.session.id}),
-        ),
-    ] {
-        let response = http
-            .post(format!("{base}/rpc"))
-            .bearer_auth("http-secret")
-            .json(&json!({"id": id, "method": method, "params": params}))
-            .send()
-            .await?;
-        assert_eq!(response.status(), 200);
-        let response: Value = response.json().await?;
-        assert_eq!(
-            response["error"]["code"], "forbidden",
-            "{method} was not refused for a remote client: {response}"
-        );
-    }
+    assert_eq!(response.status(), 200);
+    let response: Value = response.json().await?;
+    assert_eq!(response["result"]["session"]["mode"], "full", "{response}");
 
     // A remote client must not be able to run a turn in a local session whose
     // working directory is outside the exposed workspace.

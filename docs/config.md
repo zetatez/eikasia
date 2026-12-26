@@ -578,8 +578,10 @@ grid, `stack-hori` and `stack-vert` put one master pane across the top and split
 body into rows or columns, `buttom` flips that stack so the master stays pane 1 but sits below
 a single row of the other sessions, `hacker` cascades overlapping cards, `tabby` shows one session
 below a tab strip, `horizontal` is a single column, and `columns` (also `/layout-columns`) puts
-every pane in one row of columns filling the full height, with widths shrinking geometrically
-from left to right (2 columns split the width, 3 columns share it 4:2:1, 4 columns 8:4:2:1).
+panes side by side at full height. One visible pane takes the full width, two split it evenly,
+and three or more give the first column up to half the width. The remaining columns shrink
+from left to right while keeping at least 16 terminal cells per pane. If not all panes fit,
+the visible range follows the focus and keeps the first pane when there is room for two or more.
 
 Remove entries to disable those layouts. For example, this keeps only tabby and horizontal:
 
@@ -743,13 +745,9 @@ not contain `index.html`, `eikasiad` refuses to start while serving the HTTP lis
 > use a long random password. Prefer loopback plus an SSH tunnel or a reverse proxy; do not expose
 > the HTTP listener directly to the internet. The daemon does not terminate TLS itself.
 
-`remote_full` is `false` unless set. A shared token proves a caller may talk to the daemon; it does
-not decide whether `full` — external writes and unsandboxed commands — is reachable from another
-machine. Setting `remote_full = true` lets an authenticated remote client use `full`; a project
-layer cannot set it and no RPC can turn it on. It never widens what a session may do, and an
-unauthenticated or wrong-token client still cannot reach any method. The daemon reads this key on
-every request, so a config reload applies it without a restart; `tcp`/`http`/`token` changes still
-need one.
+Authenticated HTTP/TCP clients may use `full` mode. The workspace fence still keeps session creation,
+`cd`, prompts, imports, forks, rewinds and integration actions inside the daemon's workspace;
+`tcp`/`http`/`token` changes still need a restart.
 
 Endpoints, pairing, and the SDK are documented in [HTTP API and SDK](./http-api.md). Keep the
 listeners on loopback and reach them through an SSH tunnel.

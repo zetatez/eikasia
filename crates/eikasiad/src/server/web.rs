@@ -203,9 +203,55 @@ impl Daemon {
         } else {
             enabled
         };
+        let preset_slots = |slots: [(&str, Option<&str>); 10]| {
+            let mut map = serde_json::Map::new();
+            for (name, value) in slots {
+                map.insert(name.to_string(), json!(value));
+            }
+            Value::Object(map)
+        };
+        let presets: Vec<Value> = eikasia_core::config::THEME_PRESETS
+            .iter()
+            .map(|preset| {
+                let slots = [
+                    ("background", preset.background),
+                    ("normal", preset.normal),
+                    ("comment", preset.comment),
+                    ("string", preset.string),
+                    ("function", preset.function),
+                    ("error", preset.error),
+                    ("diff_add", preset.diff_add),
+                    ("diff_delete", preset.diff_delete),
+                    ("panel", preset.panel),
+                    ("stripe", preset.stripe),
+                ];
+                json!({
+                    "name": preset.name,
+                    "description": preset.description,
+                    "slots": preset_slots(slots),
+                })
+            })
+            .collect();
+        let custom: Vec<Value> = config
+            .theme
+            .custom
+            .iter()
+            .map(|(name, palette)| {
+                json!({
+                    "name": name,
+                    "description": "[theme.custom]",
+                    "slots": preset_slots(palette.slots()),
+                })
+            })
+            .collect();
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "config_path": self.config_path.display().to_string(),
+            "themes": {
+                "current": config.theme.preset.clone().unwrap_or_else(|| "inherit".to_string()),
+                "presets": presets,
+                "custom": custom,
+            },
             "layouts": {
                 "enabled": enabled,
                 "default": enabled[0],

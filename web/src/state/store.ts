@@ -375,7 +375,8 @@ export type Action =
   | { type: "commands/set"; custom: CustomCommand[]; plugin: PluginCommandInfo[] }
   | { type: "ui/patch"; patch: Partial<UiState> }
   | { type: "ui/panel"; panel: string | null; context?: Record<string, unknown>; pluginPanel?: PluginPanelState | null }
-  | { type: "ui/historyJump"; sessionId: string; seq: number };
+  | { type: "ui/historyJump"; sessionId: string; seq: number }
+  | { type: "plugin/uiClose"; plugin: string; id: string };
 
 function ensureTranscript(state: AppState, sessionId: string): TranscriptState {
   return state.transcripts[sessionId] ?? emptyTranscript(state.sessions.find((s) => s.id === sessionId) ?? null);
@@ -996,6 +997,27 @@ export function reducer(state: AppState, action: Action): AppState {
                 : state.ui.pluginPanel,
         },
       };
+    case "plugin/uiClose": {
+      const panel = state.ui.panel;
+      const context = state.ui.panelContext;
+      const title = typeof context.title === "string" ? context.title : "";
+      const matchesPanel =
+        state.ui.pluginPanel?.plugin === action.plugin && state.ui.pluginPanel?.id === action.id;
+      const matchesText =
+        panel === "text" && title.startsWith(`${action.plugin} · `);
+      if (!matchesPanel && !matchesText) return state;
+      const nextUi = {
+        ...state.ui,
+        panel: panel === "text" ? null : state.ui.panel,
+        panelContext: panel === "text" ? {} : state.ui.panelContext,
+        pluginPanel: matchesPanel ? null : state.ui.pluginPanel,
+      };
+      return {
+        ...state,
+        ui: nextUi,
+        status: `${action.plugin} closed its panel`,
+      };
+    }
     case "ui/historyJump":
       return {
         ...state,
@@ -1011,6 +1033,118 @@ export function reducer(state: AppState, action: Action): AppState {
     default:
       return state;
   }
+}
+
+/** Render a plugin UiNode tree to plain text, matching the TUI overlay. */
+export function renderUiNodeText(
+  node: Record<string, any>,
+  plugin: string,
+  id: string,
+): string {
+  const out: string[] = [];
+  const append = (current: Record<string, any>, indent = 0) => {
+    const pad = " ".repeat(indent);
+    const kind = String(current?.kind ?? "");
+    switch (kind) {
+      case "text":
+      case "markdown": {
+        const text = String(current.text ?? "");
+        for (const line of text.split("\n")) out.push(`${pad}${line}`);
+        if (!text) out.push("");
+        break;
+      }
+      case "heading":
+        out.push(`${pad}${"#".repeat(Number(current.level ?? 1))} ${String(current.text ?? "")}`);
+        break;
+      case "divider":
+        out.push(`${pad}${"─".repeat(40)}`);
+        break;
+      case "list":
+        for (const item of current.items ?? []) out.push(`${pad}• ${String(item)}`);
+        break;
+      case "table": {
+        const columns: string[] = (current.columns ?? []).map(String);
+        const rows: string[][] = (current.rows ?? []).map((row: unknown[]) =>
+          (row ?? []).map(String),
+        );
+        const widths = columns.map((column, index) => {
+          let width = column.length;
+          for (const row of rows) width = Math.max(width, (row[index] ?? "").length);
+          return width;
+        });
+        const renderRow = (row: string[]) => {
+          let line = pad;
+          row.forEach((cell, index) => {
+            const width = widths[index] ?? 0;
+            line += `${cell}${" ".repeat(Math.max(0, width - cell.length) + 2)}`;
+          });
+          out.push(line);
+        };
+        renderRow(columns);
+        out.push(`${pad}${"─".repeat(widths.reduce((sum, width) => sum + width, 0) + widths.length * 2)}`);
+        for (const row of rows) renderRow(row);
+        break;
+      }
+      case "form": {
+        if (current.title) out.push(`${pad}${String(current.title)}`);
+        for (const field of current.fields ?? []) {
+          const label = field.label ? String(field.label) : String(field.key ?? "");
+          const required = field.required ? " *" : "";
+          const raw = field.value;
+          let value =
+            raw === null || raw === undefined
+              ? ""
+              : typeof raw === "string"
+                ? raw
+                : JSON.stringify(raw);
+          if (field.kind === "select" && Array.isArray(field.options) && field.options.length > 0) {
+            value = `${value}  [${field.options.map((option: any) => String(option.value)).join(" | ")}]`;
+          } else if (!value) {
+            value = field.placeholder ? String(field.placeholder) : "";
+          }
+          out.push(`${pad}${label}${required}: ${value}`);
+          if (field.help) out.push(`${pad}    ${String(field.help)}`);
+        }
+        if (current.submit) {
+          const action = current.submit;
+          out.push(
+            `${pad}[${String(action.label ?? action.id ?? "")}]` +
+              (action.key ? ` (${String(action.key)})` : "") +
+              `  /plugins act ${String(action.id ?? "")}`,
+          );
+        }
+        break;
+      }
+      case "actions":
+        for (const action of current.actions ?? []) {
+          const danger = action.kind === "danger" ? "!" : "";
+          out.push(
+            `${pad}${danger}[${String(action.label ?? action.id ?? "")}]` +
+              (action.key ? ` (${String(action.key)})` : "") +
+              `  /plugins act ${String(action.id ?? "")}  (plugin ${plugin}, surface ${id})`,
+          );
+        }
+        break;
+      case "picker":
+        if (current.title) out.push(`${pad}${String(current.title)}`);
+        for (const item of current.items ?? []) {
+          out.push(
+            `${pad}- ${String(item.title ?? item.id ?? "")}` +
+              (item.subtitle ? ` — ${String(item.subtitle)}` : ""),
+          );
+        }
+        out.push(`${pad}open with /plugins pick ${plugin} ${String(current.id ?? id)}`);
+        break;
+      case "group":
+        if (current.title) out.push(`${pad}${String(current.title)}`);
+        for (const child of current.children ?? []) append(child, indent + 2);
+        break;
+      default:
+        break;
+    }
+  };
+  append(node, 0);
+  return out.join("\n").trimEnd();
 }
 
 /** Convert a daemon SSE notification into the store actions that apply it. */
@@ -1174,6 +1308,51 @@ export function actionsForNotification(
           result: typeof p.result === "string" ? p.result : undefined,
           error: typeof p.error === "string" ? p.error : undefined,
         },
+      ];
+    }
+    case "plugin.ui.open":
+    case "plugin.ui.update": {
+      const plugin = typeof p.plugin === "string" && p.plugin ? p.plugin : "plugin";
+      const id = typeof p.id === "string" && p.id ? p.id : "panel";
+      const surface = typeof p.surface === "string" && p.surface ? p.surface : "panel";
+      const rawTitle = typeof p.title === "string" ? p.title : "";
+      const title = rawTitle.trim() ? rawTitle : id;
+      const body = p.node
+        ? renderUiNodeText(p.node as Record<string, any>, plugin, id)
+        : typeof p.body === "string" && p.body.trim()
+          ? p.body
+          : "plugin returned an empty panel";
+      return [
+        {
+          type: "ui/panel",
+          panel: "text",
+          context: {
+            title: `${plugin} · ${title}`,
+            plugin,
+            id,
+            surface,
+            panelTitle: title,
+            body,
+          },
+          pluginPanel: { plugin, id, surface, title },
+        },
+        { type: "status/set", status: `${plugin} · ${title} · Esc closes` },
+      ];
+    }
+    case "plugin.ui.close": {
+      const plugin = typeof p.plugin === "string" && p.plugin ? p.plugin : "plugin";
+      const id = typeof p.id === "string" ? p.id : "";
+      return [{ type: "plugin/uiClose", plugin, id }];
+    }
+    case "plugin.notify": {
+      const plugin = typeof p.plugin === "string" && p.plugin ? p.plugin : "plugin";
+      const level = typeof p.level === "string" ? p.level : "info";
+      const message = typeof p.message === "string" ? p.message : "";
+      const kind = ["error", "warn", "warning"].includes(level) ? "warning" : "success";
+      const text = `${plugin}: ${message}`;
+      return [
+        { type: "status/set", status: text },
+        { type: "toast/push", kind, message: text },
       ];
     }
     case "process.started":

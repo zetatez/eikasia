@@ -2726,8 +2726,9 @@ enum PaneLayout {
     /// dwm's `layout_hacker`: equally sized cards cascading from the top-left,
     /// with the focused card on top.
     Hacker,
-    /// All panes in one row of columns; each column fills the height and the
-    /// widths shrink geometrically from left to right (2:1, 4:2:1, ...).
+    /// All panes in one row of columns, each filling the height. One pane
+    /// takes the full width, two split it evenly, and three or more give the
+    /// first column up to half the width while the rest shrink to a minimum.
     Columns,
 }
 
@@ -5394,64 +5395,44 @@ fn pane_borders(areas: &[Rect], index: usize) -> Borders {
     borders
 }
 
+/// Leave room for the session number, status, and a short name or text line.
+const COLUMNS_MIN_WIDTH: u16 = 16;
+
 /// All-columns layout: every pane sits in one row of columns filling the
-/// full height, with geometrically shrinking widths from left to right
-/// (weights 2^(n-1), 2^(n-2), ..., 1). Column boundaries are rounded
-/// cumulatively so the widths always sum to `area.width`; every visible
-/// column keeps at least 1 cell (extra panes beyond `area.width` are dropped,
-/// since one cell cannot be split further).
+/// full height. Give the first pane up to half the width, then split the tail
+/// geometrically, reserving the minimum for each pane still to be placed.
 fn columns_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
-    if count == 0 {
-        return Vec::new();
-    }
-    if count == 1 {
-        return vec![area];
-    }
-    let width = usize::from(area.width);
-    if width == 0 {
-        return (0..count)
-            .map(|_| Rect::new(area.x, area.y, 0, area.height))
-            .collect();
-    }
-    let visible = count.min(width);
-    let mut widths = vec![0usize; visible];
-    if visible <= 40 {
-        // u64 holds 2^40, so the exact geometric weights fit without overflow.
-        let total: u64 = (1u64 << visible) - 1;
-        let mut cumulative = 0u64;
-        let mut previous_end = 0usize;
-        for (index, width_slot) in widths.iter_mut().enumerate() {
-            let weight = 1u64 << (visible - 1 - index);
-            cumulative += weight;
-            let end = ((width as u64 * cumulative + total / 2) / total) as usize;
-            *width_slot = end - previous_end;
-            previous_end = end;
-        }
-    } else {
-        // Pathological column counts: one cell each, and the remainder goes
-        // to the widest (leftmost) column so every column still fits.
-        widths.fill(1);
-        widths[0] += width - visible;
-    }
-    // Every visible column must keep at least one cell. When rounding leaves a
-    // trailing column empty, shrink the widest earlier column that can spare
-    // it (leftmost first), never letting any column drop below 1.
-    for index in 0..visible {
-        while widths[index] == 0 {
-            let Some(donor) = (0..index).find(|&earlier| widths[earlier] > 1) else {
-                break;
+    let count = count.min(columns_capacity(area));
+    let mut remaining = area.width;
+    let mut x = area.x;
+    (0..count)
+        .map(|index| {
+            let tail = count - index - 1;
+            let width = if tail == 0 {
+                remaining
+            } else {
+                // With 17 or more tail panes the geometric share rounds to
+                // half for any u16 width; cap the shift for those cases.
+                let weight = 1u32 << tail.min(17);
+                let ideal = if index == 0 {
+                    remaining.div_ceil(2)
+                } else {
+                    let total = 2 * weight - 1;
+                    ((u64::from(remaining) * u64::from(weight) + u64::from(total / 2))
+                        / u64::from(total)) as u16
+                };
+                ideal.min(remaining - tail as u16 * COLUMNS_MIN_WIDTH)
             };
-            widths[donor] -= 1;
-            widths[index] += 1;
-        }
-    }
-    let mut rects = Vec::with_capacity(visible);
-    let mut x = u32::from(area.x);
-    for width_slot in widths {
-        rects.push(Rect::new(x as u16, area.y, width_slot as u16, area.height));
-        x += width_slot as u32;
-    }
-    rects
+            let rect = Rect::new(x, area.y, width, area.height);
+            remaining -= width;
+            x = x.saturating_add(width);
+            rect
+        })
+        .collect()
+}
+
+fn columns_capacity(area: Rect) -> usize {
+    usize::from((area.width / COLUMNS_MIN_WIDTH).max(1))
 }
 
 fn layout_pane_rects(layout: PaneLayout, area: Rect, count: usize) -> Vec<Rect> {

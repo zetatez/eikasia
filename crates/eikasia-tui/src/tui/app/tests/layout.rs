@@ -520,69 +520,80 @@ fn layout_names_accept_void_spellings() {
 }
 
 #[test]
-fn columns_layout_puts_every_pane_in_one_row_with_shrinking_widths() {
-    let area = Rect::new(0, 0, 80, 20);
-    for (count, expected) in [
-        (1usize, vec![80u16]),
-        (2, vec![53, 27]),
-        (3, vec![46, 23, 11]),
-        (4, vec![43, 21, 11, 5]),
-        (5, vec![41, 21, 10, 5, 3]),
+fn columns_layout_fills_the_body_and_reserves_space_for_the_tail() {
+    for (width, count, expected) in [
+        (80, 0, vec![]),
+        (80, 1, vec![80]),
+        (81, 2, vec![41, 40]),
+        (120, 3, vec![60, 40, 20]),
+        (80, 3, vec![40, 24, 16]),
+        (81, 4, vec![33, 16, 16, 16]),
+        (80, 9, vec![16; 5]),
+        (31, 9, vec![31]),
+        (0, 9, vec![0]),
     ] {
+        let area = Rect::new(7, 2, width, 20);
         let rects = layout_pane_rects(PaneLayout::Columns, area, count);
-        assert_eq!(rects.len(), count, "count {count}");
-        assert_eq!(
-            rects.iter().map(|r| r.width).collect::<Vec<_>>(),
-            expected,
-            "count {count}"
-        );
-        assert_eq!(rects[0].x, 0);
-        for rect in &rects {
-            assert_eq!(rect.y, 0);
-            assert_eq!(rect.height, 20);
-        }
-        for pair in rects.windows(2) {
-            assert_eq!(pair[1].x, pair[0].x + pair[0].width, "count {count}");
-            assert!(
-                pair[1].width < pair[0].width,
-                "count {count}: widths must strictly shrink"
-            );
-        }
-        let last = rects.last().unwrap();
-        assert_eq!(last.x + last.width, 80, "count {count}");
+        let mut x = area.x;
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|width| {
+                let rect = Rect::new(x, area.y, width, area.height);
+                x += width;
+                rect
+            })
+            .collect();
+        assert_eq!(rects, expected, "width {width}, count {count}");
     }
-    assert!(layout_pane_rects(PaneLayout::Columns, area, 0).is_empty());
 }
 
 #[test]
-fn columns_layout_clamps_tiny_widths_and_drops_overflow_panes() {
-    // Narrow bodies keep every visible column >= 1 cell and sum to the width.
-    for (width, count, expected) in [
-        (8u16, 2usize, vec![5u16, 3]),
-        (8, 3, vec![5, 2, 1]),
-        (8, 4, vec![4, 2, 1, 1]),
-    ] {
-        let rects = layout_pane_rects(PaneLayout::Columns, Rect::new(0, 0, width, 6), count);
-        assert_eq!(rects.len(), count, "width {width} count {count}");
-        assert_eq!(rects.iter().map(|r| r.width).collect::<Vec<_>>(), expected);
-        assert!(rects.iter().all(|r| r.width >= 1 && r.height == 6));
-        assert_eq!(rects.iter().map(|r| r.width).sum::<u16>(), width);
-        for pair in rects.windows(2) {
-            assert_eq!(pair[1].x, pair[0].x + pair[0].width);
-        }
+fn columns_layout_renders_overflow_as_focus_moves() {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let mut app = app_with_panes(&ids);
+    app.layout = PaneLayout::Columns;
+    for (index, id) in ids.into_iter().enumerate() {
+        app.views[index] = SessionView::new(
+            Session::new(id, id, "/tmp"),
+            vec![SessionEvent::new(
+                id,
+                1,
+                EventKind::AssistantMessage,
+                serde_json::json!({"text": format!("text-{id}"), "model": "test"}),
+            )],
+        );
     }
-    // More panes than cells: only the panes that fit one cell each remain.
-    let rects = layout_pane_rects(PaneLayout::Columns, Rect::new(0, 0, 3, 5), 5);
-    assert_eq!(rects.len(), 3, "overflow panes are dropped");
-    assert_eq!(
-        rects.iter().map(|r| r.width).collect::<Vec<_>>(),
-        vec![1, 1, 1]
-    );
-    assert_eq!(rects.iter().map(|r| r.width).sum::<u16>(), 3);
-    // Zero width never panics.
-    let rects = layout_pane_rects(PaneLayout::Columns, Rect::new(0, 0, 0, 5), 3);
-    assert_eq!(rects.len(), 3);
-    assert!(rects.iter().all(|r| r.width == 0));
+    for (width, focus, expected) in [
+        (80, 8, vec![0, 5, 6, 7, 8]),
+        (30, 8, vec![8]),
+        (220, 8, (0..9).collect()),
+        (144, 8, (0..9).collect()),
+        (80, 0, vec![0, 1, 2, 3, 4]),
+    ] {
+        app.focus_pane(focus);
+        let rendered = render_text(&mut app, width, 20);
+        let mut right = 0;
+        for (index, rect) in app.pane_areas.iter().enumerate() {
+            let visible = expected.contains(&index);
+            assert_eq!(!rect.is_empty(), visible);
+            assert_eq!(rendered.contains(&format!("text-{}", ids[index])), visible);
+            if visible {
+                assert_eq!(rect.x, right);
+                assert_eq!(app.pane_at(rect.x, rect.y), Some(index));
+                right = rect.right();
+                for row in rendered
+                    .lines()
+                    .skip(usize::from(rect.y + 1))
+                    .take(usize::from(rect.height - 1))
+                {
+                    assert_eq!(row.chars().nth(usize::from(right - 1)), Some('│'));
+                }
+            }
+        }
+        assert_eq!(right, width);
+        let titles = rendered.lines().next().unwrap();
+        assert_eq!(titles.matches('┐').count(), expected.len(), "{titles}");
+    }
 }
 
 #[test]
@@ -593,12 +604,12 @@ fn columns_layout_renders_three_side_by_side_panes_with_borders() {
     let rendered = render_text(&mut app, 80, 20);
     let areas = app.pane_areas.clone();
     assert_eq!(areas.len(), 3);
-    assert_eq!(areas[0].width, 46);
-    assert_eq!(areas[1].width, 23);
-    assert_eq!(areas[2].width, 11);
+    assert_eq!(areas[0].width, 40, "the first pane takes half the 80 cells");
+    assert_eq!(areas[1].width, 24);
+    assert_eq!(areas[2].width, 16);
     assert_eq!(areas[0].x, 0);
-    assert_eq!(areas[1].x, 46);
-    assert_eq!(areas[2].x, 69);
+    assert_eq!(areas[1].x, 40);
+    assert_eq!(areas[2].x, 64);
     // Same row and full pane height: the body sits below the status line and
     // above the composer, so compare the panes against each other.
     let row = areas[0].y;
@@ -607,22 +618,21 @@ fn columns_layout_renders_three_side_by_side_panes_with_borders() {
     assert!(areas.iter().all(|a| a.y == row && a.height == height));
     assert!(rendered.contains("session a"), "{rendered}");
     assert!(rendered.contains("session b"), "{rendered}");
-    // The third pane is only 11 cells wide, so its title is truncated.
-    assert!(rendered.contains("3 □ ses…"), "{rendered}");
+    assert!(rendered.contains("3 □ session c"), "{rendered}");
     // All three panes share the top row. Adjacent panes share borders, so
     // there is one outer top-left corner and one top-right corner per pane.
     let top_row = rendered.lines().next().expect("first row");
     assert_eq!(top_row.matches('┌').count(), 1, "{top_row}");
     assert_eq!(top_row.matches('┐').count(), 3, "{top_row}");
-    // The first two titles fit on the shared top row; the narrow third pane
-    // shows its index badge and truncated name.
+    // The pane titles fit on the shared top row.
     assert!(top_row.contains("session a"), "{top_row}");
     assert!(top_row.contains("session b"), "{top_row}");
     assert!(top_row.contains("3 □"), "third pane header: {top_row}");
     let a_end = areas[0].x + areas[0].width;
     let b_end = areas[1].x + areas[1].width;
+    assert_eq!(a_end, 40, "{areas:?}");
     assert!(areas[1].width < areas[0].width, "{areas:?}");
-    assert!(a_end <= b_end, "{areas:?}");
+    assert!(b_end > a_end, "{areas:?}");
 }
 
 #[test]

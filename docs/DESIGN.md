@@ -1701,7 +1701,7 @@ TypeScript / 浏览器侧使用 `clients/ts`（无依赖，`fetch` + 自己解�
 
 浏览器 Web 客户端由 `[server] web_password` + `web_dir` 启用：`eikasiad` 从 `web_dir` 提供静态
 SPA，`/web/login` 用独立 owner 密码换取 HttpOnly cookie，`/rpc`、`/api/v1/*`、`/events` 接受
-cookie + CSRF（`X-Eikasia-Web: 1`）鉴权；Web cookie 等价于 owner，不受 `remote_full` 限制。完整
+cookie + CSRF（`X-Eikasia-Web: 1`）鉴权；Web cookie 等价于 owner。完整
 配置、反向代理、CSRF/Origin 规则与前端布局见 [`docs/DESIGN-web.md`](./DESIGN-web.md)；HTTP
 路由见 [`docs/http-api.md`](./http-api.md#8-browser-web-client)。
 

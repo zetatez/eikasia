@@ -1393,6 +1393,34 @@ curl -s "$EIKASIA/rpc" \
 }
 ```
 
+### `session.apply_patch`
+
+Stage or unstage one unified diff patch in the workspace index. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"session.apply_patch","params":{"patch":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `patch` | string | yes |  |
+| `session_id` | string | yes |  |
+| `unstage` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "ok": false,
+  "output": "string"
+}
+```
+
 ### `session.export`
 
 A self-contained JSON document accepted by `session.import`. Scope: `read`. Read-only.

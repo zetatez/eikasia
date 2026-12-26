@@ -36,7 +36,9 @@ pub enum WorkspaceLayout {
     /// One master pane below a row of the remaining panes.
     #[serde(alias = "main-bottom")]
     Buttom,
-    /// All panes in one row of columns with geometrically shrinking widths.
+    /// All panes in one row of columns: one pane fills the width, two split
+    /// it evenly, and three or more give the first column up to half the
+    /// width while reserving room for the other visible panes.
     Columns,
     #[default]
     Fibonacci,

@@ -192,10 +192,9 @@ curl -s $B/sessions/$id/wait -H "$H" -H 'content-type: application/json' \
 
 HTTP and TCP hold the same RPC surface as the Unix socket except for what stays with the owner:
 `shell.run`, `pair.create` / `pair.list` / `pair.revoke` and `share.create` / `share.list` /
-`share.stop` are refused with `forbidden`, a session may not be created or `cd`-ed outside the
-daemon's workspace, and a `full`-mode session cannot be created, imported, forked, rewound or
-prompted over them. Keep `[server] http` bound to a trusted interface anyway: within that surface
-the bearer token is the only gate.
+`share.stop` are refused with `forbidden`, and a session may not be created or `cd`-ed outside the
+daemon's workspace. Authenticated remote clients may use `full` mode. Keep `[server] http` bound
+to a trusted interface anyway: within that surface the bearer token is the only gate.
 
 ## 4. Subscribing to events
 
@@ -344,8 +343,8 @@ with `make web` (`web/dist`), then point `web_dir` at it. `make install` install
    30 days; changing `web_password` revokes every existing cookie via its password fingerprint.
 3. The browser then calls `/rpc`, `/api/v1/*`, `/events`, `/stats`, and `/web/config` with the
    cookie and no bearer token. A valid cookie is full owner access (`Origin::Web`): it may use
-   `shell.run`, pairing/share management, full mode regardless of `remote_full`, and workspaces
-   outside the daemon's default workspace. Bearer-token remote restrictions are unchanged.
+   `shell.run`, pairing/share management, full mode, and workspaces outside the daemon's default
+   workspace. Bearer-token clients keep the workspace fence and owner-only restrictions.
 4. `POST /web/logout` revokes the current row and clears the cookie.
 
 ### CSRF and origin rules

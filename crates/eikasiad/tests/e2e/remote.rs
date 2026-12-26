@@ -245,104 +245,18 @@ fn free_port() -> std::io::Result<String> {
     Ok(addr)
 }
 
-/// Remote `full` stays refused until the owner opts in: the token alone never
-/// grants it, and the workspace fence is unchanged either way.
+/// An authenticated remote client may use `full` by default; every other
+/// remote fence is unchanged.
 #[tokio::test]
-async fn remote_full_is_refused_by_default() -> anyhow::Result<()> {
+async fn remote_clients_can_use_full_mode_by_default() -> anyhow::Result<()> {
     run_test(
-        "remote_full_is_refused_by_default",
-        remote_full_is_refused_by_default_body(),
+        "remote_clients_can_use_full_mode_by_default",
+        remote_clients_can_use_full_mode_by_default_body(),
     )
     .await
 }
 
-async fn remote_full_is_refused_by_default_body() -> anyhow::Result<()> {
-    let dir = temp_dir("remote-full-default");
-    std::fs::create_dir_all(&dir)?;
-    let addr = free_port()?;
-
-    let mut config = Config::default();
-    config.default_provider_mut().base_url = "http://127.0.0.1:1/v1".to_string();
-    config.server.tcp = Some(addr.clone());
-    config.server.token = Some("worktree-secret".to_string());
-    config.load_cwd = dir.clone();
-    let socket = dir.join("eikasia.sock");
-    let daemon = TempDaemon::spawn(
-        eikasiad::run(config, socket.clone(), dir.join("data")),
-        socket.clone(),
-    );
-
-    let mut raw = RawTcp::connect(&addr).await?;
-    raw.send_until_response("auth", json!({"token": "worktree-secret"}))
-        .await?;
-
-    // Asking for `full` on create and on switch are both refused, and neither
-    // leaves a session behind.
-    for (method, params) in [
-        (
-            "session.create",
-            json!({"name": "full", "cwd": dir.clone(), "mode": "full"}),
-        ),
-        (
-            "session.create",
-            json!({"name": "full-temporary", "cwd": dir.clone(), "mode": "full"}),
-        ),
-    ] {
-        let denied = raw.send_until_response(method, params).await?;
-        assert_eq!(
-            denied.error.expect("forbidden error").code,
-            "forbidden",
-            "{method} was not denied"
-        );
-    }
-    let sessions: eikasia_core::SessionList = serde_json::from_value(
-        raw.send_until_response("session.list", Value::Null)
-            .await?
-            .result
-            .expect("session list"),
-    )?;
-    assert!(sessions.sessions.is_empty(), "{:?}", sessions.sessions);
-
-    // A wrong token cannot reach the method at all, so the opt-in cannot be
-    // probed without credentials.
-    let mut wrong = RawTcp::connect(&addr).await?;
-    let denied = wrong
-        .send(
-            "session.create",
-            json!({"name": "full", "cwd": dir.clone(), "mode": "full"}),
-        )
-        .await?
-        .expect("response");
-    assert_eq!(denied.error.expect("unauthorized").code, "unauthorized");
-
-    // The owner's own Unix socket keeps its capability.
-    let mut unix = connect(&socket).await?;
-    let local: SessionResult = unix
-        .request(
-            "session.create",
-            json!({"name": "local-full", "cwd": dir.clone(), "mode": "full"}),
-        )
-        .await?;
-    assert_eq!(local.session.mode, SessionMode::Full);
-
-    daemon.abort();
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    Ok(())
-}
-
-/// With `remote_full = true` in the trusted config, an authenticated remote
-/// client may use `full`; every other remote fence is unchanged.
-#[tokio::test]
-async fn remote_full_granted_lets_an_authenticated_client_use_full_mode() -> anyhow::Result<()> {
-    run_test(
-        "remote_full_granted_lets_an_authenticated_client_use_full_mode",
-        remote_full_granted_lets_an_authenticated_client_use_full_mode_body(),
-    )
-    .await
-}
-
-async fn remote_full_granted_lets_an_authenticated_client_use_full_mode_body() -> anyhow::Result<()>
-{
+async fn remote_clients_can_use_full_mode_by_default_body() -> anyhow::Result<()> {
     let dir = temp_dir("remote-full-granted");
     std::fs::create_dir_all(&dir)?;
     let workspace = dir.join("ws");
@@ -353,7 +267,6 @@ async fn remote_full_granted_lets_an_authenticated_client_use_full_mode_body() -
     config.default_provider_mut().base_url = "http://127.0.0.1:1/v1".to_string();
     config.server.tcp = Some(addr.clone());
     config.server.token = Some("worktree-secret".to_string());
-    config.server.remote_full = true;
     config.load_cwd = workspace.clone();
     let socket = dir.join("eikasia.sock");
     let daemon = TempDaemon::spawn(

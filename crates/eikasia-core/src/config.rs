@@ -234,14 +234,6 @@ pub struct ServerConfig {
     /// `https://eikasia.example.com`. When omitted, links reuse `http`; a loopback
     /// or unspecified listen address is not reachable from other machines.
     pub public_url: Option<String>,
-    /// Let an authenticated remote client use `full` mode.
-    ///
-    /// A shared token proves the caller may talk to the daemon; it does not
-    /// prove the owner wants `full` — external writes and unsandboxed commands
-    /// — reachable from another machine. That is a separate decision the owner
-    /// makes once here, in the trusted config, and it stays off unless set.
-    /// A project layer cannot set it, and no RPC can turn it on.
-    pub remote_full: bool,
 }
 
 /// Worktree policy for sessions the user explicitly puts into one.
@@ -8686,17 +8678,6 @@ extensions = ["zig"]
         // load with HOME-independent default config absent is hard to force, so
         // assert the sanitizer directly through the explicit path above.
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// Remote `full` is an explicit owner decision, so an unset key stays off
-    /// and only the trusted config can turn it on.
-    #[test]
-    fn remote_full_is_off_unless_the_trusted_config_sets_it() {
-        assert!(!Config::default().server.remote_full);
-        let parsed: Config = toml::from_str("[server]\nremote_full = true\n").unwrap();
-        assert!(parsed.server.remote_full);
-        let off: Config = toml::from_str("[server]\nremote_full = false\n").unwrap();
-        assert!(!off.server.remote_full);
     }
 
     #[test]
