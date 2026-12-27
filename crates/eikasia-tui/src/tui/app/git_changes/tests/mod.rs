@@ -143,6 +143,9 @@ fn scratch_repo() -> std::path::PathBuf {
         assert!(ok, "git {args:?} failed");
     };
     git(&["init", "-q", "-b", "main"]);
+    // Keep test fixtures byte-exact on Windows, where a global autocrlf=true
+    // would otherwise check `one\n` out as `one\r\n`.
+    git(&["config", "core.autocrlf", "false"]);
     std::fs::write(dir.join("a.txt"), "one\n").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "first commit"]);
