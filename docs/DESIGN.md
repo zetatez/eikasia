@@ -2,8 +2,8 @@
 
 > 状态：v0.4（2026-11-06）
 > 定位：面向 vim / dwm / Arch 工作流的 coding agent；本文件是交互与技术契约，随实现修订。
-> 名字：`e`，取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
-> v0.2 变更：命名统一为 `e`（`g:eikasia_prompt` / `:Eikasia` / `e pick`）；补充实测的 redraw/linegrid 契约；修正 `<leader>ac` 键位冲突；加入实现状态快照。
+> 名字：`eka`（旧名 `e` 保留为兼容别名），取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
+> v0.2 变更：命名统一为 `eka`（`g:eikasia_prompt` / `:Eikasia` / `eka pick`）；补充实测的 redraw/linegrid 契约；修正 `<leader>ac` 键位冲突；加入实现状态快照。
 > v0.3 变更：README 收敛为项目级介绍；TUI 完整键位、工具/沙箱参考、扩展系统、HTTP/远程 attach 与实现清单合并为 §19–§20。
 > v0.4 变更：键位、键位文案与配置模板统一到 §7 / §19.1 的单一来源；§16 的四个实现快照压缩为阶段结论表加设计转向；
 > §20 只保留结论并链到细节章节。
@@ -171,12 +171,12 @@ running 为逐帧旋转的 opencode
   包含 commit 的 turn 默认拒绝回退文件（`commit_in_window`），显式 `allow_commit_window` 才只删
   对话、不动文件；eikasia 永不改写历史。
 - 已实现（2026-10-18）：`session.fork` 仅复制历史，`session.rewind` 组合 fork + 快照回滚；
-  CLI `e rewind [--session ID] [--at SEQ] [--name NAME]` 走 rewind，`F` / `f` 仍是纯 fork。
+  CLI `eka rewind [--session ID] [--at SEQ] [--name NAME]` 走 rewind，`F` / `f` 仍是纯 fork。
   fork 默认共享源工作区；只有显式 `worktree: true` / `--worktree` 才同时起 worktree（见下）。
 
 ### 4.6 worktree
 
-- 默认绑定 cwd 并共享当前工作区。`e new --worktree` 新建隔离 session；TUI 的
+- 默认绑定 cwd 并共享当前工作区。`eka new --worktree` 新建隔离 session；TUI 的
   `<Space>n` 在当前 session 有 worktree 时于同一 worktree 新建 session（新 session 只共享
   目录，不持有 worktree 标记），否则共享其 cwd，不创建新 worktree；`/new-worktree` /
   `<Space>W` 则把**当前 session** 移入
@@ -185,13 +185,13 @@ running 为逐帧旋转的 opencode
   或 per-repo `base` 显式设置时覆盖。**eikasia 从不自动创建或切换分支**：没有 `worktree.auto`，
   首条 prompt 不会触发创建，`--shared` / 不传 `worktree` 始终共享工作区。
 - repo 内 fork 默认共享源工作区；只有显式 `worktree: true` / `--worktree` 才建 worktree；
-  `e fork --shared` / `session.fork worktree=false` 显式共享。
+  `eka fork --shared` / `session.fork worktree=false` 显式共享。
 - worktree 与 session 生命周期解耦：session 归档不自动删除 worktree，需显式确认。
 - 已实现（2026-10-18）：`eikasiad/src/worktree.rs` shell out 给 git，`git worktree add -b eikasia/<slug> .worktrees/<slug>`；
   main repo 用 `git rev-parse --git-common-dir` 解析并 canonicalize（支持 subdir 和 linked worktree），
   `.worktrees` 已在快照排除表里；创建时也会写入 `.git/info/exclude`，避免未提交
   `.gitignore` 的仓库把 worktree 目录显示成 untracked 并卡住合并。删除走
-  `e worktree remove SESSION [--force]`（`session.worktree.remove`）：
+  `eka worktree remove SESSION [--force]`（`session.worktree.remove`）：
   先算出主仓库，`git worktree remove [--force]`，成功后把 session cwd 重置回仓库根并清空 worktree 字段；
   工作区有未提交改动时 git 会拒绝，除非显式 `--force`（dirty 删除返回 `removed:false` 并给出提示）。
 
@@ -199,7 +199,7 @@ running 为逐帧旋转的 opencode
 
 - session 的 `pending → ready → syncing → rebasing → testing → merging → merged` 状态存在
   `session_integrations` 表；`retrying` 带 `next_retry_at` 和指数退避，不设硬 blocked。
-- `e ready`（`session.ready`）检查：无 turn、worktree 干净；默认
+- `eka ready`（`session.ready`）检查：无 turn、worktree 干净；默认
   `auto_commit = true` 会先提交 dirty worktree（设为 false 则要求先手动提交）。如果存在
   残留 rebase，用户侧 `ready` 会先把冲突/暂存内容备份到 `.git/eikasia/recovery/`、创建
   `refs/eikasia/recovery/<stamp>`，再 abort 并继续；agent turn 内调用 `ready` 且仍有冲突或
@@ -220,9 +220,9 @@ running 为逐帧旋转的 opencode
   后合并者会 rebase 到包含前者的新 feature HEAD。
 - 队列里程碑写为 `integration` 事件（queued / syncing / rebasing / testing / merging /
   merged / retrying / repairing），包含实际执行的 git / 测试命令和输出尾部；transcript
-  和 `e log` 可见，不进入 provider 的 chat context。
+  和 `eka log` 可见，不进入 provider 的 chat context。
 - rebase 冲突、测试失败、无测试命令、dirty base 或 merge 失败把错误注入 session
-  （`repairing`），agent 在 worktree 内解决、跑测试、再次 `e ready`，需要人工决定时可用
+  （`repairing`），agent 在 worktree 内解决、跑测试、再次 `eka ready`，需要人工决定时可用
   `request_user_input`。失败发生在 agent 当前 turn 尚未结束时先标记 `repair pending`，等 turn 结束后
   再注入。`conflict_repair=false` 时只重试并通知。
 - 连续失败达到 `notify_after` 发 `integration.attention`；`pause_after>0` 时暂停等待
@@ -341,7 +341,7 @@ eikasia 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Ne
 - 插件用 `session.subscribe` 只订阅自己的 session，用 `session.events` 补历史，用
   `message.delta` 做流式刷新；`stream.lagged` 表示需要补拉。
 - 每个 nvim 进程是独立 client，共享同一 daemon；daemon 串行化同一 session 的 turn，忙时拒绝。
-- eikasia 仓库不再包含 `e nvim` 命令或内嵌 Lua 前端；是否发布独立插件由插件作者决定。
+- eikasia 仓库不再包含 `eka nvim` 命令或内嵌 Lua 前端；是否发布独立插件由插件作者决定。
 
 ## 6. 布局与焦点
 
@@ -515,7 +515,7 @@ eikasia 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Ne
   设置 `default = true`，表名即模型选择前缀。`model.list` 并发拉取每个 provider 的
   `GET /models`，失败只降级为该 provider 的 warning，默认 provider 的 model /
   `[[models]]` 始终保留。健康结果缓存 5 分钟，有失败时 30 秒后重试，`/reload` 清空缓存。
-- 已补（2026-10-28）：`/model global [id]` 与 `e model use` 设置 **daemon 运行时默认模型**
+- 已补（2026-10-28）：`/model global [id]` 与 `eka model use` 设置 **daemon 运行时默认模型**
   （不写回配置），`/model global default` 恢复；原来的 `/model` 仍只 pin 当前 session。
   `model.list` 附带 `default_model` 和每个 provider 的认证来源，前端能在发请求前解释
   “缺少凭据”。
@@ -611,7 +611,7 @@ daemon 追加 `input_required` 事件、广播 `input.required`、把 session �
 - 协议：`input.respond {session_id, input_id?, answers: {<question id>: [value]}}`；
   空 `input_id` 表示当前请求，缺答或有未知 id 时返回 `accepted: false` 并保持等待。
   旧的 `option_index`（0 基）仍被接受，只映射到第一个问题。
-  `e answer <id>=<value>...` 是无头等价物；单问题请求也可用 `e answer N`。
+  `eka answer <id>=<value>...` 是无头等价物；单问题请求也可用 `eka answer N`。
 - ACP 没有 tab：按问题顺序逐个发 `session/request_permission`，收齐后一次
   `input.respond`；任一问题取消则取消整个 turn。
 - 子 agent 不能提问（没有 UI，会阻塞父 turn）。
@@ -719,7 +719,7 @@ workspace 8192（0.8%）、environment 4096（0.4%）、memory 16384（1.7%）�
 workspace 1744、environment 872、memory 4096、history 33484、tools 59132。
 
 system 一行是唯一的例外：系统提示**从不截断**。它描述 agent 的工作契约，静默截短会丢掉其中
-一部分而模型无从得知。超过该档位时由 `e doctor` 报出实际 token 与阈值，提示词仍完整发送。
+一部分而模型无从得知。超过该档位时由 `eka doctor` 报出实际 token 与阈值，提示词仍完整发送。
 上限对齐同行的实际体积：codex 主提示约 5.4–6k token，opencode 各变体 0.6–2.2k；eikasia 自身
 基座加 directives 加 25 个技能的目录实测约 3.5k。
 
@@ -963,7 +963,7 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 **设计转向**
 
 - **2026-10-18 前端形态**：放弃把 Neovim 嵌成前端，改为内置 TUI（自研 Vim 模态输入框，按键
-  零往返）加外部 Neovim 插件走 JSON-RPC；`e nvim`、内嵌 Lua 前端与 headless e2e 已于
+  零往返）加外部 Neovim 插件走 JSON-RPC；`eka nvim`、内嵌 Lua 前端与 headless e2e 已于
   2026-10-27 移除，daemon 保留 `session.subscribe` / `session.events`，见 §5.4。
 - **2026-10-18 布局**：移除左侧常驻 session 栏，pane 占满 body；历史 session 只经浮动 picker
   打开。normal 模式的单键编辑命令全部留给编辑器，TUI 动作一律走 leader（默认 `Space`）。
@@ -1004,12 +1004,12 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 
 **已知识别冲突**
 
-- 若系统里已有同名工具，通常领域不相干；二进制用 `e`（TUI + CLI）和 `eikasiad`（daemon）区分。
+- 若系统里已有同名工具，通常领域不相干；二进制用 `eka`（TUI + CLI，`e` 兼容别名）和 `eikasiad`（daemon）区分。
 
 **命名约定**
 
 - 仓库 / crate 前缀：`eikasia-*` → `eikasia-core`、`eikasiad`、`eikasia-tui`。
-- 二进制：`e`（TUI + CLI）、`eikasiad`（daemon，通常由 `e` 自动拉起）。
+- 二进制：`eka`（TUI + CLI，`e` 为兼容别名）、`eikasiad`（daemon，通常由 `eka` 自动拉起）。
 - 路径：配置统一 `~/.config/eikasia/`（macOS 同样；含 `skills/`、`commands/`、`agents/`）；数据在平台
   data-local 目录下的 `eikasia/`（Linux 通常 `~/.local/share/eikasia/`，macOS
   `~/Library/Application Support/eikasia/`）；socket 优先 `$XDG_RUNTIME_DIR/eikasia.sock`，没有 runtime
@@ -1124,7 +1124,7 @@ normal 模式下的 `:` 命令行接受同样的命令名（不带 `/`），并�
 | `/branch [name]` | 分叉当前 session 并把当前 pane 切到新分支（原 session 保留在 picker） |
 | `/rename <name>` | 重命名当前 session |
 | `/diff [staged]` | 打开 changed-files picker：搜索文件，右侧按 `vim -d` 风格左右分栏预览该文件的 diff（旧行在左、新行在右，两侧各自 syntax highlight；太窄时退回 unified 高亮），`Enter` 在可滚动 overlay 中打开；`staged` 只比较 index 与 HEAD；untracked 文件与截断以 notes 行提示 |
-| `/doctor` | 在 overlay 中显示 daemon socket / data / config、模型、沙箱、snapshot、规则和 session 数；按 paths / runtime / model / tools / context 分区并对齐，与 `e doctor` 共用渲染 |
+| `/doctor` | 在 overlay 中显示 daemon socket / data / config、模型、沙箱、snapshot、规则和 session 数；按 paths / runtime / model / tools / context 分区并对齐，与 `eka doctor` 共用渲染 |
 | `/goal [text\|done\|reopen\|clear]` | 设置一个跨轮持久化并注入上下文的 goal；`done` 后不再注入 |
 | `/loop <interval> <prompt>` | session 空闲时按间隔重复 prompt（`30s` / `10m` / `1h30m`）；`/loop stop` 清除 |
 | `/schedule <+duration\|HH:MM> <prompt>` | 在指定时间运行一次 prompt；`/schedule stop [id]` 清除 |
@@ -1247,9 +1247,9 @@ echo "$f"; done | sort | head` 可直接放行。
 并硬拒绝。URL 在审批卡片和审计事件里只保留 `?…` 之前的部分。占位符映射只在当前 provider
 进程内保存；本地事件日志和 TUI 仍显示原文，方便审阅。图片内容不做文本脱敏，敏感截图不要上传。
 
-`apply_patch` 会先生成 unified diff 和逐 hunk 预览，TUI 审批卡片、`e chat` 和 `e log`
+`apply_patch` 会先生成 unified diff 和逐 hunk 预览，TUI 审批卡片、`eka chat` 和 `eka log`
 都会显示；在 TUI 里用 `d` 全屏审阅可以按 hunk 选择应用，命令行用
-`e approve --hunks 0,2`（不带参数或空选择 = 整文件）。策略由 `tools:` 配置控制：
+`eka approve --hunks 0,2`（不带参数或空选择 = 整文件）。策略由 `tools:` 配置控制：
 
 ```toml
 [tools]
@@ -1308,7 +1308,7 @@ action = "allow"
   来源胜出。项目 `.eikasia/config.toml` 只能收紧：`sandbox = "off"`、
   `sandbox_network = true`、`external_directory`、`network_allow`、额外
   sandbox 路径会被忽略，`allow` / `sandbox` 规则会降级为 `ask`，并写入
-  `security_warnings`（`e doctor` 可见）。
+  `security_warnings`（`eka doctor` 可见）。
 - 审批卡片上的 `a`（`Always allow`）只在中低风险出现：session scope 只存在内存，user scope
   追加到用户配置；文件工具按路径、shell 按单段 argv 前缀、其它工具按精确参数收窄。`HIGH` /
   `CRITICAL` 不提供 Always，服务端也会拒绝把它升级成持久规则。
@@ -1322,7 +1322,7 @@ action = "allow"
 session workspace 可写；`sandbox_read_paths` 里的工具链缓存逐个只读挂载，整个 `$HOME`
 不再默认暴露。网络默认关闭；`sandbox_writable_roots` 可额外开放工作区外目录。
 `bwrap` 未安装时 `sandbox = "auto"` 会把需要沙箱的命令降级为强制审批，`required` 直接
-阻断，`off` 完全关闭沙箱。`e doctor` 会显示规则数量、网络和 bwrap 状态。
+阻断，`off` 完全关闭沙箱。`eka doctor` 会显示规则数量、网络和 bwrap 状态。
 
 `build` 对未命中规则的默认 `ask` 仍然询问；`auto` 先把这些调用过静态风险筛：低风险 ask
 直接询问，被风险分析器判为 `medium` / `high` 的才交给意图分类器，只有高置信度、与当前请求
@@ -1353,15 +1353,15 @@ daemon 仍保留 staging store，用于读取旧 pending 补丁并支持 `patch.
 - `exec_command`：复制整个 workspace（session 的 `cwd`），因为 shell 能改任何东西。
   `.git`、`target`、`node_modules`、`.venv`、`dist` 等派生目录不复制；单文件 > 8 MB、
   总量 > 200 MB、条目 > 5 万时跳过并计数；符号链接跳过。
-- 每次快照写一条 `snapshot` 事件（`e log` 显示为 `snap> file before call_1 — 1 file(s),
+- 每次快照写一条 `snapshot` 事件（`eka log` 显示为 `snap> file before call_1 — 1 file(s),
   0 skipped`），记录文件数、字节数和跳过数；抓取失败也会记 `ok = false`，并在工具输出里
   附一行 `[snapshot failed: ...]`。每个 session 保留最近 20 份，更早的自动清理。
 - 快照字节只存在 `snapshots/` 目录，事件日志只做索引。`Snapshotter::restore` 已接进
-  `session.rewind`：`e rewind` 会按 `seq >= at` 倒序恢复快照并返回
+  `session.rewind`：`eka rewind` 会按 `seq >= at` 倒序恢复快照并返回
   新 session。回滚是尽力而为的，恢复失败、缺失文件、被 prune 的旧快照都会在结果的
   `warnings` 里列出，`restored = false` 表示工作区没有完全回到切点。
 - 大仓库可以设 `tools.snapshots = false` 关掉；关闭后不再记录 `snapshot` 事件。
-  `e doctor` 会显示当前开关。
+  `eka doctor` 会显示当前开关。
 
 ### 19.3 Provider 自动重试
 
@@ -1385,7 +1385,7 @@ daemon 仍保留 staging store，用于读取旧 pending 补丁并支持 `patch.
 - 重试发生在当前工具轮次内部，不会把整轮对话重新跑一遍；已经进入上下文的事件不变。
 - 如果失败前已经向 TUI 流式输出了部分文本，daemon 会先发 `message.reset` 清掉这部分，
   再发 `turn.retrying` 显示“第几次重试/等待多久”；重试成功后不会重复显示旧内容。
-- 中止（`Esc` / `e abort`）会立即打断退避等待；重试耗尽后才把 session 标为 error。
+- 中止（`Esc` / `eka abort`）会立即打断退避等待；重试耗尽后才把 session 标为 error。
 - `/btw` 和自动摘要目前不参与这套 turn 级重试。
 
 ### 19.4 扩展系统
@@ -1497,7 +1497,7 @@ subagent-capable agent（模型会在 system prompt 里看到列表）。
 
 #### 图片附件
 
-`e send --image shot.png "这个报错怎么修"`、TUI 里 `/image shot.png`，或直接把文件拖进
+`eka send --image shot.png "这个报错怎么修"`、TUI 里 `/image shot.png`，或直接把文件拖进
 终端 / 粘贴路径后再发送。路径可以是相对/绝对路径、带引号或多个文件，也可以是
 `file://` URI；TUI 只在所有 token 都是存在的图片时才接管粘贴，否则按普通文本处理。
 
@@ -1641,7 +1641,7 @@ token = "..."             # 与 TCP 共用；开 http 时必填
   大小 / skills / MCP server 数 / 默认模型），需要认证。
 - `POST /rpc`：body 是一个 JSON-RPC 请求，返回一个 JSON 响应；认证头为
   `Authorization: Bearer <token>` 或 `X-Eikasia-Token: <token>`。
-- `POST /pair`：无需认证，body `{"code":"...","name":"..."}`，把 `e pair` 生成的一次性配对码
+- `POST /pair`：无需认证，body `{"code":"...","name":"..."}`，把 `eka pair` 生成的一次性配对码
   兑换成持久客户端 token（响应 `{"token":"...","client":{...}}`）。code 忽略大小写和连字符，
   5 分钟有效且只能用一次；daemon 只存 token 的 SHA-256。60 秒窗口内 20 次失败返回 429，
   其余无效/过期 code 返回 401。
@@ -1656,11 +1656,11 @@ token = "..."             # 与 TCP 共用；开 http 时必填
 静态 `server.token` 仍是给脚本/服务端用的共享凭证；交互式客户端走配对更安全：
 
 ```sh
-e pair --name laptop        # 打印 1a2b-3c4d-... 和到期时间
+eka pair --name laptop        # 打印 1a2b-3c4d-... 和到期时间
 curl -s localhost:7778/pair -H 'content-type: application/json' \
   -d '{"code":"1A2B3C4D5E6F7A8B"}'
-e pair list                 # id / name / created / last used / status
-e pair revoke <id>          # 立即生效（HTTP 与 TCP 认证都查同一张表）
+eka pair list                 # id / name / created / last used / status
+eka pair revoke <id>          # 立即生效（HTTP 与 TCP 认证都查同一张表）
 ```
 
 `pair.create` / `pair.list` / `pair.revoke` 只能通过本地 Unix socket 调用；已配对客户端不能
@@ -1721,12 +1721,12 @@ token = "..."             # 打开 tcp/http 时必填，非空
 比较不会在第一个不同字节短路。Unix socket 仍然不需要 auth。
 
 ```sh
-e --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" ls
-e --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" tui
+eka --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" ls
+eka --tcp 127.0.0.1:7777 --token "$EIKASIA_TOKEN" tui
 ```
 
 CLI/TUI 的 `--tcp`（或 `EIKASIA_TCP`）会改用 TCP，`--token`（`EIKASIA_TCP_TOKEN`）带上凭证；
-TCP 端点是远端，`e` 不会尝试在本地拉起 daemon。Unix 连接默认收到所有 session 的广播；
+TCP 端点是远端，`eka` 不会尝试在本地拉起 daemon。Unix 连接默认收到所有 session 的广播；
 任何连接（含认证后的 TCP）都可以用 `session.subscribe {session_ids}` 把广播收窄到指定
 session（`null` 恢复全部）；外部 client attach 后应只订阅自己打开的 session。
 
@@ -1743,7 +1743,7 @@ eikasia 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，�
 
 ### 19.7 Agent Client Protocol（ACP）
 
-`e acp` 在 stdio 上实现 ACP v1，编辑器（Zed 等）把它当普通 agent 子进程启动。适配器只做协议
+`eka acp` 在 stdio 上实现 ACP v1，编辑器（Zed 等）把它当普通 agent 子进程启动。适配器只做协议
 翻译，session、事件日志、worktree、MCP 和审批仍由 daemon 持有，避免把编辑器状态塞进 daemon：
 
 - session：`session/new` 用 `session.create`（`worktree:false`，cwd 来自客户端），`session/load` 用
@@ -1775,8 +1775,8 @@ eikasia 不提供内置 Neovim 前端。Neovim 插件是普通 daemon client，�
 `models[]` 并过滤不支持 `generateContent` 的条目。目录失败只产生 warning。
 
 **凭据**：解析顺序为 config 内联 `api_key` → `api_key_env` → `<data_dir>/auth/<provider>.json`。
-凭据文件 0600，写入用临时文件 + rename；daemon 每次请求按需读取，所以 `e auth login/logout`
-立即生效，不需要重启或 `config.reload`。`e auth list` 和 `model.list` 只暴露来源标签
+凭据文件 0600，写入用临时文件 + rename；daemon 每次请求按需读取，所以 `eka auth login/logout`
+立即生效，不需要重启或 `config.reload`。`eka auth list` 和 `model.list` 只暴露来源标签
 （`config` / `env:NAME` / `store:api-key` / `store:oauth` / `missing`），不返回密钥。
 OAuth 为配置驱动：`[providers.<name>.oauth]` 提供 authorization/token endpoint、client id/secret、
 scopes、redirect URI 和额外参数，走 authorization-code + PKCE + loopback 回调；token 响应中的
@@ -1793,14 +1793,14 @@ pin 的 session；`config.reload` 保留覆盖，daemon 重启或 `model.use` �
 
 | 领域 | 已落地 |
 | --- | --- |
-| 内核与协议 | `eikasiad` daemon（SQLite 事件日志、attach / detach、广播、被 `e` 自动拉起）；OpenAI 兼容流式（SSE / 取消 / 错误）；按连接订阅过滤（`session.subscribe`）；TCP + token 远程 attach |
+| 内核与协议 | `eikasiad` daemon（SQLite 事件日志、attach / detach、广播、被 `eka` 自动拉起）；OpenAI 兼容流式（SSE / 取消 / 错误）；按连接订阅过滤（`session.subscribe`）；TCP + token 远程 attach |
 | TUI 与输入层 | 多 pane 自动平铺与焦点切换；自研 Vim 输入框（normal / insert / visual、motion + operator + count、undo、复制到剪贴板）；转录 Markdown / 公式 / 图片渲染，选择即复制、块折叠、`gf` / `gx`、revert / rewind / fork 菜单；统一 picker（sessions / files / grep / git / worktrees / branches / images / context）；草稿持久化、`@` 补全、自适应高度；attention 与通知；`[theme]` 与可配置键位；内嵌面板 `/stats`（`<Space>w`）、`/context`、`/timeline`、`/doctor` |
 | 工具、沙箱与审批 | 工具面收敛为 `apply_patch` + `exec_command` + `write_stdin` / `view_image` / `update_plan` / `web_fetch` / `web_search`；workspace 沙箱（`..` / symlink 拒绝、bubblewrap）；审批门禁（mode × rules、风险分析、`auto` 分类器、deny 优先）；side-by-side diff 审批、hunk 勾选、编辑 / 打开 / 拒绝；staging store；执行前快照、写入后 formatter、prompt `!<cmd>` |
 | Session 与上下文 | 五种执行模式；sector 预算与 token 记账、AGENTS.md 注入、自动 drop / pin / compact；fork / rewind / revert / redo 与工作区回滚；git worktree；集成队列（rebase → 测试 → ff merge）；session archive / delete / export / import / timeline / undo / redo；`request_user_input` |
 | 项目与协调者 | `projects` 表与会话归属（`sessions.project_id`，可空，缺省行为不变）；项目根解析（git 归主仓、非 git 目录自身，不向上寻找）；建 session 自动创建只读协调者（Plan 模式、全局列表隐藏）；`project.list` / `project.coordinator` / `project.inbox`（待审批与提问的只读投影，处理复用 `approval.respond` / `input.respond`）；`RiskAssessment::is_read_only` 供并发判定；`.eikasia/PROJECT.md` 按项目根注入（worktree 内 session 同样生效，`.eikasia/project.toml` 待做）。设计见 `DESIGN-projects.md` |
 | 任务编排 | `tasks` / `task_leases` / `path_owners` 三张表；`task.create` / `task.list` / `task.assign` / `task.cancel`；派发按「同需求分组 → 写集（路径 + 行区间）」判冲突，候选按 idle ↓ / affinity ↓ / locality ↓ / load ↑ / session_id ↑ 全序挑选，派发只是放置，不预留文件：与某运行中任务的写集重叠就投给同一个 worker 排队（冲突任务跑完再执行），写集不相交则交给空闲 worker 并行，全部忙碌且互不重叠时开同目录 sibling session 并行（不建 worktree/branch），都不满足就继续排队、从不报错；`apply_patch` 成功后记录 `path_owners` 供 affinity/locality 排序；文件锁按单个文件在写入前取得、写入结束（成功、失败、取消）立即释放，锁内只做这一次写入；多文件一次全取或全不取（不会持有一半再等另一半），同一持有者重入只加引用计数；每把锁带 TTL，超时由后台 reaper 或下一次取锁就地回收并记录持有者，任务落到终态或会话消失时立即释放，因此某个持有者死掉最多让该文件短暂不可写；按 worktree 的 `index_lock` 只串行化改写索引的 git 命令（`add` / `commit` / `checkout` / `reset` / `restore` / `stash` / `rebase` / `merge` / `worktree add\|remove\|prune`），其余 git 读命令保持并行；`task.assign` 真正提交 turn（写集作为边界写进 prompt），turn 结束按成功/取消/失败把任务置 done/failed 并释放租约 |
 | 扩展系统 | 子 agent（`spawn_agent`）；Skills（原生 + 五种兼容）；Markdown 命令与 agent；MCP（stdio + HTTP、OAuth、`mcp__*` 审批）；外部插件（`eikasia-plugin.toml`、`plugin__*`、插件存储）；编辑器插件协议（`session.subscribe` / `session.events`）；LSP diagnostics；图片附件 |
-| Provider 与模型 | 多 provider 命名 endpoint 与 `/models` 自动拉取；`openai` / `anthropic` / `gemini` 原生协议；`e auth` 与 OAuth 凭据（0600）；`model.use` 运行时默认模型（`ArcSwap`） |
+| Provider 与模型 | 多 provider 命名 endpoint 与 `/models` 自动拉取；`openai` / `anthropic` / `gemini` 原生协议；`eka auth` 与 OAuth 凭据（0600）；`model.use` 运行时默认模型（`ArcSwap`） |
 | 客户端、API 与集成 | CLI 子命令族；HTTP API（`/health`、`/openapi.json`、`/pair`、`/stats`、`POST /rpc`、SSE `/events`）；客户端配对与撤销；SDK（Rust / TypeScript）；ACP 适配器；Neovim 插件文档 |
 | 工程 | 配置分层 + 占位符 + 热重载 + `cli.json`；日志脱敏；GitHub Actions CI（fmt / clippy `-D warnings` / test） |
 

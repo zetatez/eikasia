@@ -31,7 +31,7 @@ Every eikasia claim is primary-source from this repository. eikasia is verified 
 
 Dropped: **tool surface shape** (eikasia's 14 dispatch arms vs Codex's shell+patch pair could not be
 grounded on the Codex side without source) and **CLI subcommand breadth** (`codex --help` lists
-~25 verbs, but comparing them to `e`'s verbs needs behaviour, not names).
+~25 verbs, but comparing them to `eka`'s verbs needs behaviour, not names).
 
 ## Worth adopting, ranked
 
@@ -50,7 +50,7 @@ grounded on the Codex side without source) and **CLI subcommand breadth** (`code
    dependency. Risk: churn — snapshot the base prompt only, not the per-tool fragments.
 4. **A machine-readable one-shot run.**  `send` prints prose and takes no `--json`
    (`crates/eikasia-tui/src/main.rs:554`); scripted use must go through ACP or the socket. Smallest:
-   `e send --json` emitting the existing `session.event` JSONL; ~60 lines. Risk: a second
+   `eka send --json` emitting the existing `session.event` JSONL; ~60 lines. Risk: a second
    output contract to keep in sync with the event kinds.
 5. **Per-run config overrides.**  166 flat keys (`config.tmpl.toml`) with no way to vary a single
    knob for one run, unlike Codex's `-c key=value` [verified]. Smallest: accept repeated `-c` in

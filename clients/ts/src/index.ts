@@ -540,7 +540,7 @@ export class EikasiaClient {
   }
 
   /**
-   * Redeem a one-time pairing code (from `e pair`) for a durable token.
+   * Redeem a one-time pairing code (from `eka pair`) for a durable token.
    * This request is deliberately unauthenticated; the code is the credential.
    */
   async pair(code: string, name?: string): Promise<PairResult> {

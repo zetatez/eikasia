@@ -1,4 +1,4 @@
-//! End-to-end ACP test: run `e acp` against a scripted daemon.
+//! End-to-end ACP test: run `eka acp` against a scripted daemon.
 //!
 //! The fake daemon speaks the same newline-delimited JSON-RPC as `eikasiad`, so
 //! the test exercises the adapter's real stdio loop, capability negotiation,
@@ -34,7 +34,7 @@ async fn acp_drives_sessions_prompts_and_permissions() {
     let recorded = Arc::new(Mutex::new(Recorded::default()));
     let daemon = tokio::spawn(serve(listener, dir.clone(), Arc::clone(&recorded)));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_e"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eka"))
         .arg("--socket")
         .arg(&socket)
         .arg("--data-dir")
@@ -44,7 +44,7 @@ async fn acp_drives_sessions_prompts_and_permissions() {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("cannot start e acp");
+        .expect("cannot start eka acp");
     let mut stdin = child.stdin.take().unwrap();
     let stdout = BufReader::new(child.stdout.take().unwrap());
     let mut lines = stdout.lines();
@@ -211,9 +211,9 @@ async fn acp_drives_sessions_prompts_and_permissions() {
     drop(stdin);
     let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
         .await
-        .expect("e acp did not exit")
+        .expect("eka acp did not exit")
         .unwrap();
-    assert!(status.success(), "e acp failed: {status}");
+    assert!(status.success(), "eka acp failed: {status}");
 
     {
         let recorded = recorded.lock().unwrap();
@@ -469,17 +469,17 @@ async fn next_message(
 ) -> Value {
     match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
         Ok(Ok(Some(line))) => serde_json::from_str(&line)
-            .unwrap_or_else(|err| panic!("invalid JSON from e acp: {err}: {line}")),
+            .unwrap_or_else(|err| panic!("invalid JSON from eka acp: {err}: {line}")),
         Ok(Ok(None)) => {
             let mut log = String::new();
             while let Ok(Some(line)) = stderr.next_line().await {
                 log.push_str(&line);
                 log.push('\n');
             }
-            panic!("e acp closed stdout unexpectedly:\n{log}");
+            panic!("eka acp closed stdout unexpectedly:\n{log}");
         }
         Ok(Err(err)) => panic!("cannot read stdout: {err}"),
-        Err(_) => panic!("timed out waiting for e acp"),
+        Err(_) => panic!("timed out waiting for eka acp"),
     }
 }
 

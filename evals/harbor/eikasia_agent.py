@@ -5,10 +5,10 @@ Usage (from the repository root):
     PYTHONPATH=. harbor run -d frontier-harness-eval/frontier-harness-eval@v1.1.0 \
         -a evals.harbor.eikasia_agent:EikasiaAgent -m openai/<model> -l 1
 
-eikasia is a pair of prebuilt Rust binaries (`eikasiad` daemon + `e` CLI) that speak
+eikasia is a pair of prebuilt Rust binaries (`eikasiad` daemon + `eka` CLI) that speak
 OpenAI-compatible chat completions. This adapter uploads them, writes a
 provider config pointing at Harbor's resolved model connection, and drives
-one session (`e new` then `e send`).
+one session (`eka new` then `eka send`).
 """
 
 from __future__ import annotations
@@ -98,9 +98,9 @@ def eikasia_session_script(
     send the prompt from `$EIKASIA_INSTRUCTION`, then stop eikasiad.
 
     The prompt travels in an environment variable so quotes, newlines and shell
-    metacharacters reach e verbatim.
+    metacharacters reach eka verbatim.
     """
-    e_cli = shlex.quote(f"{bin_dir}/e")
+    e_cli = shlex.quote(f"{bin_dir}/eka")
     eikasiad = shlex.quote(f"{bin_dir}/eikasiad")
     logs = shlex.quote(logs_dir)
     return (
@@ -179,7 +179,7 @@ class EikasiaAgent(BaseInstalledAgent):
         return DEFAULT_BIN_DIR
 
     def version(self) -> str | None:
-        eikasia = self.bin_dir / "e"
+        eikasia = self.bin_dir / "eka"
         if not eikasia.is_file():
             return None
         try:
@@ -195,14 +195,14 @@ class EikasiaAgent(BaseInstalledAgent):
         return out.stdout.strip() or None
 
     def get_version_command(self) -> str | None:
-        return f"{shlex.quote(CONTAINER_BIN_DIR)}/e --version"
+        return f"{shlex.quote(CONTAINER_BIN_DIR)}/eka --version"
 
     async def install(self, environment: BaseEnvironment) -> None:
         await self.exec_as_root(
             environment,
             command=f"mkdir -p {shlex.quote(CONTAINER_BIN_DIR)}",
         )
-        for binary in ("e", "eikasiad"):
+        for binary in ("eka", "eikasiad"):
             source = self.bin_dir / binary
             if not source.is_file():
                 raise RuntimeError(
@@ -212,22 +212,22 @@ class EikasiaAgent(BaseInstalledAgent):
         await self.exec_as_root(
             environment,
             command=(
-                f"chmod +x {shlex.quote(CONTAINER_BIN_DIR)}/e"
+                f"chmod +x {shlex.quote(CONTAINER_BIN_DIR)}/eka"
                 f" {shlex.quote(CONTAINER_BIN_DIR)}/eikasiad"
             ),
         )
         # The binaries are dynamically linked against glibc. A musl/Alpine task
         # image cannot start them; fail here with the real reason instead of
-        # letting `e new` fail obscurely during the trial.
+        # letting `eka new` fail obscurely during the trial.
         probe = await self.exec_as_root(
             environment,
-            command=f"{shlex.quote(CONTAINER_BIN_DIR)}/e --version",
+            command=f"{shlex.quote(CONTAINER_BIN_DIR)}/eka --version",
         )
         if getattr(probe, "return_code", 0) != 0:
             raise RuntimeError(
                 "uploaded eikasia binary cannot run in this task image "
                 "(glibc-linked; musl images such as Alpine need a static build). "
-                f"e --version stderr: {(getattr(probe, 'stderr', '') or '').strip()[:400]}"
+                f"eka --version stderr: {(getattr(probe, 'stderr', '') or '').strip()[:400]}"
             )
 
     async def configure(self, environment: BaseEnvironment) -> None:

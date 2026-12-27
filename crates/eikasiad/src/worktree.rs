@@ -6,7 +6,7 @@
 //! directory is ignored by workspace snapshots (see `snapshot::EXCLUDED`), so
 //! rewinding one worktree never touches another.
 //!
-//! Removal is deliberately explicit: `worktree.remove` (and `e worktree rm`)
+//! Removal is deliberately explicit: `worktree.remove` (and `eka worktree rm`)
 //! asks git to remove the directory and only discards uncommitted files when
 //! `force` is set.
 

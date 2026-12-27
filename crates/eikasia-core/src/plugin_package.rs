@@ -208,7 +208,7 @@ pub fn verify(
         })?;
     let package = manifest.package.as_ref().ok_or_else(|| {
         PluginError::Invalid(format!(
-            "{} has no [package] table; run `e plugin pack` first",
+            "{} has no [package] table; run `eka plugin pack` first",
             directory.display()
         ))
     })?;
@@ -288,7 +288,7 @@ pub fn verify(
         }
         if !expected_paths.contains(&relative) {
             return Err(PluginError::Invalid(format!(
-                "unlisted file {relative:?}; rerun `e plugin pack` and re-sign"
+                "unlisted file {relative:?}; rerun `eka plugin pack` and re-sign"
             )));
         }
         if !seen.insert(relative.clone()) {
@@ -386,7 +386,7 @@ pub fn install(
         let _ = std::fs::remove_dir_all(&backup);
     }
     // Record what was verified. A failure to write the lockfile must not undo
-    // a successful install, but it is reported so `e plugin verify` can tell
+    // a successful install, but it is reported so `eka plugin verify` can tell
     // the package was installed without one.
     let lock_path = lockfile_path(plugins_root);
     let mut lock = PluginLock::load(&lock_path).unwrap_or_default();

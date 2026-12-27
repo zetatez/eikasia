@@ -14,7 +14,7 @@ Website: <https://eikasia.space/>
 - Local first: sessions, transcripts, approvals and context live in `eikasiad` on your machine.
 - Approvable execution: shell commands can run in a `bubblewrap` sandbox gated by
   `allow`/`ask`/`deny`/`sandbox` rules ([docs/permissions.md](docs/permissions.md)).
-- One daemon, several frontends: `e`, HTTP/TCP, the browser client, the Rust SDK and Neovim all
+- One daemon, several frontends: `eka`, HTTP/TCP, the browser client, the Rust SDK and Neovim all
   attach to the same state, so a turn survives switching clients.
 - Many sessions at once: a coordinator dispatches worker sessions while you keep working
   ([docs/subagents.md](docs/subagents.md)).
@@ -31,15 +31,15 @@ curl -fsSL https://raw.githubusercontent.com/zetatez/eikasia/master/scripts/inst
 
 The script picks the build for Linux or macOS (x86-64 or ARM64), or Windows (x86-64; run it from
 Git Bash). On Termux it builds the tagged source after `pkg install git rust clang`. It installs
-`e` and `eikasiad` into `~/.local/bin` (`$PREFIX/bin` on Termux); add that directory to `PATH` if
-needed. Set `EIKASIA_INSTALL_DIR` for a different directory. Run the same command to update; a
+`eka`, its `e` compatibility alias and `eikasiad` into `~/.local/bin` (`$PREFIX/bin` on Termux);
+add that directory to `PATH` if needed. Set `EIKASIA_INSTALL_DIR` for a different directory. Run the same command to update; a
 running daemon keeps serving until it is restarted. If a package manager installed eikasia, update
 it through that manager.
 
 To build from a local checkout (requires Rust 1.90+):
 
 ```sh
-make install   # optimized build; installs e and eikasiad to ~/.local/bin
+make install   # optimized build; installs eka (and e alias) and eikasiad to ~/.local/bin
 ```
 
 Local packaging: `make package-deb`, `make package-rpm`, or the `PKGBUILD`. Prebuilt binaries need
@@ -49,8 +49,8 @@ and the git changes window).
 ## Quick start
 
 ```sh
-e        # terminal UI (starts eikasiad on demand)
-e doctor # config, paths, daemon and sandbox diagnostics
+eka      # terminal UI (starts eikasiad on demand)
+eka doctor # config, paths, daemon and sandbox diagnostics
 ```
 
 The config file is `~/.config/eikasia/config.toml`; without one, the built-in defaults apply. Set
@@ -62,18 +62,19 @@ provider configured, eikasia falls back to the OpenAI-compatible `https://api.op
 
 | Command                           | Purpose                                                  |
 | ---                               | ---                                                      |
-| `e`                               | full-screen TUI (default; `e chat` is the non-TUI chat)  |
-| `e send TEXT`                     | one prompt, streamed answer (reads stdin when piped)     |
-| `e exec PROMPT`                   | one-shot run: final answer on stdout, progress on stderr |
-| `e ls`                            | list sessions (`--archived` includes hidden ones)        |
-| `e new`                           | create a session (`--worktree` for `.worktrees/<name>`)  |
-| `e mode MODE`                     | chat / plan / build / auto / full                        |
-| `e approve`, `e deny`, `e answer` | answer the pending tool call or question                 |
-| `e log`                           | print the persisted transcript                           |
-| `e doctor`                        | exits non-zero when a check needs attention              |
+| `eka`                             | full-screen TUI (default; `eka chat` is the non-TUI chat)  |
+| `eka send TEXT`                     | one prompt, streamed answer (reads stdin when piped)     |
+| `eka exec PROMPT`                   | one-shot run: final answer on stdout, progress on stderr |
+| `eka ls`                            | list sessions (`--archived` includes hidden ones)        |
+| `eka new`                           | create a session (`--worktree` for `.worktrees/<name>`)  |
+| `eka mode MODE`                     | chat / plan / build / auto / full                        |
+| `eka approve`, `eka deny`, `eka answer` | answer the pending tool call or question                 |
+| `eka log`                           | print the persisted transcript                           |
+| `eka doctor`                        | exits non-zero when a check needs attention              |
 
-`e help` lists every subcommand (auth, provider, model, plugin, worktree, approvals, pairing and
-more). In the TUI, `Ctrl-p` opens the command palette and `F1` the searchable help.
+`eka help` lists every subcommand (auth, provider, model, plugin, worktree, approvals, pairing and
+more). `e` is still installed as a compatibility alias for `eka`. In the TUI, `Ctrl-p` opens the
+command palette and `F1` the searchable help.
 
 ## Configuration
 
@@ -97,7 +98,7 @@ it with `make web` (Node 20+) into `web/dist`; `make install` copies it to
 | ---              | ---                    | ---          | ---                                                  |
 | Linux            | supported              | supported    | `bwrap`: files and network                           |
 | macOS            | supported              | supported    | none, `bwrap` is Linux-only                          |
-| Windows          | experimental           | experimental | none: no file or network isolation, `e doctor` warns |
+| Windows          | experimental           | experimental | none: no file or network isolation, `eka doctor` warns |
 | Android (Termux) | supported, no graphics | supported    | none, `bwrap` is Linux-only                          |
 
 Service install, named-pipe transport and the remaining limits: [docs/platform.md](docs/platform.md).

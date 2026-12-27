@@ -3148,7 +3148,7 @@ fn openapi_base_document() -> Value {
                     "properties": {
                         "code": {
                             "type": "string",
-                            "description": "One-time code from `e pair`. Dashes and case are ignored."
+                            "description": "One-time code from `eka pair`. Dashes and case are ignored."
                         },
                         "name": {
                             "type": "string",

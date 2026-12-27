@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference eikasia plugin built with the Python SDK.
 
-Used by ``sdks/conformance/run.py`` and by ``e plugin new --python`` style
+Used by ``sdks/conformance/run.py`` and by ``eka plugin new --python`` style
 packages as a starting point. Run it directly for a manual smoke test; the
 daemon normally spawns it.
 """

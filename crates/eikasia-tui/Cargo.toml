@@ -9,7 +9,7 @@ name = "eikasia_tui"
 path = "src/lib.rs"
 
 [[bin]]
-name = "e"
+name = "eka"
 path = "src/main.rs"
 
 [dependencies]

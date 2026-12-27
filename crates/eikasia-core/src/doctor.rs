@@ -1,4 +1,4 @@
-//! Pure health checks behind `e doctor`.
+//! Pure health checks behind `eka doctor`.
 //!
 //! The daemon and the client are separate binaries that can drift apart: a
 //! `make install` replaces the client while the old daemon keeps running, and
@@ -124,7 +124,7 @@ pub fn config_is_stale(config_mtime_ms: Option<u64>, loaded_at_ms: u64) -> bool 
 ///
 /// A daemon built before this feature reports neither its start time nor when
 /// it loaded config, and that is exactly the daemon a stale client talks to.
-/// Knowing when the process started lets `e doctor` still answer "was the
+/// Knowing when the process started lets `eka doctor` still answer "was the
 /// config written after this process started?" without the daemon cooperating.
 ///
 /// `None` is a real answer, not an error: the caller turns it into a `warn`
@@ -264,7 +264,7 @@ pub fn mtime_ms(path: &Path) -> Option<u64> {
         .map(|elapsed| elapsed.as_millis() as u64)
 }
 
-/// SHA-256 of a file, lowercase hex. `e doctor` uses it to prove whether the
+/// SHA-256 of a file, lowercase hex. `eka doctor` uses it to prove whether the
 /// `eikasiad` on disk is still the process that is running.
 pub fn sha256_file(path: &Path) -> Option<String> {
     use sha2::{Digest, Sha256};
@@ -301,7 +301,7 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// Every check, in the order `e doctor` prints them.
+/// Every check, in the order `eka doctor` prints them.
 pub fn checks(facts: &Facts) -> Vec<Check> {
     checks_with(
         facts,
@@ -385,7 +385,7 @@ pub struct StorageUsage {
     pub fs_available: Option<u64>,
 }
 
-/// The items `e doctor` reports, as `(label, path relative to `data_dir`)`.
+/// The items `eka doctor` reports, as `(label, path relative to `data_dir`)`.
 fn storage_locations(data_dir: &Path) -> [(&'static str, PathBuf); 5] {
     [
         ("snapshots", data_dir.join("snapshots")),
@@ -690,7 +690,7 @@ fn daemon_checks(facts: &Facts) -> (Check, Check) {
                 Level::Fail,
                 "daemon",
                 format!(
-                    "not reachable on {}; start it with any `e` command",
+                    "not reachable on {}; start it with any `eka` command",
                     facts.socket
                 ),
             ),
@@ -858,7 +858,7 @@ fn tools_check(
 ) -> Check {
     // A backend that cannot confine anything is the headline here; a missing
     // helper binary only matters on a platform where a sandbox could run at
-    // all. Keeping both on one `sandbox` row means `e doctor` says the
+    // all. Keeping both on one `sandbox` row means `eka doctor` says the
     // important thing once instead of printing two rows that disagree.
     if let Some(gap) = isolation_gap(capabilities, reason) {
         return Check::new(Level::Warn, "sandbox", gap);
@@ -959,7 +959,7 @@ mod tests {
         Facts {
             client_build: "0.0.0+347ca84 2026-11-24".to_string(),
             client_protocol: PROTOCOL_VERSION,
-            client_exe: "/usr/local/bin/e".to_string(),
+            client_exe: "/usr/local/bin/eka".to_string(),
             client_sha: Some("cccc".to_string()),
             socket: "/run/user/1000/eikasia.sock".to_string(),
             config_path: "/home/me/.config/eikasia/config.toml".to_string(),
@@ -1169,7 +1169,7 @@ mod tests {
         };
         assert_eq!(isolation_gap(capable, "why"), None);
 
-        // The row `e doctor` prints in that case is `ok`, and it never
+        // The row `eka doctor` prints in that case is `ok`, and it never
         // mentions missing confinement.
         let row = Check::new(Level::Ok, "sandbox", "bwrap and python3 available");
         assert_eq!(row.label, "sandbox");

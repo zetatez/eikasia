@@ -5,9 +5,9 @@ same repository without stepping on each other, give a session a **git worktree*
 directory, its own branch, with commits merged back through git.
 
 ```console
-$ e new --worktree fix-login   # create the worktree now; the session runs inside it
-$ e worktree list              # which sessions have a worktree, and does the directory exist
-$ e ready                      # queue for integration (or press /ready in the TUI)
+$ eka new --worktree fix-login   # create the worktree now; the session runs inside it
+$ eka worktree list              # which sessions have a worktree, and does the directory exist
+$ eka ready                      # queue for integration (or press /ready in the TUI)
 ```
 
 ## Directory and branch conventions
@@ -43,9 +43,9 @@ directory.
 ### 1. Command line
 
 ```console
-e new --worktree              # repository of the current directory; worktree named after the session
-e new --worktree --name feat-x # explicit name
-e new --shared                # the explicit opposite: share the current directory, no worktree
+eka new --worktree              # repository of the current directory; worktree named after the session
+eka new --worktree --name feat-x # explicit name
+eka new --shared                # the explicit opposite: share the current directory, no worktree
 ```
 
 `--worktree` and `--shared` are mutually exclusive and error out when combined. On success the CLI
@@ -73,15 +73,15 @@ to give the fork its own branch and checkout; `worktree: false` (CLI `--shared`)
 default explicitly.
 
 ```console
-e fork --at 12 --name spike --worktree   # fresh branch + checkout for the fork
-e fork --at 12 --shared                  # explicitly share the source workspace
+eka fork --at 12 --name spike --worktree   # fresh branch + checkout for the fork
+eka fork --at 12 --shared                  # explicitly share the source workspace
 ```
 
 Two details worth remembering:
 
 - With a worktree the CLI notes `files are shared through git only`: the forked directory is a
   **fresh checkout** and uncommitted changes are not copied. To roll files back, use
- `e rewind`.
+ `eka rewind`.
 - When sharing, the note reads `the workspace is shared; files were not rolled back`.
 - A forked worktree branches from the **source session's base branch**, not from its temporary
  `eikasia/<name>` branch.
@@ -89,7 +89,7 @@ Two details worth remembering:
 ## Listing and switching
 
 ```console
-$ e worktree list
+$ eka worktree list
 ● fix-login   3f2a91c4   ok      /home/me/repo/.worktrees/fix-login
 ○ spike       9b1e0077   missing /home/me/repo/.worktrees/spike
 ```
@@ -109,11 +109,11 @@ Commits made inside a worktree do not return to `main` on their own. The integra
 that:
 
 ```console
-e ready                  # mark the current directory's session worktree as ready
-e ready <SESSION_ID>     # explicit session (id or id prefix only, not a name)
-e integrate status       # queue state
-e integrate retry        # requeue
-e integrate continue     # same, used after conflicts are repaired
+eka ready                  # mark the current directory's session worktree as ready
+eka ready <SESSION_ID>     # explicit session (id or id prefix only, not a name)
+eka integrate status       # queue state
+eka integrate retry        # requeue
+eka integrate continue     # same, used after conflicts are repaired
 ```
 
 `retry` and `continue` are the same code path and both call `integration.continue` to requeue; the
@@ -186,9 +186,9 @@ fails, eikasia falls back to `--quit` and restores the branch explicitly.
 ## Removing
 
 ```console
-e worktree list            # get the session id first
-e worktree rm 3f2a91c4     # refused by git when there are uncommitted changes
-e worktree rm 3f2a91c4 --force   # discard uncommitted files
+eka worktree list            # get the session id first
+eka worktree rm 3f2a91c4     # refused by git when there are uncommitted changes
+eka worktree rm 3f2a91c4 --force   # discard uncommitted files
 ```
 
 The positional argument goes through `resolve_session`, so it matches only a session id or id
@@ -205,7 +205,7 @@ Three things to know:
  `worktree` field is cleared, and integration state resets to `pending`. In other words, moving a
   session back to the shared directory is a supported path.
 - While the session is running a turn, or its integration is active, `remove` is refused (`busy`);
-  wait for the turn to end or run `e integrate continue`.
+  wait for the turn to end or run `eka integrate continue`.
 
 ## Interaction with other mechanisms
 
@@ -213,7 +213,7 @@ Three things to know:
   (alongside `.git`, `target`, and `node_modules`), so rolling back a session in one worktree never
   touches another. Snapshots inside a single worktree still skip `.git`, `target`, and the rest.
 - **Fork and rewind semantics are unchanged.** A fork with a worktree is a fresh checkout; use
- `e rewind` to roll files back.
+ `eka rewind` to roll files back.
 - **HTTP/SDK clients** use the same `session.create { worktree: true }` and
   `session.worktree.create` / `session.worktree.remove`; fields are defined in
   [`crates/eikasia-core/src/protocol.rs`](../crates/eikasia-core/src/protocol.rs).
@@ -235,7 +235,7 @@ pull_base = true        # fetch and pull --ff-only the base before rebasing
 push = false            # push the remote after a local fast-forward
 retry_max_secs = 300    # maximum backoff for transient failures
 notify_after = 3        # notify after this many consecutive failures; 0 = never
-pause_after = 0         # pause after this many consecutive failures, awaiting `e integrate continue`; 0 = never
+pause_after = 0         # pause after this many consecutive failures, awaiting `eka integrate continue`; 0 = never
 conflict_repair = true  # let the agent try to repair conflicts and test failures
 
 #[integration.repos."/abs/path"]
@@ -258,17 +258,17 @@ executable policy.
 `--cwd` (or the daemon's cwd) is not inside a git repository. Run `git init` first, or change
 directory.
 
-**The directory was created by `--worktree` but `e worktree list` does not show it**
+**The directory was created by `--worktree` but `eka worktree list` does not show it**
 The list shows only sessions that have a worktree. When the worktree was added but the session
 failed to be created, that `git worktree add` is not rolled back; confirm with `git worktree list`
 and remove it by hand.
 
 **A session should return to the shared directory**
-`e worktree rm <SESSION_ID>` deletes the worktree directory and moves the session's `cwd` back to
+`eka worktree rm <SESSION_ID>` deletes the worktree directory and moves the session's `cwd` back to
 the main repository root (not to the subdirectory it started in). To keep the directory, create a
 new session without `--worktree` instead.
 
 **Integration keeps failing**
-Start with `e integrate status`. After repairing conflict failures as the message suggests, run
-`e integrate continue`; when the base is dirty, commit or clean the base worktree by hand and
-then run `e integrate retry`.
+Start with `eka integrate status`. After repairing conflict failures as the message suggests, run
+`eka integrate continue`; when the base is dirty, commit or clean the base worktree by hand and
+then run `eka integrate retry`.

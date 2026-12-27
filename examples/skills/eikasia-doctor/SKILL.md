@@ -6,13 +6,13 @@ description: Audit eikasia environment, config, daemon and feature dependencies 
 # eikasia health check
 
 Use for an overall environment/configuration audit or missing dependencies. Supplement the built-in
-`e doctor`; this skill does not add a CLI command. Execute available checks and report evidence.
+`eka doctor`; this skill does not add a CLI command. Execute available checks and report evidence.
 
 ## Boundaries
 
 - Diagnose only: no installs, config edits, reloads, restarts, database repairs, cache deletion or
   permission changes. No secret/config/log dumps; report sanitized paths, key names and presence.
-- `e doctor` and `e status --json` can start a daemon and its configured services. Explain and
+- `eka doctor` and `eka status --json` can start a daemon and its configured services. Explain and
   ask before using them unless a daemon is already known to be running. Active provider/MCP/plugin,
   LSP or microphone tests need separate permission for execution, downloads, recording or billing.
 - Keep client capture/terminal checks separate from daemon LSP/models/tools. For remote daemons,
@@ -21,7 +21,7 @@ Use for an overall environment/configuration audit or missing dependencies. Supp
 ## Locate and validate
 
 1. Record OS/architecture, workspace, terminal and `command -v e eikasiad git`. Check installed
-   `e help`; do not assume workspace source matches the binary. Inspect PATH differences.
+   `eka help`; do not assume workspace source matches the binary. Inspect PATH differences.
 2. Resolve config: `--config`/`EIKASIA_CONFIG`, then `EIKASIA_CONFIG_DIR/config.toml`, then
    `${XDG_CONFIG_HOME:-$HOME/.config}/eikasia/config.toml`. Explicit config bypasses project merging;
    otherwise inspect ancestor `.eikasia/config.toml` layers: nearer wins, tables merge, arrays replace.
@@ -31,9 +31,9 @@ Use for an overall environment/configuration audit or missing dependencies. Supp
 4. Parse TOML with an existing parser; check duplicate tables, key placement, types and relevant
    paths. Syntax is not semantic validation: use matching-version docs/native warnings, marking
    strict validation unknown if unavailable. Missing config can mean valid defaults.
-5. When permitted, run `e doctor` with the intended workspace/config/socket. Inspect warnings:
-   relaxed loading can return zero despite errors. `e status --json` adds daemon status; neither
-   proves all dependencies work. Do not invent `e config check` or `e doctor --json`.
+5. When permitted, run `eka doctor` with the intended workspace/config/socket. Inspect warnings:
+   relaxed loading can return zero despite errors. `eka status --json` adds daemon status; neither
+   proves all dependencies work. Do not invent `eka config check` or `eka doctor --json`.
 
 ## Feature checklist
 

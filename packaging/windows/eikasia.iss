@@ -22,13 +22,14 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\e.exe
+UninstallDisplayIcon={app}\eka.exe
 
 [Files]
+Source: "{#SourceDir}\eka.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\e.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\eikasiad.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README-WINDOWS.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\eikasia"; Filename: "{app}\e.exe"
+Name: "{group}\eikasia"; Filename: "{app}\eka.exe"
 Name: "{group}\Uninstall eikasia"; Filename: "{uninstallexe}"

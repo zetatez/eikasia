@@ -2638,7 +2638,7 @@ impl Daemon {
             return Err(rpc(
                 "busy",
                 format!(
-                    "session {} integration is active; finish or `e integrate continue` first",
+                    "session {} integration is active; finish or `eka integrate continue` first",
                     session.id
                 ),
             ));

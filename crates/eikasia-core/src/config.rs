@@ -287,7 +287,7 @@ pub struct IntegrationConfig {
     /// Notify after this many consecutive failures. 0 disables notifications.
     pub notify_after: u32,
     /// Pause automatic retries after this many failures and wait for
-    /// `e integrate continue`. 0 means never pause.
+    /// `eka integrate continue`. 0 means never pause.
     pub pause_after: u32,
     /// Let the session agent attempt conflict/test repair.
     pub conflict_repair: bool,
@@ -366,7 +366,7 @@ pub struct NotificationsConfig {
     /// `EIKASIA_SESSION_ID`, `EIKASIA_SESSION_NAME`, `EIKASIA_SESSION_CWD`, and
     /// `EIKASIA_STATUS` (`awaiting_approval` / `error`).
     pub command: Option<String>,
-    /// Ring the terminal bell in `e tui` when a background pane needs
+    /// Ring the terminal bell in `eka tui` when a background pane needs
     /// attention.
     pub bell: bool,
     /// Minimum seconds between notifications for the same session.
@@ -1898,7 +1898,7 @@ fn gemini_root(base: &str) -> String {
     }
 }
 
-/// OAuth client settings for a provider. `e auth login <provider>` uses these
+/// OAuth client settings for a provider. `eka auth login <provider>` uses these
 /// endpoints with PKCE and a loopback redirect. API-key providers do not need
 /// this block.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1939,7 +1939,7 @@ pub struct ProviderConfig {
     pub api_key: Option<String>,
     /// Environment variable holding the key. Empty means no authentication.
     pub api_key_env: String,
-    /// Optional OAuth endpoints, used by `e auth login <provider>`.
+    /// Optional OAuth endpoints, used by `eka auth login <provider>`.
     pub oauth: Option<ProviderOAuthConfig>,
     /// Keep only catalog entries matching one of these patterns. Empty means
     /// "every chat model the provider lists".
@@ -2195,7 +2195,7 @@ pub struct McpServerConfig {
     /// `Authorization = "Bearer {env:TOKEN}"`. Values support the same
     /// `{env:NAME}` / `{file:path}` placeholders as the rest of the config.
     pub headers: BTreeMap<String, String>,
-    /// OAuth client settings for a remote server. Run `e mcp auth <name>` to
+    /// OAuth client settings for a remote server. Run `eka mcp auth <name>` to
     /// complete the browser flow; the token is stored under the data dir.
     pub oauth: Option<McpOAuthConfig>,
     /// Off by default: an MCP server runs a third-party process the first time
@@ -2263,7 +2263,7 @@ impl McpServerConfig {
 }
 
 /// Optional pre-registered OAuth client for a remote MCP server. Without it,
-/// `e mcp auth` uses dynamic client registration when the authorization
+/// `eka mcp auth` uses dynamic client registration when the authorization
 /// server advertises it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -3133,7 +3133,7 @@ impl Config {
         // A user-set budget below the floor cannot hold the system prompt, the
         // instruction files and one tool round, so the session would spend its
         // life compacting instead of working. Raise it here, once, so every
-        // consumer (`/context`, `e doctor`, the ledger) sees the same value.
+        // consumer (`/context`, `eka doctor`, the ledger) sees the same value.
         if config.context.budget_tokens > 0 && config.context.budget_tokens < MIN_BUDGET_TOKENS {
             config.context.budget_tokens = MIN_BUDGET_TOKENS;
         }
@@ -3158,7 +3158,7 @@ impl Config {
     }
 
     /// Reset settings that name something absent back to their default. Every
-    /// repair is reported so the UI and `e doctor` can say what was ignored.
+    /// repair is reported so the UI and `eka doctor` can say what was ignored.
     ///
     /// Only names with a safe fallback belong here: a broken provider or tool
     /// rule still fails the load, because guessing the user's intent there
@@ -3347,7 +3347,7 @@ impl Config {
 
     /// Drop `[providers.<name>]` from the writable config file.
     ///
-    /// The stored credential is left alone: `e auth logout` owns that, and
+    /// The stored credential is left alone: `eka auth logout` owns that, and
     /// silently deleting a key would make a typo in the provider name
     /// destructive.
     pub fn remove_provider(&self, name: &str) -> Result<PathBuf, ConfigError> {
@@ -3405,7 +3405,7 @@ impl Config {
 
     /// Persist one `[providers.<name>]` table to the writable config file.
     ///
-    /// `e provider add` uses this so a new endpoint only needs the key and
+    /// `eka provider add` uses this so a new endpoint only needs the key and
     /// the base URL instead of hand-written TOML. Only the keys the caller
     /// sets are written; everything else keeps the file's existing value (or
     /// the struct default when absent), so re-running the command with a

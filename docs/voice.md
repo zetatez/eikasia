@@ -20,7 +20,7 @@ backend = "local"  # or "cloud"
 For the cloud backend, keep the key out of the config file:
 
 ```sh
-e auth login asr.transcribe
+eka auth login asr.transcribe
 ```
 
 The slot follows `[voice.cloud] provider` (`asr.deepgram`, `asr.openai`,
@@ -145,7 +145,7 @@ backend = "cloud"
 provider = "transcribe"
 endpoint = "http://127.0.0.1:3210/v1/audio/transcriptions"
 model = "qwen/qwen3-asr-flash"
-# The key comes from `e auth login asr.transcribe` unless `credential` names
+# The key comes from `eka auth login asr.transcribe` unless `credential` names
 # another slot.
 ```
 

@@ -163,7 +163,7 @@ jobs:
         with:
           key: evals
       - name: Build local binaries
-        run: cargo build --offline --profile local --bin e --bin eikasiad
+        run: cargo build --offline --profile local --bin eka --bin eikasiad
       - name: Scoring math
         run: python3 evals/agent/test_score.py
       - name: Task definitions

@@ -15,7 +15,7 @@ use crate::protocol::HelloResult;
 /// The date is separated by a space on purpose: the part before it is valid
 /// semver build metadata (`0.0.0+347ca84-dirty`), so tools that parse the
 /// version keep working, while the date stays available to humans and to
-/// `e doctor`. A missing sha becomes `unknown`; a missing date is omitted.
+/// `eka doctor`. A missing sha becomes `unknown`; a missing date is omitted.
 pub fn compose(package: &str, sha: &str, dirty: &str, date: &str) -> String {
     let sha = sha.trim();
     let sha = if sha.is_empty() { "unknown" } else { sha };
@@ -143,7 +143,7 @@ pub fn diagnose(
                     format!(
                         "the daemon speaks protocol {daemon} but this client speaks {client}; the daemon is newer"
                     ),
-                    "upgrade the client (`make install`) or run `e --version` to check the binary on PATH",
+                    "upgrade the client (`make install`) or run `eka --version` to check the binary on PATH",
                 )
             } else {
                 (
@@ -183,7 +183,7 @@ pub fn diagnose(
         Handshake::Match if config_stale == Some(true) => Diagnosis {
             headline: "client and daemon match, but the daemon loaded an older configuration".to_string(),
             action: Some(
-                "restart the daemon to apply the current config; `e doctor` prints the file and timestamps"
+                "restart the daemon to apply the current config; `eka doctor` prints the file and timestamps"
                     .to_string(),
             ),
             restart_daemon: true,

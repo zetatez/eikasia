@@ -104,8 +104,8 @@ Files are in place. Two config blocks still have to be added to
 
 Then reload the daemon and check what loaded:
 
-  e plugin test {target}/plugins/repo-guard
-  e doctor""")
+  eka plugin test {target}/plugins/repo-guard
+  eka doctor""")
     return 0
 
 

@@ -30,9 +30,9 @@ $out = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 if (-not $Version) {
-    $e = Join-Path $release 'e.exe'
-    if (Test-Path $e) {
-        $line = & $e --version 2>$null
+    $eka = Join-Path $release 'eka.exe'
+    if (Test-Path $eka) {
+        $line = & $eka --version 2>$null
         if ($LASTEXITCODE -eq 0 -and $line) {
             $match = [regex]::Match(($line -join ' '), '\d+\.\d+\.\d+')
             if ($match.Success) { $Version = $match.Value }
@@ -45,16 +45,19 @@ $staging = Join-Path $out "eikasia-$Version-x86_64-pc-windows-msvc"
 if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
-foreach ($exe in 'e.exe', 'eikasiad.exe') {
+foreach ($exe in 'eka.exe', 'eikasiad.exe') {
     $source = Join-Path $release $exe
     if (-not (Test-Path $source)) { throw "missing $source; run scripts/build-windows.ps1 first" }
     Copy-Item $source (Join-Path $staging $exe)
 }
+# Windows has no symlink convention here, so the e compatibility alias is a copy.
+Copy-Item (Join-Path $staging 'eka.exe') (Join-Path $staging 'e.exe')
 
 $readme = @'
 eikasia for Windows (experimental)
 
-  1. Unzip anywhere and run e.exe for the terminal UI.
+  1. Unzip anywhere and run eka.exe for the terminal UI.
+     (e.exe is a compatibility alias for eka.exe.)
   2. To run the daemon as a service, open an administrator shell and run:
          eikasiad.exe --install-service
      It starts automatically and listens on the per-user named pipe.
@@ -65,7 +68,7 @@ eikasia for Windows (experimental)
      %LOCALAPPDATA%\eikasia. Set EIKASIA_CONFIG or EIKASIA_DATA_DIR to move either.
 
 Known limits: the sandbox has no file or network isolation on Windows
-(`e doctor` warns), and the named pipe is
+(`eka doctor` warns), and the named pipe is
 guarded by its default DACL rather than Unix 0600 permission bits.
 '@
 Set-Content -Path (Join-Path $staging 'README-WINDOWS.txt') -Value $readme -Encoding utf8

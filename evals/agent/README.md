@@ -247,7 +247,7 @@ Quality:
 
 Speed:
 
-- `duration_s`: wall time of `e send`, including every model/tool round
+- `duration_s`: wall time of `eka send`, including every model/tool round
 - `model_steps`: assistant messages, i.e. requests sent to the model
 - `tool_calls`: tool calls the agent made
 - `verify_duration_s`: verification time, reported separately from agent time

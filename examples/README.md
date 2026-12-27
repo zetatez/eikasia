@@ -15,7 +15,7 @@ and MCP server over their real wire protocols.
 `install.py` never overwrites an existing file unless you pass `--force`. It copies into
 `${EIKASIA_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/eikasia}`, the same directory the daemon reads.
 
-Append the two config fragments the script prints, then `e doctor` and `/reload` in the TUI.
+Append the two config fragments the script prints, then `eka doctor` and `/reload` in the TUI.
 
 ## Agents (`agents/` → `~/.config/eikasia/agents/`)
 
@@ -103,7 +103,7 @@ or a Markdown command.
 Verify without the daemon:
 
 ```sh
-e plugin test examples/plugins/repo-guard
+eka plugin test examples/plugins/repo-guard
 ```
 
 Plugin tools need approval by default and are hidden from sub-agents and plan mode. The hook can

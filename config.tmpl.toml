@@ -61,7 +61,7 @@ api_key = ""
 # base_url = "http://localhost:11434/v1"
 # model = "qwen2.5-coder:7b"
 
-# Other OpenAI-compatible hosts. `e provider presets` lists them all.
+# Other OpenAI-compatible hosts. `eka provider presets` lists them all.
 # [providers.moonshot]
 # base_url = "https://api.moonshot.cn/v1"
 # model = "kimi-k2-0905-preview"
@@ -97,7 +97,7 @@ api_key = ""
 # include_models = ["gpt-5*"]
 # exclude_models = ["embed", "whisper", "tts", "dall-e", "moderation"]
 
-# Browser login (`e auth login <name>`) instead of an API key.
+# Browser login (`eka auth login <name>`) instead of an API key.
 # [providers.anthropic.oauth]
 # authorization_endpoint = "https://provider.example/authorize"
 # token_endpoint = "https://provider.example/token"
@@ -248,7 +248,7 @@ task_timeout_secs = 0
 resume_on_restart = true
 # Max restarts that may re-queue a task before it fails (prevents crash loops).
 max_resume_attempts = 1
-# New sessions/tasks default to full; set per session with e mode or /mode, or per task via spawn_task/task.create (narrow-only).
+# New sessions/tasks default to full; set per session with eka mode or /mode, or per task via spawn_task/task.create (narrow-only).
 
 # --- Session naming ---------------------------------------------------------
 [session]
@@ -607,7 +607,7 @@ timeout_ms = 8000         # default: 8000. Past it the raw transcript is kept
 
 [voice.cloud]
 provider = "deepgram"     # default: "deepgram". deepgram | openai | transcribe | custom
-# deepgram/openai/custom use WebSocket (upstream channel must allow the model); transcribe uses one-shot POST; keys live in e auth.
+# deepgram/openai/custom use WebSocket (upstream channel must allow the model); transcribe uses one-shot POST; keys live in eka auth.
 
 # --- MCP: servers off by default; enable here or toggle at runtime with /mcp (Space) ---
 [mcp.servers.context7]

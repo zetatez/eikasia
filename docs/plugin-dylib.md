@@ -682,13 +682,13 @@ platform at load time, and a mismatch is refused outright.
 ### 11.3 Installing
 
 ```bash
-e plugin pack dist/
+eka plugin pack dist/
 # Sign eikasia-plugin.sums with an external Ed25519 tool and write the base64 signature to eikasia-plugin.sig
-e plugin verify dist/
-e plugin install dist/
+eka plugin verify dist/
+eka plugin install dist/
 ```
 
-For local development, `e plugin install dist/ --allow-unsigned` backfills `[package]` for a
+For local development, `eka plugin install dist/ --allow-unsigned` backfills `[package]` for a
 directory without one and repacks it. Installation checks:
 
 - `abi` is within the range the host supports;
@@ -698,7 +698,7 @@ directory without one and repacks it. Installation checks:
 - `artifact` is inside the package, with no path escape and no symlink.
 
 After installation the version and checksums are written to `plugins/plugins.lock`;
-`e plugin verify-lock` (or the library function `verify_lock`) reports drift.
+`eka plugin verify-lock` (or the library function `verify_lock`) reports drift.
 
 ---
 

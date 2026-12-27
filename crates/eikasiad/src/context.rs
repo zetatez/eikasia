@@ -2400,7 +2400,7 @@ async fn static_context_cached(
 }
 
 /// Estimated tokens the instruction sector will spend for one workspace: every
-/// global and project instruction file plus the skill catalog. `e doctor`
+/// global and project instruction file plus the skill catalog. `eka doctor`
 /// reports this against the sector threshold; the files themselves are sent
 /// whole, because the conventions they carry are the user's explicit policy and
 /// silently cutting them leaves the model following half a rule.
@@ -3457,7 +3457,7 @@ mod tests {
     fn an_oversized_system_prompt_is_sent_whole_instead_of_truncated() {
         // The system prompt says how the agent works. Cutting it silently drops
         // part of that contract and the model cannot tell which part went
-        // missing, so the prompt reaches the provider intact and `e doctor`
+        // missing, so the prompt reaches the provider intact and `eka doctor`
         // reports the size instead.
         let prompt = format!("contract line\n{}", "wide 你 ".repeat(20_000));
         let events = vec![user(1, "hello")];
@@ -3497,7 +3497,7 @@ mod tests {
     fn instruction_files_reach_the_request_whole() {
         // Instruction files are the user's explicit policy. Cutting them leaves
         // the model following half a rule with no way to notice, so an
-        // oversized sector is reported by `e doctor` and still sent intact.
+        // oversized sector is reported by `eka doctor` and still sent intact.
         let file = "convention ".repeat(20_000);
         let ledger = Ledger::assemble(
             "sys".into(),

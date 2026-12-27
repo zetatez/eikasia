@@ -241,7 +241,7 @@ pub enum CloudProvider {
 }
 
 impl CloudProvider {
-    /// Default credential slot in `e auth`.
+    /// Default credential slot in `eka auth`.
     pub fn credential_key(self) -> &'static str {
         match self {
             Self::Deepgram => "asr.deepgram",

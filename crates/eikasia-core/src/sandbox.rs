@@ -3,7 +3,7 @@
 //! On Unix the backend is bubblewrap: the host stays read-only and only the
 //! session's workspace is writable, so a command cannot touch files outside it
 //! even when it ignores the path checks used by the file tools. Detection and
-//! argument building live here so the daemon and `e doctor` agree on what is
+//! argument building live here so the daemon and `eka doctor` agree on what is
 //! available.
 //!
 //! Windows has no equivalent. The only mechanism reachable without a new
@@ -105,7 +105,7 @@ const SANDBOX_CACHE: &str = ".cache/eikasia/sandbox";
 ///
 /// Callers must read this instead of inferring containment from "a sandbox
 /// exists": a backend that cannot confine the file system or the network has
-/// to say so, or the UI and `e doctor` will report safety that is not there.
+/// to say so, or the UI and `eka doctor` will report safety that is not there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SandboxCapabilities {
     /// The command cannot reach paths outside the bound roots.
@@ -220,7 +220,7 @@ pub fn bwrap_available() -> bool {
     })
 }
 
-/// Human-readable backend status used by `e doctor`.
+/// Human-readable backend status used by `eka doctor`.
 pub fn status() -> &'static str {
     if cfg!(windows) {
         "unsupported on Windows (no file-system or network isolation)"
@@ -962,7 +962,7 @@ fn bwrap_args_with_home(
 /// Run a trivial command through the same `bwrap` invocation the daemon uses.
 ///
 /// `bwrap_available()` only proves the binary exists; user namespaces can still
-/// be disabled or the mounts can fail. `e sandbox check` reports this probe
+/// be disabled or the mounts can fail. `eka sandbox check` reports this probe
 /// separately so a green "available" line is not mistaken for a working jail.
 pub fn probe(workspace: &Path) -> Result<(), String> {
     if !available() {

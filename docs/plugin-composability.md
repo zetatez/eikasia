@@ -253,7 +253,7 @@ Registry pruning was still a hand-written list at that point; P1 folded it in
   and a log line, rather than starting and failing on its first call.
 - `lazy` no longer defers a plugin that something else injects: a declaration
   outranks a startup preference.
-- `e plugins start` / `/plugins restart` check the declared dependencies
+- `eka plugins start` / `/plugins restart` check the declared dependencies
   first and name the missing one.
 - Registry pruning is now an inverse: `record_registry_prune` pushes a closure
   that calls `clear_contributions`, reached through `PluginManager::me`, a

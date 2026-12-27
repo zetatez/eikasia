@@ -30,11 +30,12 @@ try {
     }
 
     $out = Join-Path $root "target\$Profile"
-    foreach ($exe in 'e.exe', 'eikasiad.exe') {
+    foreach ($exe in 'eka.exe', 'eikasiad.exe') {
         $path = Join-Path $out $exe
         if (-not (Test-Path $path)) { throw "missing $path" }
         Write-Host "built $((Resolve-Path $path).Path)"
     }
+    Copy-Item (Join-Path $out 'eka.exe') (Join-Path $out 'e.exe') -Force
 }
 finally {
     Pop-Location

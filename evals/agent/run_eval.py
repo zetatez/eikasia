@@ -562,7 +562,7 @@ def run_task(task_dir: Path, args: argparse.Namespace, repeat: int) -> dict:
     copy_tree(task_dir / "template", repo)
     git_init(repo)
 
-    eikasia = Path(args.bin_dir) / "e"
+    eikasia = Path(args.bin_dir) / "eka"
     eikasiad = Path(args.bin_dir) / "eikasiad"
     if not eikasia.exists() or not eikasiad.exists():
         raise RuntimeError(

@@ -1,6 +1,6 @@
 //! Agent Client Protocol (ACP) adapter.
 //!
-//! Editors such as Zed launch `e acp` and speak JSON-RPC over stdio. The
+//! Editors such as Zed launch `eka acp` and speak JSON-RPC over stdio. The
 //! adapter is a thin bridge to the daemon: ACP sessions map one-to-one to eikasia
 //! sessions, prompt turns stream `message.delta` / `reasoning.delta`, and tool
 //! approvals become `session/request_permission` calls in the editor. All
@@ -66,10 +66,10 @@ pub async fn run(endpoint: Endpoint, data_dir: PathBuf, config: Option<PathBuf>)
                         match serde_json::from_str::<Value>(&line) {
                             Ok(message) => {
                                 if let Err(err) = bridge.handle_client(message).await {
-                                    eprintln!("e acp: {err:#}");
+                                    eprintln!("eka acp: {err:#}");
                                 }
                             }
-                            Err(err) => eprintln!("e acp: invalid JSON-RPC message: {err}"),
+                            Err(err) => eprintln!("eka acp: invalid JSON-RPC message: {err}"),
                         }
                     }
                     Ok(Some(_)) => {}
@@ -80,11 +80,11 @@ pub async fn run(endpoint: Endpoint, data_dir: PathBuf, config: Option<PathBuf>)
                 match event {
                     Some(NetEvent::Notification(notification)) => {
                         if let Err(err) = bridge.handle_daemon(notification).await {
-                            eprintln!("e acp: {err:#}");
+                            eprintln!("eka acp: {err:#}");
                         }
                     }
                     Some(NetEvent::Closed(reason)) => {
-                        eprintln!("e acp: daemon connection closed: {reason}");
+                        eprintln!("eka acp: daemon connection closed: {reason}");
                         break;
                     }
                     None => break,
@@ -1177,7 +1177,7 @@ fn warn_mcp_servers(params: &Value) {
         .is_some_and(|servers| !servers.is_empty())
     {
         eprintln!(
-            "e acp: ignoring editor-provided MCP servers; \
+            "eka acp: ignoring editor-provided MCP servers; \
              configure them under mcp.servers in the eikasia config instead"
         );
     }

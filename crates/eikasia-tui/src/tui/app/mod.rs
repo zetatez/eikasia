@@ -3608,7 +3608,7 @@ fn model_picker_items(
                     .with_detail("catalog failed")
                     .with_preview(format!(
                         "{warning}\n\nThis provider contributes no models to the list.\n\
-                         Check the key with `e auth list` and the endpoint with `e provider list`."
+                         Check the key with `eka auth list` and the endpoint with `eka provider list`."
                     )),
             );
         }

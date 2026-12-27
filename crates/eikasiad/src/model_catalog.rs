@@ -87,7 +87,7 @@ async fn fetch_source(
     // Ollama and vLLM usually need no credential at all.
     if secret.is_none() && source.expects_auth && !source.local {
         return Err(format!(
-            "{}: no API key (run `e auth login {}`)",
+            "{}: no API key (run `eka auth login {}`)",
             source.key, source.key
         ));
     }

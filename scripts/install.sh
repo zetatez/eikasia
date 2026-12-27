@@ -13,15 +13,28 @@ download() {
 
 cleanup() {
 	if [ -n "$stage" ]; then
-		if [ "$client_replaced" = yes ] && [ "$installed" = no ]; then
-			if [ -e "$stage/old-client" ] || [ -L "$stage/old-client" ]; then
-				mv -f "$stage/old-client" "$bin/$client" || {
-					printf 'eikasia install: could not restore %s; backup: %s\n' \
-						"$bin/$client" "$stage/old-client" >&2
-					return
-				}
-			else
-				rm -f "$bin/$client" || printf 'eikasia install: could not remove %s\n' "$bin/$client" >&2
+		if [ "$installed" = no ]; then
+			if [ "$alias_replaced" = yes ]; then
+				if [ -e "$stage/old-alias" ] || [ -L "$stage/old-alias" ]; then
+					mv -f "$stage/old-alias" "$bin/$alias" || {
+						printf 'eikasia install: could not restore %s; backup: %s\n' \
+							"$bin/$alias" "$stage/old-alias" >&2
+						return
+					}
+				else
+					rm -f "$bin/$alias" || printf 'eikasia install: could not remove %s\n' "$bin/$alias" >&2
+				fi
+			fi
+			if [ "$client_replaced" = yes ]; then
+				if [ -e "$stage/old-client" ] || [ -L "$stage/old-client" ]; then
+					mv -f "$stage/old-client" "$bin/$client" || {
+						printf 'eikasia install: could not restore %s; backup: %s\n' \
+							"$bin/$client" "$stage/old-client" >&2
+						return
+					}
+				else
+					rm -f "$bin/$client" || printf 'eikasia install: could not remove %s\n' "$bin/$client" >&2
+				fi
 			fi
 		fi
 		rm -rf "$stage"
@@ -64,7 +77,8 @@ main() {
 			command -v "$tool" >/dev/null 2>&1 || fail 'on Termux, run: pkg install git rust clang'
 		done
 	fi
-	client=e$suffix
+	client=eka$suffix
+	alias=e$suffix
 	daemon=eikasiad$suffix
 
 	release=$(download -o /dev/null -w '%{url_effective}' "$repo/releases/latest") ||
@@ -81,6 +95,7 @@ main() {
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/eikasia-install.XXXXXXXX")
 	stage=''
 	client_replaced=no
+	alias_replaced=no
 	installed=no
 	trap cleanup 0
 	trap 'exit 1' HUP INT TERM
@@ -123,29 +138,48 @@ main() {
 	stage=$lock
 	install -m 0755 "$source_dir/$client" "$stage/$client"
 	install -m 0755 "$source_dir/$daemon" "$stage/$daemon"
-	"$stage/$client" --version >/dev/null || fail 'the downloaded e cannot run on this system'
+	if [ "$platform" = windows ]; then
+		install -m 0755 "$source_dir/$client" "$stage/$alias"
+	else
+		ln -sf "$client" "$stage/$alias"
+	fi
+	"$stage/$client" --version >/dev/null || fail 'the downloaded eka cannot run on this system'
+	"$stage/$alias" --version >/dev/null || fail 'the installed e alias cannot run on this system'
 	"$stage/$daemon" --version >/dev/null || fail 'the downloaded eikasiad cannot run on this system'
 
+	same=no
 	if cmp -s "$stage/$client" "$bin/$client" && cmp -s "$stage/$daemon" "$bin/$daemon"; then
+		if [ "$platform" = windows ]; then
+			cmp -s "$stage/$alias" "$bin/$alias" && same=yes
+		else
+			[ -L "$bin/$alias" ] && [ "$(readlink "$bin/$alias" || true)" = "$client" ] && same=yes
+		fi
+	fi
+	if [ "$same" = yes ]; then
 		printf 'eikasia %s is already installed in %s\n' "$version" "$bin"
 	else
-		for file in "$client" "$daemon"; do
+		for file in "$client" "$alias" "$daemon"; do
 			[ ! -d "$bin/$file" ] || fail "$bin/$file is a directory"
 		done
 		if [ -e "$bin/$client" ] || [ -L "$bin/$client" ]; then
 			cp -pP "$bin/$client" "$stage/old-client"
 		fi
+		if [ -e "$bin/$alias" ] || [ -L "$bin/$alias" ]; then
+			cp -pP "$bin/$alias" "$stage/old-alias"
+		fi
 		# Keep the old client available for rollback if replacing the daemon fails.
 		trap '' HUP INT TERM
 		mv -f "$stage/$client" "$bin/$client"
 		client_replaced=yes
+		mv -f "$stage/$alias" "$bin/$alias"
+		alias_replaced=yes
 		mv -f "$stage/$daemon" "$bin/$daemon"
 		installed=yes
 		trap 'exit 1' HUP INT TERM
-		printf 'Installed eikasia %s (e and eikasiad) in %s\n' "$version" "$bin"
+		printf 'Installed eikasia %s (eka, e alias, eikasiad) in %s\n' "$version" "$bin"
 		printf 'A running daemon keeps its current version until restarted.\n'
 	fi
-	if [ "$(command -v e || true)" != "$bin/$client" ]; then
+	if [ "$(command -v eka || true)" != "$bin/$client" ]; then
 		printf 'Run %s/%s directly, or put %s first on PATH.\n' "$bin" "$client" "$bin"
 	fi
 }

@@ -8,7 +8,7 @@
 #   make compat           smoke-test the release binaries on supported distros
 #   make test             all workspace tests
 #   make eval             eval entry: selftest -> offline smoke -> real (RUN_EVAL=1) -> doctor
-#   make run ARGS=doctor  run e with arguments
+#   make run ARGS=doctor  run eka with arguments
 #   make install          optimized build, then install to ~/.local/bin
 #   make clean            remove build and packaging artifacts
 #
@@ -130,8 +130,9 @@ SKIP_BUILD ?=
 BUILD_DEPS = $(if $(SKIP_BUILD),,build-release)
 
 # $(call stage,bin_dir,doc_dir): install release binaries and docs into a tree.
-stage = install -m 0755 '$(CARGO_TARGET_DIR)/release/e' '$(1)/e' \
+stage = install -m 0755 '$(CARGO_TARGET_DIR)/release/eka' '$(1)/eka' \
 	&& install -m 0755 '$(CARGO_TARGET_DIR)/release/eikasiad' '$(1)/eikasiad' \
+	&& ln -sf eka '$(1)/e' \
 	&& install -m 0644 README.md docs/DESIGN.md '$(2)/'
 
 # $(call unstage,dir): drop a staging tree, then the shared parent if empty.
@@ -159,13 +160,14 @@ help: ## Show this help
 	@printf 'Native package: %s\n' '$(NATIVE_FORMAT)'
 	@printf 'Portable build: %s via `make dist-glibc`\n' '$(GLIBC_IMAGE)'
 
-build: ## Build debug binaries (e, eikasiad)
+build: ## Build debug binaries (eka, eikasiad)
 	$(CARGO) build --workspace
 
 build-release: ## Build release binaries (also used by packaging)
 	$(CARGO) build --workspace --release --locked
+	@ln -sf eka '$(CARGO_TARGET_DIR)/release/e'
 
-build-install: ## Build the install binaries (e + eikasiad)
+build-install: ## Build the install binaries (eka + eikasiad)
 	@# Show what the build directory costs before it grows again. Printing only:
 	@# nothing here deletes a cache, and a missing directory is not an error.
 	@if [ -d '$(INSTALL_TARGET_DIR)/incremental' ]; then \
@@ -235,18 +237,18 @@ eval-real: ## Eval real run (needs provider credentials; RUN_EVAL=1)
 		printf 'eval-real: skip run_eval.py (missing)\n'; \
 	fi
 
-eval-doctor: ## Eval diagnostics: e doctor (if installed)
-	@if command -v e >/dev/null 2>&1; then \
-		e doctor; \
+eval-doctor: ## Eval diagnostics: eka doctor (if installed)
+	@if command -v eka >/dev/null 2>&1; then \
+		eka doctor; \
 	else \
-		printf 'eval-doctor: skip e doctor (e not on PATH)\n'; \
+		printf 'eval-doctor: skip eka doctor (eka not on PATH)\n'; \
 	fi
 
 eval-verify: ## Eval reference solutions (verify_references.py)
 	@$(PYTHON) evals/agent/verify_references.py $(if $(strip $(EVAL_TASKS)),--tasks '$(EVAL_TASKS)')
 
 run: ## Run the eikasia TUI (ARGS="..." for CLI flags)
-	$(CARGO) run -p eikasia-tui --bin e -- $(ARGS)
+	$(CARGO) run -p eikasia-tui --bin eka -- $(ARGS)
 
 deps: ## Check build tools and print this distribution's install command
 	@missing=''; \
@@ -268,10 +270,11 @@ deps: ## Check build tools and print this distribution's install command
 
 release: package ## Build release and package for this OS/arch
 
-install: build-install ## Install e/eikasiad to PREFIX/bin and web/dist to PREFIX/share/eikasia/web
+install: build-install ## Install eka/eikasiad (and e alias) to PREFIX/bin and web/dist to PREFIX/share/eikasia/web
 	@mkdir -p '$(DESTDIR)$(BINDIR)'
-	install -m 0755 '$(INSTALL_TARGET_DIR)/e' '$(DESTDIR)$(BINDIR)/e'
+	install -m 0755 '$(INSTALL_TARGET_DIR)/eka' '$(DESTDIR)$(BINDIR)/eka'
 	install -m 0755 '$(INSTALL_TARGET_DIR)/eikasiad' '$(DESTDIR)$(BINDIR)/eikasiad'
+	ln -sf eka '$(DESTDIR)$(BINDIR)/e'
 	@if [ -d '$(WEB_DIST)' ]; then \
 		mkdir -p '$(DESTDIR)$(PREFIX)/share/eikasia/web'; \
 		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eikasia/web/'; \
@@ -279,7 +282,7 @@ install: build-install ## Install e/eikasiad to PREFIX/bin and web/dist to PREFI
 	else \
 		printf 'note: %s not found; skipping the web client (run `make web` first)\n' '$(WEB_DIST)'; \
 	fi
-	@printf 'installed e and eikasiad to %s\n' '$(BINDIR)'
+	@printf 'installed eka, e (alias) and eikasiad to %s\n' '$(BINDIR)'
 
 package: web-if-node glibc-note package-$(NATIVE_FORMAT) ## Build the native package for this OS/arch
 
@@ -429,6 +432,7 @@ build-glibc: ## Build release binaries against GLIBC_FLOOR (docker/podman)
 			set +e; cargo build --release --workspace --locked; s=$$?; set -e; \
 			chown -Rh $$HOST_UID:$$HOST_GID /out 2>/dev/null || true; \
 			exit $$s'
+	@ln -sf eka '$(GLIBC_TARGET_DIR)/release/e'
 
 dist-glibc: build-glibc ## Build Linux packages from the GLIBC_FLOOR binaries
 	@$(MAKE) --no-print-directory dist-linux SKIP_BUILD=1 \

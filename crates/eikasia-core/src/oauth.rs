@@ -1,6 +1,6 @@
 //! OAuth 2.1 + PKCE for remote MCP servers.
 //!
-//! `e mcp auth <server>` runs discovery, optional dynamic client
+//! `eka mcp auth <server>` runs discovery, optional dynamic client
 //! registration and the loopback browser callback. Tokens are stored in
 //! `<data_dir>/oauth/mcp/<server>.json` with owner-only permissions; the
 //! daemon only loads and refreshes them when it connects.

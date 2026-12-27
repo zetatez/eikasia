@@ -8,8 +8,8 @@ attach to the same session.
 Website: <https://eikasia.space/>
 
 ```sh
-e  # open the TUI (the default subcommand)
-e doctor  # environment check: config, paths, daemon state
+eka  # open the TUI (the default subcommand)
+eka doctor  # environment check: config, paths, daemon state
 ```
 
 This page is the entry-level overview; each topic has its own document:
@@ -27,17 +27,17 @@ optional and used for the command sandbox.
 git clone https://github.com/zetatez/eikasia.git
 cd eikasia
 cargo build --release
-./target/release/e doctor
+./target/release/eka doctor
 ```
 
-Or run `make install` to build incrementally and install `e` and `eikasiad` to
-`~/.local/bin`.
+Or run `make install` to build incrementally and install `eka` (with `e` kept as a compatibility
+alias) and `eikasiad` to `~/.local/bin`.
 
 The build produces three binaries:
 
 | Binary    | Purpose                                                                     |
 | ---       | ---                                                                         |
-| `e`     | TUI plus CLI, the only entry point you need day to day                      |
+| `eka`   | TUI plus CLI, the only entry point you need day to day                      |
 | `eikasiad`    | The daemon, started automatically on first connect in its own process group |
 | `eikasia-asr` | Optional speech helper; without it there is no local transcription          |
 
@@ -57,7 +57,7 @@ api_key_env = "OPENAI_API_KEY"
 
 ```sh
 export OPENAI_API_KEY=$OPENAI_API_KEY
-e
+eka
 ```
 
 Common variations:
@@ -65,7 +65,7 @@ Common variations:
 - **Local models**: `base_url = "http://localhost:11434/v1"` with a local `model`.
 - **Native protocols**: `kind = "anthropic"` / `"gemini"` / `"deepseek"`; it is inferred from a
   well-known `base_url`, and everything else is OpenAI-compatible.
-- **OAuth**: `e auth login anthropic`; the token is stored daemon-side, never in the config.
+- **OAuth**: `eka auth login anthropic`; the token is stored daemon-side, never in the config.
 - **Separate planning and execution models**: set `plan` and `execute` under `[model_roles]`. When
   they differ, complex prompts get one automatic read-only planning pass on the `plan` model before
   the `execute` model takes over; simple prompts skip it. A session's `/model-plan` pin overrides
@@ -74,15 +74,15 @@ Common variations:
 To manage credentials without hand-editing config:
 
 ```sh
-e provider presets                  # built-in endpoints and suggested models
-e provider add anthropic            # or --preset moonshot, --base-url, --model
-e auth login openai --api-key $OPENAI_API_KEY   # or --stdin / --no-browser for OAuth
-e auth list                         # where each provider's credential comes from
-e provider list                     # endpoint, protocol and credential source
-e model show                           # daemon default model and auth status
-e model list --all --refresh         # every discovered model; re-crawl the catalogs
-e model use openai/gpt-4o              # switch the default at runtime
-e model default                      # revert to the configured default
+eka provider presets                  # built-in endpoints and suggested models
+eka provider add anthropic            # or --preset moonshot, --base-url, --model
+eka auth login openai --api-key $OPENAI_API_KEY   # or --stdin / --no-browser for OAuth
+eka auth list                         # where each provider's credential comes from
+eka provider list                     # endpoint, protocol and credential source
+eka model show                           # daemon default model and auth status
+eka model list --all --refresh         # every discovered model; re-crawl the catalogs
+eka model use openai/gpt-4o              # switch the default at runtime
+eka model default                      # revert to the configured default
 ```
 
 `/model` in the TUI shows the same catalog; `Ctrl-R` inside the picker forces a re-crawl.
@@ -107,7 +107,7 @@ screen: only asks the analyzer flags as risky go to the intent model for review,
 low-risk asks still reach you and secrets, destructive effects, plugins and privilege escalation
 never do. `full` lifts workspace path restrictions and allows "always allow" questions, but **hard
 denials and explicit rules still apply**. Switch with `Tab` / `Shift-Tab` in the TUI, or
-`e mode build`.
+`eka mode build`.
 
 **Context**: `AGENTS.md`, the workspace summary, the per-sector token budget, automatic compaction, and
 cross-session memory are all assembled daemon-side. `/context` shows usage, `/stats` (or `/status`, and
@@ -204,7 +204,7 @@ A project coordinator is an ordinary session: it appears in `/sessions` (and `Sp
 found by name, and it opens in a pane like any other. The only difference is a `◆` badge in its
 list row and its pane title. `/project` is a shortcut that opens that coordinator pane for the
 project of the session you are looking at — it is not a separate page. A new session or a bare
-`e` launch never starts on the coordinator: even when it is the only session in the directory,
+`eka` launch never starts on the coordinator: even when it is the only session in the directory,
 the client opens a normal session and leaves the coordinator to `/project` (or `Space p`). `/tasks`
 is the routed task board: `r` dispatches the selected task, `x` cancels it. Which sessions and
 tasks belong to a project is decided by its root directory — a git repository's main work tree, or
@@ -254,9 +254,9 @@ curl -s -X PATCH "$EIKASIA/api/v1/sessions/$SESSION_ID" \
 
 ```sh
 e approvals            # list every pending approval
-e approve --hunks 0,2   # approve only hunks 0 and 2
-e deny --reason "try another approach"
-e answer 1         # answer a question from the agent
+eka approve --hunks 0,2   # approve only hunks 0 and 2
+eka deny --reason "try another approach"
+eka answer 1         # answer a question from the agent
 ```
 
 ## 5. CLI
@@ -267,27 +267,27 @@ shells.
 ### Sessions
 
 ```sh
-e ls [--archived]      # list
-e new [--name N] [--cwd P] [--model M] [--worktree|--shared] [--mode M]
-e chat [--session ID]     # plain-text interaction (no TUI)
-e send [--session ID] "..."  # send once and stream the reply
-e exec [OPTIONS] PROMPT     # one-shot run: answer on stdout, progress on stderr
-e log [--session ID]    # print the persisted transcript
-e rename [--session ID] NAME
-e abort [--session ID]
-e delete <session>
-e archive <session> [--undo]   # hide but keep the events
+eka ls [--archived]      # list
+eka new [--name N] [--cwd P] [--model M] [--worktree|--shared] [--mode M]
+eka chat [--session ID]     # plain-text interaction (no TUI)
+eka send [--session ID] "..."  # send once and stream the reply
+eka exec [OPTIONS] PROMPT     # one-shot run: answer on stdout, progress on stderr
+eka log [--session ID]    # print the persisted transcript
+eka rename [--session ID] NAME
+eka abort [--session ID]
+eka delete <session>
+eka archive <session> [--undo]   # hide but keep the events
 ```
 
 ### History and branching
 
 ```sh
-e fork [--at SEQ] [--name N] [--worktree|--shared] # copy history into a new session
-e rewind [--at SEQ] [--name N]   # fork and roll the workspace back before SEQ
-e undo / e redo                     # hide / restore the most recent turn
-e timeline [--limit N] [--json]   # turn list for navigation
-e export [--output FILE]     # export JSON
-e import <file> [--name N] [--cwd P] # import as a new session
+eka fork [--at SEQ] [--name N] [--worktree|--shared] # copy history into a new session
+eka rewind [--at SEQ] [--name N]   # fork and roll the workspace back before SEQ
+eka undo / eka redo                     # hide / restore the most recent turn
+eka timeline [--limit N] [--json]   # turn list for navigation
+eka export [--output FILE]     # export JSON
+eka import <file> [--name N] [--cwd P] # import as a new session
 ```
 
 `fork` shares files by default; only `rewind` touches the workspace. Both preserve the complete
@@ -296,18 +296,18 @@ event history.
 ### Background processes
 
 ```sh
-e ps [--session ID] # list background processes
-e tail PROCESS     # follow the tail of the log
-e kill PROCESS     # stop it
+eka ps [--session ID] # list background processes
+eka tail PROCESS     # follow the tail of the log
+eka kill PROCESS     # stop it
 ```
 
 ### Worktrees and integration
 
 ```sh
-e worktree list
-e worktree rm <SESSION_ID> [--force]
-e ready [--session ID]
-e integrate [status | continue | retry]
+eka worktree list
+eka worktree rm <SESSION_ID> [--force]
+eka ready [--session ID]
+eka integrate [status | continue | retry]
 ```
 
 Mechanics (directory conventions, rebase-conflict backups, base branch resolution) are in
@@ -316,36 +316,36 @@ Mechanics (directory conventions, rebase-conflict backups, base branch resolutio
 ### Status and external tooling
 
 ```sh
-e status [--json]       # daemon and session summary; --json feeds status bars
-e pick [--query Q] [--limit N] # id<TAB>name<TAB>status<TAB>cwd, for rofi or fzf
-e doctor             # build/handshake/config diagnostics; exits non-zero on warn/fail
-e doctor --json      # the same diagnostics as structured JSON
-e sandbox check [--json] # effective sandbox policy, without starting a daemon
-e completion bash|zsh|fish # print a shell completion script
-e daemon             # start or attach and print status
+eka status [--json]       # daemon and session summary; --json feeds status bars
+eka pick [--query Q] [--limit N] # id<TAB>name<TAB>status<TAB>cwd, for rofi or fzf
+eka doctor             # build/handshake/config diagnostics; exits non-zero on warn/fail
+eka doctor --json      # the same diagnostics as structured JSON
+eka sandbox check [--json] # effective sandbox policy, without starting a daemon
+eka completion bash|zsh|fish # print a shell completion script
+eka daemon             # start or attach and print status
 ```
 
-`e --version` and `eikasiad --version` print `<version>+<git sha>[-dirty] <build date>`, so two
-installs of the same commit can be told apart. `e doctor` compares that build id, the protocol
+`eka --version` and `eikasiad --version` print `<version>+<git sha>[-dirty] <build date>`, so two
+installs of the same commit can be told apart. `eka doctor` compares that build id, the protocol
 version and the daemon's config load time with the client, printing one `ok` / `warn` / `fail`
 line per check and exiting `1` when anything needs attention. A `warn config` line means the
 daemon started before the current `config.toml` was written: restart it to apply the file.
 
-### Non-interactive runs (`e exec`)
+### Non-interactive runs (`eka exec`)
 
-`e exec` is the script-friendly form: exactly one turn runs, the final assistant text is written
+`eka exec` is the script-friendly form: exactly one turn runs, the final assistant text is written
 to stdout (or `-o FILE`), and progress goes to stderr.
 
 ```sh
-e exec "summarize the error in build.log"
-e exec --json -o answer.txt "review this diff"   # JSONL events; answer also in the final line
-e exec --session 3f9 "what changed?"             # continue a specific session
-e exec --last "what changed?"                    # continue the most recently used session
-e exec --ephemeral --ask allow "run the tests"   # throwaway session, auto-approve tools
-e exec --timeout 120 "run the full test suite"   # give up after two minutes
-e exec --schema answer.json "list the touched crates"  # require a JSON answer
-e exec --image screenshot.png "what is wrong here?"
-echo "explain this patch" | e exec -              # read the prompt from stdin
+eka exec "summarize the error in build.log"
+eka exec --json -o answer.txt "review this diff"   # JSONL events; answer also in the final line
+eka exec --session 3f9 "what changed?"             # continue a specific session
+eka exec --last "what changed?"                    # continue the most recently used session
+eka exec --ephemeral --ask allow "run the tests"   # throwaway session, auto-approve tools
+eka exec --timeout 120 "run the full test suite"   # give up after two minutes
+eka exec --schema answer.json "list the touched crates"  # require a JSON answer
+eka exec --image screenshot.png "what is wrong here?"
+echo "explain this patch" | eka exec -              # read the prompt from stdin
 ```
 
 `--timeout SECS` bounds the whole run (the turn is cancelled and the command exits 4).
@@ -377,13 +377,13 @@ denied, `3` the turn failed, `4` the timeout expired, and `5` the final answer d
 The daemon exposes both HTTP and TCP entry points, authenticated by pairing tokens.
 
 ```sh
-e pair --name laptop         # mint a one-time pairing code
-e --tcp 127.0.0.1:7777 --token <TOKEN> tui
+eka pair --name laptop         # mint a one-time pairing code
+eka --tcp 127.0.0.1:7777 --token <TOKEN> tui
 
 # On the new machine: redeem the code and store the token for later runs.
-e client claim 4F2A-9C11 --server http://127.0.0.1:7777 --name desktop
-e --tcp 127.0.0.1:7777 tui   # picks up the stored token automatically
-e client forget              # remove the stored token
+eka client claim 4F2A-9C11 --server http://127.0.0.1:7777 --name desktop
+eka --tcp 127.0.0.1:7777 tui   # picks up the stored token automatically
+eka client forget              # remove the stored token
 ```
 
 `--tcp` / `--token` also work through the environment variables `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN`.
@@ -396,10 +396,10 @@ Editor side:
 
 - **Neovim**: the plugin is an independent daemon client and does not take over buffers or
   keymaps; see [nvim.md](./nvim.md).
-- **ACP**: `e acp` runs an Agent Client Protocol adapter over stdio.
+- **ACP**: `eka acp` runs an Agent Client Protocol adapter over stdio.
 
 ```json
-{ "agent_servers": { "eikasia": { "command": "e", "args": ["acp"], "env": {} } } }
+{ "agent_servers": { "eikasia": { "command": "eka", "args": ["acp"], "env": {} } } }
 ```
 
 ## 7. Voice input
@@ -430,7 +430,7 @@ higher the priority.
 
 `-c key=value` (alias `--set`) applies after every file layer, is repeatable, and accepts dotted
 paths: `-c model=qwen3 -c server.tcp=127.0.0.1:7777`. The value is parsed as TOML when possible,
-otherwise as a plain string. When `e` starts the daemon itself, the overrides are forwarded to it.
+otherwise as a plain string. When `eka` starts the daemon itself, the overrides are forwarded to it.
 
 Tables merge and arrays replace. The project layer is treated as untrusted: `{env:}` / `{file:}`
 expansion does not apply, and executable-policy tables (`plugins`, `integration`, `worktree`, and
@@ -463,27 +463,27 @@ matches the terminal's light or dark background are described in
 
 Permission rules live under `[tools]`, with the semantics **deny first, then the most specific
 ask/allow/sandbox**. Project-level rules may only tighten (a permissive rule is downgraded to
-`ask`), and rejected entries show up in `security_warnings` (visible through `e doctor`).
+`ask`), and rejected entries show up in `security_warnings` (visible through `eka doctor`).
 
 ## 9. Extending
 
 - **Skills**: directories holding `SKILL.md`, loaded by name, discoverable on demand through `tool_search`.
 - **Commands**: store frequently used prompts as slash commands.
 - **Agents**: custom prompts and tool sets for main agents and sub-agents.
-- **MCP**: `[mcp.servers.*]`; remote servers support OAuth through `e mcp auth` / `e mcp logout`.
+- **MCP**: `[mcp.servers.*]`; remote servers support OAuth through `eka mcp auth` / `eka mcp logout`.
 - **Plugins**: out-of-process JSON-RPC or in-process dylib. From scaffold to release:
 
 ```sh
-e plugin new my-plugin --python  # or --dylib
-e plugin run my-plugin   # run in the foreground and watch the handshake
-e plugin test my-plugin
-e plugin pack my-plugin  # generate eikasia-plugin.sums
-e plugin verify my-plugin
-e plugin install my-plugin
-e plugin verify-lock  # compare installed files against plugins.lock
+eka plugin new my-plugin --python  # or --dylib
+eka plugin run my-plugin   # run in the foreground and watch the handshake
+eka plugin test my-plugin
+eka plugin pack my-plugin  # generate eikasia-plugin.sums
+eka plugin verify my-plugin
+eka plugin install my-plugin
+eka plugin verify-lock  # compare installed files against plugins.lock
 ```
 
-Publisher signatures use `e plugin trust <publisher> <base64-ed25519-key>`. Protocol details are
+Publisher signatures use `eka plugin trust <publisher> <base64-ed25519-key>`. Protocol details are
 in [plugins.md](./plugins.md) and [plugin-dylib.md](./plugin-dylib.md).
 
 ## 10. Security model
@@ -502,13 +502,13 @@ in [plugins.md](./plugins.md) and [plugin-dylib.md](./plugin-dylib.md).
 ```sh
 cargo build --release
 cargo test --offline -p eikasia-core --lib
-cargo test --offline -p eikasia-tui --bin e  # note --bin e, otherwise the tests do not compile
+cargo test --offline -p eikasia-tui --bin eka  # note --bin eka, otherwise the tests do not compile
 cargo test --offline -p eikasiad --lib
 ```
 
 Sessions, tools, worktrees, MCP, and approvals all live in the daemon, so a TUI crash loses no
 sessions; just reconnect. After an upgrade, a running daemon still holds the old binary, so exit
-`e` and reopen it (or restart with `e daemon`) for the new build to take effect.
+`eka` and reopen it (or restart with `eka daemon`) for the new build to take effect.
 
-`e doctor` is the first command to run: it checks config parsing, path reachability, and daemon
+`eka doctor` is the first command to run: it checks config parsing, path reachability, and daemon
 state together.

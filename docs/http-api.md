@@ -24,7 +24,7 @@ corresponding listener. `/share` needs `http`; `public_url` is the hostname gues
 Connecting a client:
 
 ```bash
-e --tcp 127.0.0.1:7421 --token "$EIKASIA_TCP_TOKEN"
+eka --tcp 127.0.0.1:7421 --token "$EIKASIA_TCP_TOKEN"
 ```
 
 The equivalent environment variables are `EIKASIA_TCP` and `EIKASIA_TCP_TOKEN`.

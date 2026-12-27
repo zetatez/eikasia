@@ -2,7 +2,7 @@
 //!
 //! The daemon reports diagnostics as flat `label value` lines so the protocol
 //! stays simple and older clients keep working. Both `/doctor` and
-//! `e doctor` group those lines into sections and align the values here.
+//! `eka doctor` group those lines into sections and align the values here.
 
 use super::glyphs;
 use ratatui::style::{Color, Modifier, Style};
@@ -31,7 +31,7 @@ pub(crate) enum Row {
         label: String,
         value: String,
     },
-    /// One `ok` / `warn` / `fail` conclusion from `e doctor`.
+    /// One `ok` / `warn` / `fail` conclusion from `eka doctor`.
     Verdict {
         level: &'static str,
         label: String,
@@ -492,14 +492,14 @@ mod tests {
     #[test]
     fn verdict_lines_render_under_checks_and_drive_the_summary() {
         let report = DoctorReport::parse(&[
-            "ok    client      0.0.0+347ca84 2026-11-24 protocol 1 /usr/bin/e".into(),
+            "ok    client      0.0.0+347ca84 2026-11-24 protocol 1 /usr/bin/eka".into(),
             "warn  binary      the daemon reports no build id (older eikasiad)".into(),
             "socket /tmp/eikasia.sock".into(),
         ]);
         let text = report.plain();
         assert!(text.contains("  checks"), "{text}");
         assert!(
-            text.contains("ok    client  0.0.0+347ca84 2026-11-24 protocol 1 /usr/bin/e"),
+            text.contains("ok    client  0.0.0+347ca84 2026-11-24 protocol 1 /usr/bin/eka"),
             "{text}"
         );
         assert!(

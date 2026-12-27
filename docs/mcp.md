@@ -116,7 +116,7 @@ status, and the remaining servers keep working.
 ## 6. OAuth
 
 When a remote server needs OAuth, declare `[mcp.servers.<name>.oauth]` and run
-`e mcp auth <name>` to go through the browser flow; `e mcp logout` clears the credentials.
+`eka mcp auth <name>` to go through the browser flow; `eka mcp logout` clears the credentials.
 Tokens are stored under `oauth/mcp` in the data directory.
 
 | Field | Behaviour |
@@ -146,7 +146,7 @@ them all out. Filtering is deny-first, so a tool matching both lists is hidden.
 reopening the session or restarting the daemon reconnects. Children held by the previous client
 are killed only when that client is dropped.
 
-**A remote server returns 401.** Confirm `e mcp auth <name>` succeeded, then check whether
+**A remote server returns 401.** Confirm `eka mcp auth <name>` succeeded, then check whether
 `headers` hand-writes a stale `Authorization`, which overrides or conflicts with the managed one.
 
 **Tool names do not match.** The model sees `mcp__<server>__<tool>`, not the server's raw tool

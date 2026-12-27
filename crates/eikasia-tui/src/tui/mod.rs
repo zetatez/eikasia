@@ -1,4 +1,4 @@
-//! Full-screen terminal frontend (`e tui`).
+//! Full-screen terminal frontend (`eka tui`).
 //!
 //! The event loop is deliberately thin: terminal input, daemon events and a
 //! slow tick all funnel into [`App`], which owns every piece of UI state.
@@ -166,13 +166,13 @@ pub async fn run(
     bell: bool,
 ) -> Result<()> {
     if !io::stdout().is_terminal() {
-        bail!("`e tui` needs a terminal (stdout is not a tty)");
+        bail!("`eka tui` needs a terminal (stdout is not a tty)");
     }
 
     let mut terminal = init_terminal()?;
     // A config the user can fix must not look like the TUI refusing to start.
     // Keep the reason (or the settings that were ignored) for the first frame;
-    // the daemon logs the same warnings, and `e doctor` repeats them.
+    // the daemon logs the same warnings, and `eka doctor` repeats them.
     let mut config_error = None;
     let mut config_warning = None;
     let mut loaded = match eikasia_core::Config::load_relaxed(config.as_deref()) {

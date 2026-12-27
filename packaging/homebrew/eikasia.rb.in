@@ -7,12 +7,13 @@ class @CLASS@ < Formula
   license :cannot_represent
 
   def install
-    bin.install "e"
+    bin.install "eka"
     bin.install "eikasiad"
+    bin.install_symlink "eka" => "e"
     (share/"eikasia/web").install Dir["share/eikasia/web/*"] if File.directory?("share/eikasia/web")
   end
 
   test do
-    assert_match(/^e /, shell_output("#{bin}/e --version"))
+    assert_match(/^eka /, shell_output("#{bin}/eka --version"))
   end
 end

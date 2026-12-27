@@ -90,7 +90,7 @@ budget; the others are protected and dropped only when the request cannot fit at
 Two rows are exceptions to "cap": the `system` and `instructions` sectors are **never truncated**.
 The system prompt states how the agent works, and instruction files state the user's own policy;
 cutting either silently drops part of what the model is meant to follow, and it cannot tell which
-part went missing. When either exceeds its row's value, `e doctor` reports the measured size and
+part went missing. When either exceeds its row's value, `eka doctor` reports the measured size and
 the threshold, and the text still goes out whole. Shorten `provider_runtime.system_prompt`, the
 `AGENTS.md` chain, or the installed skills instead.
 

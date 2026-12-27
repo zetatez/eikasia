@@ -917,7 +917,7 @@ fn duplicate_running<'a>(
     })
 }
 
-/// `e doctor` note for an instruction sector over its threshold. The files and
+/// `eka doctor` note for an instruction sector over its threshold. The files and
 /// the skill catalog are still sent whole: they carry the user's explicit
 /// policy, and a silent cut leaves the model following half a rule. The note
 /// names the likely causes so the user can decide what to trim.
@@ -1946,7 +1946,7 @@ pub(crate) struct Daemon {
     socket: PathBuf,
     /// Build identity of this binary, from `build.rs`.
     build: String,
-    /// Executable and digest captured at startup. `e doctor` compares them
+    /// Executable and digest captured at startup. `eka doctor` compares them
     /// with the file on disk to tell "restart to upgrade" from "already new".
     exe: PathBuf,
     exe_sha256: String,
@@ -1961,7 +1961,7 @@ pub(crate) struct Daemon {
     /// Runtime default model set with `model.use`. `None` follows the config;
     /// sessions with their own pinned model ignore this either way.
     model_override: arc_swap::ArcSwap<Option<String>>,
-    /// API keys and OAuth tokens written by `e auth login`.
+    /// API keys and OAuth tokens written by `eka auth login`.
     auth: crate::auth::Store,
     /// Runtime cap for concurrent `spawn_agent` calls. Initialized from
     /// `[tools] max_parallel_subagents` and reset by config reload; the TUI can
@@ -2152,7 +2152,7 @@ pub(crate) struct Daemon {
 #[derive(Debug, Clone)]
 struct PairingCode {
     expires_at: i64,
-    /// Optional label chosen by `e pair --name`, used when the redeemer does
+    /// Optional label chosen by `eka pair --name`, used when the redeemer does
     /// not send one.
     name: Option<String>,
     /// Capability the redeemed token will carry.
@@ -3682,7 +3682,7 @@ impl Daemon {
                     &session.id,
                     IntegrationStatus::Retrying,
                     format!(
-                        "integration paused after {} attempts · {reason}\nRun `e integrate continue` to requeue.",
+                        "integration paused after {} attempts · {reason}\nRun `eka integrate continue` to requeue.",
                         repairing.attempts
                     ),
                 );
@@ -3721,7 +3721,7 @@ impl Daemon {
              to clean the base worktree), ask with `request_user_input` when the mode allows\n\
              it, otherwise state exactly what a human must decide.\n\
              Do not call `ready` again until something has changed. After resolving, run the\n\
-             project tests, then call the `ready` tool (or run `e ready`) to requeue. Do not\n\
+             project tests, then call the `ready` tool (or run `eka ready`) to requeue. Do not\n\
              merge or rebase the base branch yourself.",
         );
         self.save_integration(&repairing)?;
@@ -3748,7 +3748,7 @@ impl Daemon {
     }
 
     /// Count a conflict/test/transient failure and return whether automatic
-    /// repair should pause for `e integrate continue`.
+    /// repair should pause for `eka integrate continue`.
     fn account_failure(&self, state: &mut IntegrationState, error: &str) -> bool {
         let config = self.config.load_full();
         state.attempts = state.attempts.saturating_add(1);
@@ -3756,7 +3756,7 @@ impl Daemon {
         state.updated_at = now_ms();
         if config.integration.pause_after > 0 && state.attempts >= config.integration.pause_after {
             state.error = Some(format!(
-                "{} (paused after {} attempts; run `e integrate continue`)",
+                "{} (paused after {} attempts; run `eka integrate continue`)",
                 state.error.clone().unwrap_or_default(),
                 state.attempts
             ));
@@ -3824,12 +3824,12 @@ impl Daemon {
             let text = if paused {
                 if repeated {
                     format!(
-                        "integration paused · the same failure repeated {} times · {detail}\nFix the cause, then run `e integrate continue`.",
+                        "integration paused · the same failure repeated {} times · {detail}\nFix the cause, then run `eka integrate continue`.",
                         state.attempts
                     )
                 } else {
                     format!(
-                        "integration paused after {} attempts · {detail}\nRun `e integrate continue` to requeue.",
+                        "integration paused after {} attempts · {detail}\nRun `eka integrate continue` to requeue.",
                         state.attempts
                     )
                 }
@@ -3982,7 +3982,7 @@ impl Daemon {
                 next.status = IntegrationStatus::Retrying;
                 next.stage = Some("repair watchdog".into());
                 next.error = Some(
-                    "repair turn finished without e ready; paused (run `e integrate continue` or call ready)"
+                    "repair turn finished without eka ready; paused (run `eka integrate continue` or call ready)"
                         .into(),
                 );
                 next.next_retry_at = Some(i64::MAX / 4);
@@ -3991,7 +3991,7 @@ impl Daemon {
                 self.note_integration(
                     &session.id,
                     IntegrationStatus::Retrying,
-                    "integration paused · repair turn finished without ready\nFix the cause and call `ready`, or run `e integrate continue`.".into(),
+                    "integration paused · repair turn finished without ready\nFix the cause and call `ready`, or run `eka integrate continue`.".into(),
                 );
                 continue;
             }
@@ -4758,7 +4758,7 @@ impl Daemon {
             PROTOCOL_VERSION,
             self.started.elapsed().as_secs()
         ));
-        // Both unbounded paths are reported here so `e doctor` answers "is
+        // Both unbounded paths are reported here so `eka doctor` answers "is
         // the daemon dropping work right now?" without a restart or a debugger.
         let (lags, skipped) = BUS_LAG.snapshot();
         lines.push(format!("bus      {}", lag_summary(lags, skipped)));

@@ -56,7 +56,7 @@ impl Daemon {
     }
 
     /// Apply or reject a staged patch. An empty `patch_id` targets the oldest
-    /// pending patch in the session (used by `e approve` / `e deny`).
+    /// pending patch in the session (used by `eka approve` / `eka deny`).
     pub(super) async fn decide_patch(
         &self,
         session_id: &str,

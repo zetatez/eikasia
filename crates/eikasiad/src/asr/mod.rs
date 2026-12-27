@@ -723,7 +723,9 @@ impl CloudConfig {
                     .credential
                     .clone()
                     .unwrap_or_else(|| provider.credential_key().to_string());
-                AsrError::unavailable(format!("no API key for {slot}; run `e auth login {slot}`"))
+                AsrError::unavailable(format!(
+                    "no API key for {slot}; run `eka auth login {slot}`"
+                ))
             })?;
         let mut url = config
             .cloud

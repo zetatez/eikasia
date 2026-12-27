@@ -390,7 +390,7 @@ pub enum StreamDelta<'a> {
 pub struct Provider {
     client: reqwest::Client,
     model: String,
-    /// API keys and OAuth tokens stored with `e auth login`.
+    /// API keys and OAuth tokens stored with `eka auth login`.
     credentials: crate::auth::Store,
     /// Random per-provider salt for reversible secret placeholders. It never
     /// leaves this process; without it the hashed ids cannot be dictionary

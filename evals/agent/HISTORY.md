@@ -285,7 +285,7 @@ repeats, or compare only medians of the same task set.
 
 `/tmp` is a 16G tmpfs and the eval work trees plus cargo targets fill it. Two
 full arms were lost to `ENOSPC`: daemons died with `daemon closed the
-connection` after 0-1 steps, `e new` failed, and some runs reported `Disk
+connection` after 0-1 steps, `eka new` failed, and some runs reported `Disk
 quota exceeded`. Those runs are excluded from this table. Keep at least 8G
 free, use three shards rather than four, and delete
 `$CARGO_TARGET_DIR/debug/incremental` before a long comparison.

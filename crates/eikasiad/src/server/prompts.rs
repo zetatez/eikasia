@@ -387,7 +387,7 @@ impl Daemon {
 pub(super) const WORKTREE_INTEGRATION_NOTE: &str = "\n\n## Worktree integration\n\
      This session runs in an isolated git worktree. Commit your changes before you finish.\n\
      Run the project tests after your edits. When they pass, call the `ready` tool (or run\n\
-     `e ready`) so the daemon can rebase, test and fast-forward the base branch. Do not\n\
+     `eka ready`) so the daemon can rebase, test and fast-forward the base branch. Do not\n\
      merge or rebase the base branch yourself. If eikasia asks you to repair a rebase conflict\n\
      or a failing integration test, resolve it in this worktree, run the tests, then call\n\
      `ready` again.";
@@ -461,7 +461,7 @@ pub(super) fn pressure_threshold(config: &Config) -> f64 {
     (config.context.auto_compact_threshold + 0.02).clamp(0.0, 0.98)
 }
 
-/// `e doctor` note for a system prompt over its sector threshold. The prompt
+/// `eka doctor` note for a system prompt over its sector threshold. The prompt
 /// is never cut: it states the agent's working contract, and a silent
 /// truncation drops part of it without telling the model which part. The note
 /// names both numbers so the user can decide whether to shorten the custom

@@ -10,7 +10,8 @@ lag behind.
 git clone https://github.com/zetatez/eikasia.git
 cd eikasia
 cargo build --release
-install -Dm0755 target/release/e ~/.local/bin/e
+install -Dm0755 target/release/eka ~/.local/bin/eka
+ln -sf eka ~/.local/bin/e
 install -Dm0755 target/release/eikasiad ~/.local/bin/eikasiad
 ```
 
@@ -22,7 +23,7 @@ Optional runtime helpers (not required for the agent loop):
 
 - `dev-vcs/git` for worktrees and `ready`
 - `sys-apps/bubblewrap` for the command sandbox
-- `app-misc/jq` for reading `e status --json` in scripts
+- `app-misc/jq` for reading `eka status --json` in scripts
 
 ## As a package
 

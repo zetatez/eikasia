@@ -128,7 +128,7 @@ default; only the keys you are likely to touch are listed.
 | `[voice.cloud] provider` | `"deepgram"` | `deepgram`, `openai` and `custom` stream over a WebSocket; `transcribe` uploads the utterance to `POST /v1/audio/transcriptions` and reports no preview. The socket providers need a routed channel of that vendor, so check yours first: a gateway that only routes file transcription must use `transcribe`. |
 | `[voice.cloud] endpoint` | provider default | A socket endpoint must be `ws://`/`wss://`; `transcribe` takes `http://`/`https://`. |
 | `[voice.cloud] model` | provider default | Model id sent in the socket query, or as the form's `model` field. |
-| `[voice.cloud] credential` | `asr.<provider>` | Credential slot read by the daemon; create it with `e auth login`. |
+| `[voice.cloud] credential` | `asr.<provider>` | Credential slot read by the daemon; create it with `eka auth login`. |
 | `[voice.local] engine` | `""` | Empty means automatic: `sherpa` when SenseVoice is installed, otherwise `whisper`. |
 | `[voice.local] command` | unset | Path to `eikasia-asr`. When unset, eikasia tries `PATH`, then the `eikasiad` directory, then `~/.local/bin`. |
 | `[voice.local] model_dir` | unset | Explicit `model.int8.onnx` or `ggml-*.bin`; `~` is not expanded. |
@@ -171,7 +171,7 @@ enabled = false
 ```
 
 With `backend = "cloud"`, audio leaves the machine. Keep the key out of the config: first make the
-credential slot a real provider (`e auth login` only accepts names that exist in `[providers]`,
+credential slot a real provider (`eka auth login` only accepts names that exist in `[providers]`,
 and dotted names need quotes), then store the key:
 
 ```toml
@@ -180,7 +180,7 @@ base_url = "https://api.deepgram.com"
 ```
 
 ```sh
-e auth login asr.deepgram     # likewise asr.openai, asr.transcribe or asr.custom
+eka auth login asr.deepgram     # likewise asr.openai, asr.transcribe or asr.custom
 ```
 
 The key lands in `<data dir>/auth/asr_deepgram.json` (dots become underscores) and is readable only

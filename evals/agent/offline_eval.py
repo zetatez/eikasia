@@ -3,7 +3,7 @@
 
 No provider credentials and no outbound network: a local HTTP stub speaks the
 minimal OpenAI-compatible streaming protocol, an isolated `eikasiad` points at it,
-and `e` runs a few tasks from `evals/agent/tasks/` end to end. Hidden tests
+and `eka` runs a few tasks from `evals/agent/tasks/` end to end. Hidden tests
 and structural checks decide pass/fail.
 
 Exit status: 0 when every task passes, 1 when a task fails, 2 when binaries or
@@ -437,7 +437,7 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
         wait_for_socket(socket_path, timeout=args.daemon_timeout)
         created = run_cmd(
             [
-                str(bin_dir / "e"),
+                str(bin_dir / "eka"),
                 "new",
                 "--shared",
                 "--mode",
@@ -452,20 +452,20 @@ def run_task(task_id: str, args: argparse.Namespace, bin_dir: Path) -> dict:
             60,
         )
         if created["exit"] != 0:
-            result["error"] = f"e new failed: {created['stderr'][-500:]}"
+            result["error"] = f"eka new failed: {created['stderr'][-500:]}"
             return result
         session = latest_session(data_dir / "eikasia.sqlite3", repo, task_id)
         if not session:
             result["error"] = "session was not persisted"
             return result
         sent = run_cmd(
-            [str(bin_dir / "e"), "send", "--session", session["id"], meta["prompt"]],
+            [str(bin_dir / "eka"), "send", "--session", session["id"], meta["prompt"]],
             repo,
             env,
             args.timeout,
         )
         if sent["exit"] != 0:
-            result["error"] = f"e send failed: {sent['stderr'][-500:]}"
+            result["error"] = f"eka send failed: {sent['stderr'][-500:]}"
             return result
         events = read_events(data_dir / "eikasia.sqlite3", session["id"])
         text = final_assistant_text(events)
@@ -521,7 +521,7 @@ def find_bin_dir(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
     for candidate in (ROOT / "target" / "local", ROOT / "target" / "debug"):
-        if (candidate / "e").exists() and (candidate / "eikasiad").exists():
+        if (candidate / "eka").exists() and (candidate / "eikasiad").exists():
             return candidate
     return ROOT / "target" / "local"
 
@@ -547,9 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     bin_dir = find_bin_dir(args.bin_dir)
-    if not (bin_dir / "e").exists() or not (bin_dir / "eikasiad").exists():
+    if not (bin_dir / "eka").exists() or not (bin_dir / "eikasiad").exists():
         print(
-            f"missing e/eikasiad binaries in {bin_dir}; build with "
+            f"missing eka/eikasiad binaries in {bin_dir}; build with "
             "`cargo build --offline --profile local` first",
             file=sys.stderr,
         )

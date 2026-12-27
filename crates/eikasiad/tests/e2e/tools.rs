@@ -959,7 +959,7 @@ async fn stored_api_key_authorizes_provider_requests_body() -> anyhow::Result<()
     config.default_provider_mut().api_key = None;
     config.default_provider_mut().api_key_env = String::new();
 
-    // Written before the daemon starts; `e auth login` uses the same path.
+    // Written before the daemon starts; `eka auth login` uses the same path.
     let data = dir.join("data");
     eikasiad::auth::Store::under_data_dir(&data).save_api_key("openai", "sk-from-store")?;
 

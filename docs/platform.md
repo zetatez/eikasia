@@ -20,12 +20,12 @@ config location (`~/.config/eikasia/config.toml`) and the data directory
 Windows support is functional but not yet at parity. Binaries are published as
 a zip; an Inno Setup installer is produced when `iscc` is available.
 
-- **Run from the zip.** Unzip anywhere and start `e.exe` for the terminal
-  UI. No installation step is required.
+- **Run from the zip.** Unzip anywhere and start `eka.exe` for the terminal
+  UI (`e.exe` is shipped as a compatibility alias). No installation step is required.
 - **Installer (optional).** When the release includes
   `eikasia-<version>-setup-x86_64.exe`, run it; it installs to
   `%LOCALAPPDATA%\Programs\eikasia` per-user (`PrivilegesRequired=lowest`) and adds a
-  Start-menu shortcut to `e.exe`.
+  Start-menu shortcut to `eka.exe`.
 - **Daemon.** The frontends start `eikasiad.exe` on demand from the same folder. To
   run it as an auto-start service instead, use an administrator shell:
   `eikasiad.exe --install-service`; remove it with `sc stop eikasiad` then
@@ -36,12 +36,12 @@ a zip; an Inno Setup installer is produced when `iscc` is available.
   `EIKASIA_CONFIG` override those, exactly as on Unix.
 - **Local build.** From a checkout, run
   `pwsh -File scripts/build-windows.ps1` (add `-Test` to run the test suite);
-  it writes `e.exe` and `eikasiad.exe` to `target\release`.
+  it writes `eka.exe`, `e.exe` (alias) and `eikasiad.exe` to `target\release`.
 
 ### Known limits on Windows
 
 - **No sandbox isolation.** `exec_command` is not confined: there is no file or
-  network isolation on Windows, so `e doctor` reports a warning.
+  network isolation on Windows, so `eka doctor` reports a warning.
 - **Pipe security is the DACL.** The local transport is a named pipe whose
   access is governed by its default DACL (the creating user and administrators)
   rather than the `0600` mode bits a Unix socket uses. A remote or

@@ -1,4 +1,4 @@
-//! `e exec`: one non-interactive turn.
+//! `eka exec`: one non-interactive turn.
 //!
 //! The command is aimed at scripts and CI: the final answer goes to stdout
 //! (or `-o`), progress and diagnostics go to stderr, and `--json` switches
@@ -7,7 +7,7 @@
 //! a request/response-only client could not answer those.
 //!
 //! The session defaults to a fresh `build` session in the current directory,
-//! which keeps `e exec "..."` safe to run from a shell. `--session`/`--last`
+//! which keeps `eka exec "..."` safe to run from a shell. `--session`/`--last`
 //! continue an existing conversation instead.
 //!
 //! Exit codes are stable for scripts:
@@ -122,7 +122,7 @@ pub async fn run(opts: ExecOptions) -> Result<()> {
     }
     if prompt.trim().is_empty() {
         bail!(
-            "usage: e exec [--json] [-o FILE] [--timeout SECS] [--ephemeral] [--ask MODE] PROMPT"
+            "usage: eka exec [--json] [-o FILE] [--timeout SECS] [--ephemeral] [--ask MODE] PROMPT"
         );
     }
 
@@ -417,7 +417,7 @@ fn preflight(opts: &ExecOptions) -> Result<()> {
     }
     if config.api_key().is_none() && config.chat_endpoint().starts_with("https://") {
         eprintln!(
-            "[exec] warning: no API key configured; the provider may reject the request (run `e doctor`)"
+            "[exec] warning: no API key configured; the provider may reject the request (run `eka doctor`)"
         );
     }
     Ok(())
@@ -648,7 +648,7 @@ impl TurnState {
                     "reason": if allow {
                         Value::Null
                     } else {
-                        json!("denied by e exec (non-interactive)")
+                        json!("denied by eka exec (non-interactive)")
                     },
                 }),
             )
@@ -728,7 +728,7 @@ async fn resolve_session(requester: &Requester, opts: &ExecOptions) -> Result<Se
             .sessions
             .into_iter()
             .max_by_key(|session| session.updated_at)
-            .context("no sessions yet — run `e new` or `e exec` first");
+            .context("no sessions yet — run `eka new` or `eka exec` first");
     }
     if let Some(needle) = opts.session.as_deref() {
         let list: SessionList = serde_json::from_value(

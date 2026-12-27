@@ -28,7 +28,7 @@ otherwise TOML parses them into that table.
 ## 2. What a project layer may not do
 
 A cloned repository is untrusted input, so the project layer is sanitized before merging. Each
-rejected key produces a warning, visible through `e doctor`.
+rejected key produces a warning, visible through `eka doctor`.
 
 Dropped entirely:
 
@@ -60,7 +60,7 @@ A project may therefore turn snapshots on, turn auto-apply off, and turn a compa
 off, but never the reverse.
 
 Permission rules from a project layer can only tighten. A permissive rule is downgraded to `ask`,
-and rejected entries are listed in `security_warnings`, which `e doctor` prints.
+and rejected entries are listed in `security_warnings`, which `eka doctor` prints.
 
 ## 3. Providers
 
@@ -88,16 +88,16 @@ api_key_env = "OPENAI_API_KEY"
 | `include_models` / `exclude_models` | Catalogue filters for `/model` (see below) |
 | `variants`    | Reasoning levels offered as `model#variant`           |
 
-`e provider add <name>` writes the table for you, so the common setup is one command:
+`eka provider add <name>` writes the table for you, so the common setup is one command:
 
 ```sh
-e provider presets                  # key, endpoint, protocol and a suggested model
-e provider add anthropic            # or --preset moonshot, --base-url, --model, --kind
-e auth login anthropic              # or --api-key / --stdin
-e provider list                     # endpoint, protocol and where each key comes from
+eka provider presets                  # key, endpoint, protocol and a suggested model
+eka provider add anthropic            # or --preset moonshot, --base-url, --model, --kind
+eka auth login anthropic              # or --api-key / --stdin
+eka provider list                     # endpoint, protocol and where each key comes from
 ```
 
-Prefer `e auth login <name>` over writing keys: the credential then lives in the data directory,
+Prefer `eka auth login <name>` over writing keys: the credential then lives in the data directory,
 not the config. `api_key_env` is for CI and containers.
 
 Native protocols (`anthropic`, `gemini`, `deepseek`) speak each vendor's own API and need
@@ -136,12 +136,12 @@ variants = ["low", "medium", "high"]
   when a provider advertises them, otherwise from the `variants` key.
 - The merged catalog is cached for five minutes (thirty seconds when a provider failed). A stale
   cache is served immediately while a background crawl runs, so opening `/model` never waits on a
-  slow provider. `Ctrl-R` inside the picker forces a refresh; `e model list --refresh` does the
+  slow provider. `Ctrl-R` inside the picker forces a refresh; `eka model list --refresh` does the
   same from the CLI.
 
 ### OAuth providers
 
-`[providers.<name>.oauth]` enables the browser flow used by `e auth login <name>`:
+`[providers.<name>.oauth]` enables the browser flow used by `eka auth login <name>`:
 
 | Key                                             | Meaning                                                       |
 | ---                                             | ---                                                           |
@@ -190,7 +190,7 @@ may rotate to a healthy one.
 While a retry is waiting out its backoff, the TUI draws a two-row notice at the foot of the
 session's pane: the failure class, which attempt is next, a progress bar with the remaining seconds
 (and the full delay the daemon picked), then the provider's own reason. It is UI state, not an
-event: nothing is appended to the transcript, nothing appears in `e log`, and there is nothing to
+event: nothing is appended to the transcript, nothing appears in `eka log`, and there is nothing to
 confirm. The notice disappears as soon as the next attempt streams or the turn ends.
 
 ## 5. Models and roles
@@ -288,7 +288,7 @@ A new session or task that names no mode runs in `full`: unruled asks run withou
 external writes are permitted (secret paths and catastrophic denies still apply), and build
 commands fall back to unsandboxed execution. This is the built-in default, so there is no config
 key to enable it; there is also no key to change it globally. Override it per session with
-`e mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), which persists on the session row,
+`eka mode <chat|plan|build|auto|full>` (or `/mode` in the TUI), which persists on the session row,
 or per task by passing `mode` to `spawn_task` / `task.create`.
 
 A task dispatched from a project coordinator inherits the coordinator's effective mode, and its
@@ -525,7 +525,7 @@ Every semantic color is downgraded to what the terminal can show. The depth is r
 environment once, in this order:
 
 1. `NO_COLOR` set (to any value, even empty) → **plain**: no hue at all, so status is carried by
-   glyphs and words (the spinner, `ok`/`warn`/`fail` in `e doctor`) rather than color.
+   glyphs and words (the spinner, `ok`/`warn`/`fail` in `eka doctor`) rather than color.
 2. `COLORTERM` is `truecolor` or `24bit` → **truecolor**: the preset's RGB values are sent as-is.
 3. `TERM` contains `256color` → **256 colors**: backgrounds and foregrounds are quantized to the
    nearest xterm-256 index, with neutral greys on the 24-step grey ramp and everything else in the
@@ -535,8 +535,8 @@ environment once, in this order:
    told apart by glyphs and layout instead.
 
 The depth is read once at startup and cached for the whole run, so changing `NO_COLOR`,
-`COLORTERM` or `TERM` in another shell (or inside tmux) after `e` started has no effect until
-`e` is restarted. Over SSH and inside tmux `COLORTERM` is often dropped, which keeps a truecolor
+`COLORTERM` or `TERM` in another shell (or inside tmux) after `eka` started has no effect until
+`eka` is restarted. Over SSH and inside tmux `COLORTERM` is often dropped, which keeps a truecolor
 terminal at 256 or 16 colors. Check what eikasia sees with:
 
 ```sh
@@ -657,7 +657,7 @@ configuration error rather than a silent clamp. The window also hides itself whe
 leave the panes under 36 columns.
 
 `o` on a file row hands the path to an external tool instead of drawing a popup. `O` still opens
-the read-only diff overlay, `e` hands the file to `$EDITOR` on the terminal, and the right-hand pane
+the read-only diff overlay, `eka` hands the file to `$EDITOR` on the terminal, and the right-hand pane
 keeps previewing whatever the cursor is on.
 
 `[[git_changes.open]]` decides which tool opens which file. Rules are tried in declaration order
@@ -793,7 +793,7 @@ reason is logged to the `math.log` in the data directory:
 `mmdc` looks for the Chromium that puppeteer downloaded. When it reports
 `Could not find Chrome`, point it at any installed browser by exporting
 `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` (or wherever Chrome lives) in the
-environment that starts `e`; the renderer inherits it. Charts are rendered
+environment that starts `eka`; the renderer inherits it. Charts are rendered
 only when they scroll into view, because each one launches a browser.
 
 | Key            | Meaning                                                               |
@@ -822,14 +822,14 @@ read-only and never writes to those directories.
 ## 18. Checking a config
 
 ```console
-$ e doctor
+$ eka doctor
 ```
 
-`e doctor` loads the merged config and prints the effective value of each module, which is how you
+`eka doctor` loads the merged config and prints the effective value of each module, which is how you
 confirm an edit actually took effect:
 
 ```text
-ok    client      0.1.0+347ca84 2026-11-24 protocol 1 /usr/local/bin/e
+ok    client      0.1.0+347ca84 2026-11-24 protocol 1 /usr/local/bin/eka
 ok    daemon      eikasiad 0.1.0+347ca84 2026-11-24 pid 139980 on /run/user/1000/eikasia.sock
 ok    protocol    both speak protocol 1
 ok    binary      /usr/local/bin/eikasiad matches the running daemon
@@ -866,7 +866,7 @@ the daemon.
 To try a config without touching your files:
 
 ```console
-$ e --config ./scratch.toml doctor
+$ eka --config ./scratch.toml doctor
 ```
 
 An explicit config replaces the whole merge chain: the global file and every project layer are
@@ -896,5 +896,5 @@ current terminal instead of failing.
 
 When the editor held the current terminal, `/config` returns only after the editor exits and then
 asks the daemon to reload, so the edit takes effect without `/reload`. A window opened elsewhere
-outlives the command; run `/reload` once you have saved. Either way `e doctor` remains the way to
+outlives the command; run `/reload` once you have saved. Either way `eka doctor` remains the way to
 confirm what the merged config actually is.

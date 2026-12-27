@@ -448,7 +448,7 @@ pub struct McpSet {
     prompts: Vec<McpPrompt>,
     failures: BTreeMap<String, String>,
     loaded: bool,
-    /// OAuth tokens shared with `e mcp auth`.
+    /// OAuth tokens shared with `eka mcp auth`.
     oauth: crate::oauth::Store,
 }
 
@@ -467,7 +467,7 @@ impl McpSet {
     }
 
     /// Drop cached clients so the next turn re-reads the config and respawns
-    /// servers. Called on hot reload and after `e mcp auth`.
+    /// servers. Called on hot reload and after `eka mcp auth`.
     pub fn clear(&mut self) {
         let oauth_dir = self.oauth.dir().to_path_buf();
         *self = Self::new(oauth_dir);

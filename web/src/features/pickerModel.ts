@@ -559,7 +559,7 @@ export function modelItems(
         value: `${COMMAND_HEADER_MARK}${warning}`,
         label: warning,
         detail: "catalog failed",
-        preview: `${warning}\n\nThis provider contributes no models to the list.\nCheck the key with \`e auth list\` and the endpoint with \`e provider list\`.`,
+        preview: `${warning}\n\nThis provider contributes no models to the list.\nCheck the key with \`eka auth list\` and the endpoint with \`eka provider list\`.`,
       });
     }
   }

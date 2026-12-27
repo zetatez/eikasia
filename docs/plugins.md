@@ -35,7 +35,7 @@ Implemented:
 | Settings | Manifest `settings = "schema.json"` must be in-package, `type: object`, and at most 256 KiB; `plugin.settings.set` validates, writes back, and notifies the plugin |
 | UI view tree | `ui/render`, `ui/action`, `ui/pick`; `UiNode` supports text/markdown/heading/divider/list/table/form/actions/picker/group; the TUI renders into a text overlay and prints a `/plugins act` hint |
 | Observability | 500-line ring buffer per plugin, `plugin.logs {name, since, limit}`, `plugin.logs.clear`, `plugin.doctor`; TUI `/plugins logs|doctor` and a statusline health marker |
-| Distribution | `e plugin pack/verify/install/update/uninstall/trust/untrust`; detached Ed25519 plus SHA-256 checksums, `plugins.lock`, `require_signature`, `min_host_version`, `target`/`artifact` |
+| Distribution | `eka plugin pack/verify/install/update/uninstall/trust/untrust`; detached Ed25519 plus SHA-256 checksums, `plugins.lock`, `require_signature`, `min_host_version`, `target`/`artifact` |
 | SDKs | `eikasia-plugin-sdk` (Rust), `sdks/python`, `sdks/typescript`; `sdks/conformance/run.py` runs the protocol conformance suite |
 | Example | `examples/plugins/echo/` demonstrates tools, an action command, events, and storage |
 
@@ -210,7 +210,7 @@ args = ["server.py"]
 # [components.ui]
 # entry = "ui.json"
 
-# Optional: distribution metadata. `e plugin pack` generates checksums, and the signature covers it.
+# Optional: distribution metadata. `eka plugin pack` generates checksums, and the signature covers it.
 # [package]
 # publisher = "acme"
 # signature = "eikasia-plugin.sig"
@@ -743,15 +743,15 @@ require_signature = true
 
 ### 10.5 Supply chain
 
-- `e plugin pack <dir>` writes `eikasia-plugin.sums`: one `<sha256>\t<relative/path>` line per file,
+- `eka plugin pack <dir>` writes `eikasia-plugin.sums`: one `<sha256>\t<relative/path>` line per file,
   covering everything except the checksums and signature files.
-- `e plugin verify <dir> [--allow-unsigned]` checks the sums and, when `eikasia-plugin.sig` exists,
+- `eka plugin verify <dir> [--allow-unsigned]` checks the sums and, when `eikasia-plugin.sig` exists,
   verifies the detached Ed25519 signature against the trust store.
 - The signature covers the raw bytes of `eikasia-plugin.sums`; the default signature file is
  `eikasia-plugin.sig`, overridable in `[package] signature`.
-- `e plugin trust <publisher> <base64-public-key>` and `untrust` manage the global
+- `eka plugin trust <publisher> <base64-public-key>` and `untrust` manage the global
  `plugin-trust.toml`.
-- `e plugin install <dir> [--force] [--allow-unsigned]` verifies first, copies into
+- `eka plugin install <dir> [--force] [--allow-unsigned]` verifies first, copies into
  `~/.config/eikasia/plugins/<name>`, then writes `[plugins.<name>]` into the config.
 - `--allow-unsigned` backfills `[package]` for a local directory and repacks it, which helps during
   development; production distribution should still be signed.
@@ -761,9 +761,9 @@ require_signature = true
   exposed through `PLUGIN_HOST_VERSION`.
 - Installation refuses symlinks, path escapes, and extra files absent from the checksums.
 - `~/.config/eikasia/plugins/plugins.lock` records version, publisher, and checksums of installed
-  plugins; `e plugin verify-lock` (library function `verify_lock`) detects drift and exits
+  plugins; `eka plugin verify-lock` (library function `verify_lock`) detects drift and exits
   non-zero on failure.
-- There is no registry and no automatic upgrade yet; `e plugin update <dir>` re-verifies and
+- There is no registry and no automatic upgrade yet; `eka plugin update <dir>` re-verifies and
   overwrites the install, then writes the config back.
 
 ---
@@ -958,10 +958,10 @@ Project-level configuration still cannot add or modify plugins.
 
 ### 13.2 Development
 
-- `e plugin new <name> [--python|--dylib]` scaffolds a Python plugin or a dylib manifest;
- `e plugin run` runs it in the foreground, and `e plugin test` performs a 10 s initialize
+- `eka plugin new <name> [--python|--dylib]` scaffolds a Python plugin or a dylib manifest;
+ `eka plugin run` runs it in the foreground, and `eka plugin test` performs a 10 s initialize
   handshake check.
-- `e plugin pack/verify/install/update/uninstall/verify-lock/trust/untrust` are implemented;
+- `eka plugin pack/verify/install/update/uninstall/verify-lock/trust/untrust` are implemented;
   install and update write `[plugins.<name>]` and `plugins.lock` directly.
 - SDKs: `crates/eikasia-plugin-sdk` (Rust), `sdks/python/eikasia_plugin.py`, and `sdks/typescript/`
   (ESM plus `.d.ts`). Note that `eikasia-sdk` is the daemon HTTP client, not a plugin SDK.
@@ -1080,7 +1080,7 @@ Project-level configuration still cannot add or modify plugins.
 | `crates/eikasiad/src/plugin/host_api.rs` | `HostContext`, shared `WorkspaceFs`/blob, fs/net/secrets/session/ui/rpc/job, capability checks |
 | `crates/eikasiad/src/server.rs` | `plugin.command.run`, `plugin.settings[.set]`, `plugin.ui.list|render|action|pick`, `plugin.logs[.clear]`, `plugin.doctor`, watcher self-write suppression, turn/tool/prompt hook wiring |
 | `crates/eikasiad/src/classifier.rs` | `RiskCategory::Plugin` retained; plugin tools need approval by default |
-| `crates/eikasia-tui/src/main.rs` | `e plugin new/run/test/pack/verify/install/update/uninstall/trust/untrust` CLI |
+| `crates/eikasia-tui/src/main.rs` | `eka plugin new/run/test/pack/verify/install/update/uninstall/trust/untrust` CLI |
 | `crates/eikasia-tui/src/tui/app/` | `/plugins [name|logs|doctor|start|stop|restart|enable|disable|uninstall|set|open|action|act|pick]`, `plugin.ui.*`, and view-tree rendering in `plugin_ui.rs` |
 | `crates/eikasia-core/src/config.rs` | `plugins` parsing and allowlist validation, `register_plugin` / `remove_plugin_config`; a project-level `plugins` table is still dropped |
 | `crates/eikasia-plugin-sdk/` | The Rust plugin SDK |

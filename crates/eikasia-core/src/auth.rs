@@ -3,7 +3,7 @@
 //! Credentials live in `<data_dir>/auth/<provider>.json` with owner-only
 //! permissions. The config remains the first source (inline key, then
 //! `api_key_env`); this store is consulted when neither is set. The daemon (and
-//! `model.list`) read the files on demand, so `e auth login` applies to a
+//! `model.list`) read the files on demand, so `eka auth login` applies to a
 //! running daemon without a restart.
 //!
 //! OAuth uses the authorization-code flow with PKCE and a loopback redirect.
@@ -96,7 +96,7 @@ impl Credential {
                     .is_some_and(|token| !token.trim().is_empty()))
     }
 
-    /// One-line state for `e auth list`; never includes the secret.
+    /// One-line state for `eka auth list`; never includes the secret.
     pub fn summary(&self) -> String {
         match self.kind {
             CredentialKind::ApiKey => "api key".to_string(),

@@ -42,7 +42,7 @@ async fn main() -> Result<()> {
 
     // A misspelled name in the config must not keep the daemon (and with it
     // every client) from starting: names with a safe default fall back, and
-    // what was ignored lands in the log for `e doctor` to repeat.
+    // what was ignored lands in the log for `eka doctor` to repeat.
     let (config, warnings) =
         Config::load_relaxed_with_overrides(args.config.as_deref(), &args.overrides)?;
     for warning in &warnings {
@@ -130,6 +130,6 @@ ENVIRONMENT:
     EIKASIA_BASE_URL, EIKASIA_MODEL, EIKASIA_API_KEY, EIKASIA_SOCKET, EIKASIA_DATA_DIR,
     EIKASIA_CONFIG, EIKASIA_CONFIG_DIR, EIKASIA_TCP, EIKASIA_TCP_TOKEN, EIKASIA_HTTP
 
-The daemon runs in the foreground. `e` starts it automatically."
+The daemon runs in the foreground. `eka` starts it automatically."
     );
 }

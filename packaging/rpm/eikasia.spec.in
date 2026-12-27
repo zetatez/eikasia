@@ -22,7 +22,8 @@ Recommends:     git-core
 Recommends:     bubblewrap
 
 %description
-eikasia runs a long-lived daemon (eikasiad) plus a frontend (e). Sessions, event
+eikasia runs a long-lived daemon (eikasiad) plus a frontend (eka; `e` is a
+compatibility alias). Sessions, event
 logs, tools, approvals, and context live in the daemon; the TUI, CLI, HTTP/SDK
 clients, and Neovim are replaceable frontends. Closing the terminal does not
 stop a running turn.
@@ -31,7 +32,8 @@ stop a running turn.
 %setup -q
 
 %install
-install -Dpm0755 e %{buildroot}%{_bindir}/e
+install -Dpm0755 eka %{buildroot}%{_bindir}/eka
+ln -sf eka %{buildroot}%{_bindir}/e
 install -Dpm0755 eikasiad %{buildroot}%{_bindir}/eikasiad
 : > web-files.list
 if [ -d share/eikasia/web ]; then
@@ -40,6 +42,7 @@ if [ -d share/eikasia/web ]; then
   printf '%%{_datadir}/eikasia/web\n' > web-files.list
 fi
 %files -f web-files.list
+%{_bindir}/eka
 %{_bindir}/e
 %{_bindir}/eikasiad
 %doc README.md DESIGN.md

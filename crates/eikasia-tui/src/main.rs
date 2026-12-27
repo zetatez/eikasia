@@ -1,4 +1,4 @@
-//! `e`: CLI frontend and the first user-facing slice of the eikasia agent.
+//! `eka`: CLI frontend and the first user-facing slice of the eikasia agent.
 //!
 //! It talks to `eikasiad` over the Unix socket and starts the daemon on demand.
 //! Phase 0 commands are intentionally small: create/list sessions, send a
@@ -34,7 +34,7 @@ use eikasia_tui::client::Client;
 async fn main() -> std::process::ExitCode {
     match run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        // `e exec` reports stable exit codes; other failures are usage or
+        // `eka exec` reports stable exit codes; other failures are usage or
         // runtime errors, which share code 1.
         Err(err) => match err.downcast_ref::<eikasia_tui::exec::ExecExit>() {
             Some(exit) => {
@@ -538,7 +538,7 @@ impl Cli {
                     return Ok(Self::help(socket, data_dir, config_path, tcp, token))
                 }
                 "-V" | "--version" => {
-                    println!("e {}", eikasia_core::build_version!());
+                    println!("eka {}", eikasia_core::build_version!());
                     std::process::exit(0);
                 }
                 _ => i += 1,
@@ -546,7 +546,7 @@ impl Cli {
         }
 
         let command = if args.is_empty() || args.first().is_some_and(|arg| arg == "--session") {
-            // Bare `e` (or `e --session ID`) opens the TUI. When stdout is
+            // Bare `eka` (or `eka --session ID`) opens the TUI. When stdout is
             // piped, keep the non-interactive `chat` behavior.
             let name = if io::stdout().is_terminal() {
                 "tui"
@@ -647,7 +647,7 @@ impl Cli {
         );
         diagnosis.action.map(|action| {
             format!(
-                "warning: {}\n         {action}\n         run `e doctor` for details",
+                "warning: {}\n         {action}\n         run `eka doctor` for details",
                 diagnosis.headline
             )
         })
@@ -705,7 +705,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let temporary = take_switch(&mut args, "--temporary") || take_switch(&mut args, "-t");
             let mode = args.first().cloned().ok_or_else(|| {
                 anyhow::anyhow!(
-                    "usage: e mode <chat|plan|build|auto|full> [--session ID] [--temporary]"
+                    "usage: eka mode <chat|plan|build|auto|full> [--session ID] [--temporary]"
                 )
             })?;
             Ok(Command::Mode {
@@ -785,7 +785,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let session = take_flag(&mut args, "--session")?;
             let name = args.join(" ").trim().to_string();
             if name.is_empty() {
-                bail!("usage: e rename [--session ID] <name>");
+                bail!("usage: eka rename [--session ID] <name>");
             }
             Ok(Command::Rename { session, name })
         }
@@ -816,7 +816,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
         "answer" | "reply" => {
             let session = take_flag(&mut args, "--session")?;
             if args.is_empty() {
-                bail!("usage: e answer [--session ID] <option> | <id>=<value>...");
+                bail!("usage: eka answer [--session ID] <option> | <id>=<value>...");
             }
             let mut option = None;
             let mut answers = std::collections::BTreeMap::new();
@@ -900,7 +900,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let session = take_flag(&mut args, "--session")?;
             let session = session.or_else(|| args.first().cloned());
             if session.is_none() {
-                bail!("usage: e delete <session>");
+                bail!("usage: eka delete <session>");
             }
             Ok(Command::Delete { session })
         }
@@ -909,7 +909,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let undo = take_switch(&mut args, "--undo");
             let session = session.or_else(|| args.first().cloned());
             if session.is_none() {
-                bail!("usage: e archive <session> [--undo]");
+                bail!("usage: eka archive <session> [--undo]");
             }
             Ok(Command::Archive { session, undo })
         }
@@ -923,7 +923,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let cwd = take_flag(&mut args, "--cwd")?.map(PathBuf::from);
             let file =
                 args.first().cloned().map(PathBuf::from).ok_or_else(|| {
-                    anyhow::anyhow!("usage: e import <file> [--name N] [--cwd P]")
+                    anyhow::anyhow!("usage: eka import <file> [--name N] [--cwd P]")
                 })?;
             Ok(Command::Import { file, name, cwd })
         }
@@ -961,7 +961,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     Ok(Command::Worktree(WorktreeCmd::Remove { session, force }))
                 }
                 other => {
-                    bail!("usage: e worktree [list | remove SESSION [--force]] (got {other:?})")
+                    bail!("usage: eka worktree [list | remove SESSION [--force]] (got {other:?})")
                 }
             }
         }
@@ -978,7 +978,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             }
             let session = session.or_else(|| args.first().cloned());
             if !matches!(action.as_str(), "status" | "continue" | "retry") {
-                bail!("usage: e integrate [status | continue SESSION] (got {action:?})");
+                bail!("usage: eka integrate [status | continue SESSION] (got {action:?})");
             }
             Ok(Command::Integrate { action, session })
         }
@@ -990,14 +990,14 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let process = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e tail <process>"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka tail <process>"))?;
             Ok(Command::Tail { process })
         }
         "kill" => {
             let process = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e kill <process>"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka kill <process>"))?;
             Ok(Command::Kill { process })
         }
         "doctor" => {
@@ -1008,9 +1008,9 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let sub = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e sandbox check [--json]"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka sandbox check [--json]"))?;
             if sub != "check" {
-                bail!("usage: e sandbox check [--json]");
+                bail!("usage: eka sandbox check [--json]");
             }
             args.remove(0);
             let json = take_switch(&mut args, "--json");
@@ -1020,9 +1020,9 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let shell = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e completion <bash|zsh|fish>"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka completion <bash|zsh|fish>"))?;
             if !matches!(shell.as_str(), "bash" | "zsh" | "fish") {
-                bail!("usage: e completion <bash|zsh|fish>");
+                bail!("usage: eka completion <bash|zsh|fish>");
             }
             Ok(Command::Completion { shell })
         }
@@ -1040,7 +1040,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let provider = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e auth login <provider>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka auth login <provider>"))?;
                     Ok(Command::Auth(AuthCmd::Login {
                         provider,
                         api_key,
@@ -1056,10 +1056,10 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let provider = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e auth logout <provider>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka auth logout <provider>"))?;
                     Ok(Command::Auth(AuthCmd::Logout { provider }))
                 }
-                // `e auth openai` is shorthand for `e auth login openai`.
+                // `eka auth openai` is shorthand for `eka auth login openai`.
                 other => Ok(Command::Auth(AuthCmd::Login {
                     provider: other.to_string(),
                     api_key,
@@ -1092,7 +1092,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     model: Some(other.to_string()),
                 })),
                 Some(other) => bail!(
-                    "usage: e model [show | list | use <provider/model> | default] (got {other:?})"
+                    "usage: eka model [show | list | use <provider/model> | default] (got {other:?})"
                 ),
             }
         }
@@ -1100,7 +1100,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             let sub = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e provider <add|list|remove|presets>"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka provider <add|list|remove|presets>"))?;
             args.remove(0);
             match sub.as_str() {
                 "add" | "new" => {
@@ -1131,27 +1131,27 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let name = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e provider remove <name>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka provider remove <name>"))?;
                     Ok(Command::Provider(ProviderCmd::Remove { name }))
                 }
                 "presets" | "templates" => {
                     let json = take_switch(&mut args, "--json");
                     Ok(Command::Provider(ProviderCmd::Presets { json }))
                 }
-                other => bail!("usage: e provider <add|list|remove|presets> (got {other:?})"),
+                other => bail!("usage: eka provider <add|list|remove|presets> (got {other:?})"),
             }
         }
         "mcp" => {
             let sub = args
                 .first()
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("usage: e mcp auth <server> [--no-browser]"))?;
+                .ok_or_else(|| anyhow::anyhow!("usage: eka mcp auth <server> [--no-browser]"))?;
             args.remove(0);
             match sub.as_str() {
                 "auth" | "login" => {
                     let no_browser = take_switch(&mut args, "--no-browser");
                     let server = args.first().cloned().ok_or_else(|| {
-                        anyhow::anyhow!("usage: e mcp auth <server> [--no-browser]")
+                        anyhow::anyhow!("usage: eka mcp auth <server> [--no-browser]")
                     })?;
                     Ok(Command::Mcp(McpCmd::Auth { server, no_browser }))
                 }
@@ -1159,16 +1159,16 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let server = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e mcp logout <server>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka mcp logout <server>"))?;
                     Ok(Command::Mcp(McpCmd::Logout { server }))
                 }
-                other => bail!("usage: e mcp auth <server> | logout <server> (got {other:?})"),
+                other => bail!("usage: eka mcp auth <server> | logout <server> (got {other:?})"),
             }
         }
         "plugin" => {
             let sub = args.first().cloned().ok_or_else(|| {
                 anyhow::anyhow!(
-                    "usage: e plugin <new|run|test|pack|verify|install|update|uninstall|verify-lock|trust|untrust>"
+                    "usage: eka plugin <new|run|test|pack|verify|install|update|uninstall|verify-lock|trust|untrust>"
                 )
             })?;
             args.remove(0);
@@ -1180,7 +1180,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                         bail!("--dylib and --python are mutually exclusive");
                     }
                     let name = args.first().cloned().ok_or_else(|| {
-                        anyhow::anyhow!("usage: e plugin new <name> [--dylib|--python]")
+                        anyhow::anyhow!("usage: eka plugin new <name> [--dylib|--python]")
                     })?;
                     Ok(Command::Plugin(PluginCmd::New { name, dylib }))
                 }
@@ -1218,7 +1218,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let force = take_switch(&mut args, "--force");
                     let directory = args.first().map(PathBuf::from).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "usage: e plugin install <directory> [--force] [--allow-unsigned]"
+                            "usage: eka plugin install <directory> [--force] [--allow-unsigned]"
                         )
                     })?;
                     Ok(Command::Plugin(PluginCmd::Install {
@@ -1231,7 +1231,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let allow_unsigned = take_switch(&mut args, "--allow-unsigned");
                     let directory = args.first().map(PathBuf::from).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "usage: e plugin update <directory> [--allow-unsigned]"
+                            "usage: eka plugin update <directory> [--allow-unsigned]"
                         )
                     })?;
                     Ok(Command::Plugin(PluginCmd::Update {
@@ -1243,16 +1243,16 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let name = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e plugin uninstall <name>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka plugin uninstall <name>"))?;
                     Ok(Command::Plugin(PluginCmd::Uninstall { name }))
                 }
                 "verify-lock" | "check-lock" => Ok(Command::Plugin(PluginCmd::VerifyLock)),
                 "trust" => {
                     let publisher = args.first().cloned().ok_or_else(|| {
-                        anyhow::anyhow!("usage: e plugin trust <publisher> <base64-public-key>")
+                        anyhow::anyhow!("usage: eka plugin trust <publisher> <base64-public-key>")
                     })?;
                     let public_key = args.get(1).cloned().ok_or_else(|| {
-                        anyhow::anyhow!("usage: e plugin trust <publisher> <base64-public-key>")
+                        anyhow::anyhow!("usage: eka plugin trust <publisher> <base64-public-key>")
                     })?;
                     Ok(Command::Plugin(PluginCmd::Trust {
                         publisher,
@@ -1263,7 +1263,7 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let publisher = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e plugin untrust <publisher>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka plugin untrust <publisher>"))?;
                     Ok(Command::Plugin(PluginCmd::Untrust { publisher }))
                 }
                 other => bail!(
@@ -1291,11 +1291,11 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let id = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e pair revoke <client-id>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka pair revoke <client-id>"))?;
                     Ok(Command::Pair(PairCmd::Revoke { id }))
                 }
                 other => {
-                    bail!("usage: e pair [--name LABEL] | list | revoke <id> (got {other:?})")
+                    bail!("usage: eka pair [--name LABEL] | list | revoke <id> (got {other:?})")
                 }
             }
         }
@@ -1310,18 +1310,18 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let code = args
                         .first()
                         .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("usage: e client claim <CODE>"))?;
+                        .ok_or_else(|| anyhow::anyhow!("usage: eka client claim <CODE>"))?;
                     args.remove(0);
                     let server = take_flag(&mut args, "--server")?;
                     let name = take_flag(&mut args, "--name")?;
                     Ok(Command::Client(ClientCmd::Claim { code, server, name }))
                 }
                 "forget" | "logout" => Ok(Command::Client(ClientCmd::Forget)),
-                other => bail!("usage: e client claim <CODE> | forget (got {other:?})"),
+                other => bail!("usage: eka client claim <CODE> | forget (got {other:?})"),
             }
         }
         "help" => Ok(Command::Help),
-        other => bail!("unknown command {other:?} (try `e help`)"),
+        other => bail!("unknown command {other:?} (try `eka help`)"),
     }
 }
 
@@ -1352,7 +1352,7 @@ fn take_switch(args: &mut Vec<String>, flag: &str) -> bool {
     }
 }
 
-/// Parse the comma-separated hunk selection for `e approve --hunks`.
+/// Parse the comma-separated hunk selection for `eka approve --hunks`.
 fn parse_hunks(value: &str) -> Result<Vec<usize>> {
     let mut hunks = Vec::new();
     for part in value.split(',') {
@@ -1374,7 +1374,7 @@ async fn sessions(cli: &Cli, archived: bool) -> Result<()> {
     let mut client = cli.connect().await?;
     let list = list_sessions_including(&mut client, archived).await?;
     if list.is_empty() {
-        println!("no sessions yet — start one with `e new` or just `e`");
+        println!("no sessions yet — start one with `eka new` or just `eka`");
         return Ok(());
     }
     for session in list {
@@ -1439,7 +1439,7 @@ async fn send(
             .context("cannot read prompt from stdin")?;
     }
     if text.trim().is_empty() && images.is_empty() {
-        bail!("usage: e send [--session ID] [--image PATH]... <text>");
+        bail!("usage: eka send [--session ID] [--image PATH]... <text>");
     }
     let session = resolve_session(&mut client, session.as_deref(), true).await?;
     let submit = submit_prompt(&mut client, &session.id, text.trim(), &images).await?;
@@ -1454,7 +1454,7 @@ async fn chat(cli: &Cli, session: Option<String>) -> Result<()> {
     let mut client = cli.connect().await?;
     let mut session = resolve_session(&mut client, session.as_deref(), true).await?;
 
-    println!("e chat — {} ({})", session.name, short_id(&session.id));
+    println!("eka chat — {} ({})", session.name, short_id(&session.id));
     println!("type /help for commands, /exit or Ctrl-D to quit\n");
     let events = attach_events(&mut client, &session.id).await?;
     render_events(&events);
@@ -1861,7 +1861,7 @@ async fn fork(
     }
     if let Some(worktree) = &fork.worktree {
         println!("worktree {}", worktree.display());
-        println!("note: files are shared through git only; use `e rewind` to roll back");
+        println!("note: files are shared through git only; use `eka rewind` to roll back");
     } else {
         println!("note: the workspace is shared; files were not rolled back");
     }
@@ -2087,7 +2087,7 @@ async fn current_worktree_session(client: &mut Client) -> Result<Session> {
         return Ok(session.clone());
     }
     bail!(
-        "no session is bound to {}; run `e ready --session ID`",
+        "no session is bound to {}; run `eka ready --session ID`",
         cwd.display()
     )
 }
@@ -2180,7 +2180,7 @@ async fn worktree(cli: &Cli, cmd: WorktreeCmd) -> Result<()> {
             }
             if !any {
                 println!(
-                    "no session worktrees — `e new --worktree` or fork a session inside a git repo"
+                    "no session worktrees — `eka new --worktree` or fork a session inside a git repo"
                 );
             }
             Ok(())
@@ -2330,10 +2330,10 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
             println!();
             println!("Next:");
             if dylib {
-                println!("  build lib{name}.so, then `e plugin install {name} --allow-unsigned`");
+                println!("  build lib{name}.so, then `eka plugin install {name} --allow-unsigned`");
             } else {
-                println!("  e plugin test {name}");
-                println!("  e plugin install {name} --allow-unsigned");
+                println!("  eka plugin test {name}");
+                println!("  eka plugin install {name} --allow-unsigned");
             }
             Ok(())
         }
@@ -2508,7 +2508,7 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
                 "lockfile: {}",
                 eikasia_core::lockfile_path(&plugins_root).display()
             );
-            println!("Run `e daemon reload` (or /reload in the TUI) to start it.");
+            println!("Run `eka daemon reload` (or /reload in the TUI) to start it.");
             Ok(())
         }
         PluginCmd::Update {
@@ -2644,8 +2644,8 @@ fn prepare_local_package(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Starter server plugin written by `e plugin new`. It implements the
-/// minimum handshake plus one tool so `e plugin test` succeeds immediately.
+/// Starter server plugin written by `eka plugin new`. It implements the
+/// minimum handshake plus one tool so `eka plugin test` succeeds immediately.
 fn python_plugin_template(name: &str) -> String {
     PYTHON_PLUGIN_TEMPLATE.replace("__PLUGIN_NAME__", name)
 }
@@ -2758,7 +2758,7 @@ async fn mcp_command(cli: &Cli, cmd: McpCmd) -> Result<()> {
             );
             if token.refresh_token.is_none() {
                 println!(
-                    "note: no refresh token was issued; rerun `e mcp auth {server}` when it expires"
+                    "note: no refresh token was issued; rerun `eka mcp auth {server}` when it expires"
                 );
             }
             reload_mcp(cli).await;
@@ -2816,7 +2816,7 @@ async fn auth_command(cli: &Cli, cmd: AuthCmd) -> Result<()> {
             );
             if credential.refresh_token.is_none() {
                 println!(
-                    "note: no refresh token was issued; run `e auth login {provider}` again \
+                    "note: no refresh token was issued; run `eka auth login {provider}` again \
                      when it expires"
                 );
             }
@@ -2962,7 +2962,7 @@ fn read_secret_line() -> io::Result<String> {
     Ok(String::from_utf8_lossy(&line).into_owned())
 }
 
-/// Restore terminal echo when `e auth login` reads an API key interactively.
+/// Restore terminal echo when `eka auth login` reads an API key interactively.
 struct EchoGuard {
     restore: RestoreOnce,
 }
@@ -3071,7 +3071,7 @@ async fn model_command(cli: &Cli, cmd: ModelCmd) -> Result<()> {
 /// Add, list or remove a provider without hand-editing TOML.
 ///
 /// Adding a provider is the one step that used to require reading the docs:
-/// `e auth login` refuses a provider that is not already in `[providers]`.
+/// `eka auth login` refuses a provider that is not already in `[providers]`.
 /// A preset supplies the endpoint, protocol and a suggested model, so the
 /// common case is one command plus the key.
 async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
@@ -3158,7 +3158,7 @@ async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
             println!("removed providers.{name} from {}", path.display());
             if store.load(&name)?.is_some() {
                 println!(
-                    "note: the stored credential is kept; run `e auth logout {name}` to drop it"
+                    "note: the stored credential is kept; run `eka auth logout {name}` to drop it"
                 );
             }
             Ok(())
@@ -3182,7 +3182,7 @@ async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
                         .collect();
                     format!("unknown preset {name:?} (available: {})", known.join(", "))
                 })?),
-                // `e provider add anthropic` uses the positional name as a
+                // `eka provider add anthropic` uses the positional name as a
                 // preset too, so the short form keeps working.
                 None => name.as_deref().and_then(eikasia_core::provider_preset),
             };
@@ -3191,7 +3191,7 @@ async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
                 .or_else(|| preset.map(|preset| preset.key.to_string()))
                 .or_else(|| base_url.as_deref().map(slug_from_url))
                 .context(
-                    "usage: e provider add <name> [--preset P] [--base-url URL] [--model M]",
+                    "usage: eka provider add <name> [--preset P] [--base-url URL] [--model M]",
                 )?;
             if config.providers.contains_key(&key) && !default {
                 // Re-running `add` is how a user edits an endpoint, so this is
@@ -3240,8 +3240,8 @@ async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
                 println!("providers.{key} is now the default ({})", path.display());
             }
 
-            // Store the key when it was supplied, so `e provider add` is the
-            // whole setup instead of a second `e auth login` step.
+            // Store the key when it was supplied, so `eka provider add` is the
+            // whole setup instead of a second `eka auth login` step.
             let key_value = match api_key {
                 Some(key) => Some(key),
                 None if stdin => Some(read_stdin_secret()?),
@@ -3261,10 +3261,12 @@ async fn provider_command(cli: &Cli, cmd: ProviderCmd) -> Result<()> {
                     store.token_path(&key).display()
                 );
             } else if provider.api_key_env.trim().is_empty() {
-                println!("no credential needed; set api_key_env or run `e auth login {key}` later");
+                println!(
+                    "no credential needed; set api_key_env or run `eka auth login {key}` later"
+                );
             } else {
                 println!(
-                    "no key stored; run `e auth login {key}` or set ${}",
+                    "no key stored; run `eka auth login {key}` or set ${}",
                     provider.api_key_env.trim()
                 );
             }
@@ -3350,7 +3352,7 @@ async fn client_command(cli: &Cli, cmd: ClientCmd) -> Result<()> {
                     #[cfg(windows)]
                     Endpoint::Pipe(_) => None,
                 })
-                .context("e client claim needs --server http://host:port (or --tcp)")?;
+                .context("eka client claim needs --server http://host:port (or --tcp)")?;
             let server = if server.contains("://") {
                 server
             } else {
@@ -3849,7 +3851,7 @@ async fn doctor(cli: &Cli, json: bool) -> Result<()> {
     let colors = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     print!("{}", tui::doctor::DoctorReport::parse(&lines).ansi(colors));
     let exit = eikasia_core::doctor::exit_code(&checks);
-    // A green report must exit 0 so `e doctor && ...` stays meaningful.
+    // A green report must exit 0 so `eka doctor && ...` stays meaningful.
     if exit != 0 {
         return Err(anyhow::Error::from(eikasia_tui::exec::ExecExit {
             code: exit,
@@ -4013,15 +4015,15 @@ fn completion(shell: &str) -> Result<()> {
     let words = commands.join(" ");
     match shell {
         "bash" => println!(
-            r#"_e() {{
+            r#"_eka() {{
     local cur="${{COMP_WORDS[COMP_CWORD]}}"
     COMPREPLY=( $(compgen -W "{words} --socket --data-dir --config --set --tcp --token --json --session --timeout --schema --image --help" -- "$cur") )
 }}
-complete -F _e e"#
+complete -F _eka eka"#
         ),
         "zsh" => println!(
-            r#"#compdef e
-_e() {{
+            r#"#compdef eka
+_eka() {{
     local -a commands
     commands=({words})
     _arguments \
@@ -4036,17 +4038,17 @@ _e() {{
         '--image[exec image attachment]:path:_files'
     _describe 'command' commands
 }}
-_e "$@""#
+_eka "$@""#
         ),
         "fish" => {
-            println!("complete -c e -f -n '__fish_use_subcommand' -a '{words}'");
-            println!("complete -c e -l socket -r -d 'daemon socket'");
-            println!("complete -c e -l data-dir -r -d 'state directory'");
-            println!("complete -c e -l config -r -d 'config file'");
-            println!("complete -c e -l session -r -d 'session id prefix'");
-            println!("complete -c e -l json -d 'json output'");
+            println!("complete -c eka -f -n '__fish_use_subcommand' -a '{words}'");
+            println!("complete -c eka -l socket -r -d 'daemon socket'");
+            println!("complete -c eka -l data-dir -r -d 'state directory'");
+            println!("complete -c eka -l config -r -d 'config file'");
+            println!("complete -c eka -l session -r -d 'session id prefix'");
+            println!("complete -c eka -l json -d 'json output'");
         }
-        _ => bail!("usage: e completion <bash|zsh|fish>"),
+        _ => bail!("usage: eka completion <bash|zsh|fish>"),
     }
     Ok(())
 }
@@ -4124,13 +4126,13 @@ async fn resolve_session(
     {
         return Ok(session.clone());
     }
-    bail!("no sessions yet — run `e new` first")
+    bail!("no sessions yet — run `eka new` first")
 }
 
 /// Prefer the most recently updated worker session bound to this workspace.
 ///
 /// A coordinator is an ordinary session and can be opened like any other, but
-/// it must not be what a bare `e` starts on: its report loop keeps bumping its
+/// it must not be what a bare `eka` starts on: its report loop keeps bumping its
 /// `updated_at`, and its turn routes work instead of doing it. Exclude it even
 /// when it is the only session here, so the caller creates a fresh session; the
 /// user reaches the coordinator explicitly with `/project`.
@@ -4244,7 +4246,7 @@ async fn stream_turn(
                     {
                         eprintln!("{diff}");
                     }
-                    eprintln!("  run `e approve` or `e deny`");
+                    eprintln!("  run `eka approve` or `eka deny`");
                 }
             }
             "input.required" => {
@@ -4269,7 +4271,7 @@ async fn stream_turn(
                             }
                         }
                     }
-                    eprintln!("  run `e answer <n>` with the option number");
+                    eprintln!("  run `eka answer <n>` with the option number");
                 }
             }
             "patch.proposed" => {
@@ -4288,7 +4290,7 @@ async fn stream_turn(
                     {
                         eprintln!("{diff}");
                     }
-                    eprintln!("  run `e approve` to apply or `e deny` to reject");
+                    eprintln!("  run `eka approve` to apply or `eka deny` to reject");
                 }
             }
             "patch.applied" | "patch.rejected" | "patch.conflict" => {
@@ -4356,7 +4358,7 @@ fn render_events(events: &[Event]) {
                     serde_json::from_value::<ApprovalRequiredPayload>(event.payload.clone())
                 {
                     println!(
-                        "need> {} (y/n in the TUI, or `e approve/deny`)",
+                        "need> {} (y/n in the TUI, or `eka approve/deny`)",
                         payload.summary
                     );
                     if let Some(justification) = payload.justification.as_deref() {
@@ -4379,7 +4381,7 @@ fn render_events(events: &[Event]) {
                     serde_json::from_value::<PatchProposedPayload>(event.payload.clone())
                 {
                     println!(
-                        "patch> {} [{}] (y/n in the TUI, or `e approve/deny`)",
+                        "patch> {} [{}] (y/n in the TUI, or `eka approve/deny`)",
                         payload.summary, payload.patch_id
                     );
                     if let Some(diff) = payload.diff.as_deref().filter(|diff| !diff.is_empty()) {
@@ -4617,7 +4619,7 @@ fn render_events(events: &[Event]) {
                     serde_json::from_value::<InputRequiredPayload>(event.payload.clone())
                 {
                     println!(
-                        "ask> {} question(s) (answer in the TUI, or `e answer <id>=<value>`)",
+                        "ask> {} question(s) (answer in the TUI, or `eka answer <id>=<value>`)",
                         payload.questions.len()
                     );
                     for question in &payload.questions {
@@ -4771,7 +4773,7 @@ fn print_help() {
 eikasia — coding agent with persistent, attachable sessions
 
 USAGE:
-    e [OPTIONS] [COMMAND]
+    eka [OPTIONS] [COMMAND]
 
 COMMANDS:
     tui [--session ID]         full-screen terminal UI (default)
@@ -4884,30 +4886,30 @@ OPTIONS:
     --tcp <host:port>   connect to a remote daemon instead of the socket
     --token <token>     remote token (or EIKASIA_TCP / EIKASIA_TCP_TOKEN)
 
-The daemon starts automatically. With no command, `e` opens the TUI; when stdout
-is piped it falls back to `e chat`. Prompt text after `--` is never parsed as a flag.
+The daemon starts automatically. With no command, `eka` opens the TUI; when stdout
+is piped it falls back to `eka chat`. Prompt text after `--` is never parsed as a flag.
 
 EXAMPLES:
-    e send 'explain the session model in docs/DESIGN.md'
-    echo 'review the diff' | e send
-    EIKASIA_MODEL=qwen2.5-coder e chat
-    e new --name auth --cwd ~/src/app --worktree
-    e mode plan --session 4f2a9c11
-    e ps
-    e tail 4f2a9c11
-    e fork --at 12
-    e rewind --at 12
-    e worktree list
-    e worktree remove 4f2a9c11 --force
-    e ready --session 4f2a9c11
-    e integrate status
-    e integrate continue 4f2a9c11
-    e plugin pack examples/plugins/echo
-    e plugin install examples/plugins/echo --allow-unsigned
-    e --tcp 127.0.0.1:7777 --token \"$EIKASIA_TOKEN\" ls
-    e exec --json -o answer.txt 'summarize this repository'
-    e sandbox check --json
-    eval \"$(e completion bash)\""
+    eka send 'explain the session model in docs/DESIGN.md'
+    echo 'review the diff' | eka send
+    EIKASIA_MODEL=qwen2.5-coder eka chat
+    eka new --name auth --cwd ~/src/app --worktree
+    eka mode plan --session 4f2a9c11
+    eka ps
+    eka tail 4f2a9c11
+    eka fork --at 12
+    eka rewind --at 12
+    eka worktree list
+    eka worktree remove 4f2a9c11 --force
+    eka ready --session 4f2a9c11
+    eka integrate status
+    eka integrate continue 4f2a9c11
+    eka plugin pack examples/plugins/echo
+    eka plugin install examples/plugins/echo --allow-unsigned
+    eka --tcp 127.0.0.1:7777 --token \"$EIKASIA_TOKEN\" ls
+    eka exec --json -o answer.txt 'summarize this repository'
+    eka sandbox check --json
+    eval \"$(eka completion bash)\""
     );
 }
 
@@ -5006,7 +5008,7 @@ mod tests {
             }
             _ => panic!("expected auth login --api-key"),
         }
-        // Bare `e auth openai` is shorthand for login.
+        // Bare `eka auth openai` is shorthand for login.
         match parse_command("auth".to_string(), vec!["openai".to_string()]).unwrap() {
             Command::Auth(AuthCmd::Login { provider, .. }) => assert_eq!(provider, "openai"),
             _ => panic!("expected auth login shorthand"),
@@ -5186,7 +5188,7 @@ mod tests {
     fn a_bare_launch_never_lands_on_the_coordinator() {
         let cwd = std::env::current_dir().expect("cwd");
         // The report loop keeps bumping the coordinator, so it is listed first
-        // and would win a plain "newest session" rule. A bare `e` must still
+        // and would win a plain "newest session" rule. A bare `eka` must still
         // land on the work the user was last doing.
         let mut coordinator = Session::new("coord", "coordinator", cwd.clone());
         coordinator.role = eikasia_core::ProjectRole::Coordinator;

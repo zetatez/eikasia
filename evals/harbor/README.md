@@ -2,7 +2,7 @@
 
 `EikasiaAgent` installs the prebuilt `target/local/e` and `target/local/eikasiad`
 binaries into a task container, writes a provider config pointing at Harbor's
-resolved model connection, and drives one session (`e new` then `e send`).
+resolved model connection, and drives one session (`eka new` then `eka send`).
 
 ## Run one task
 
@@ -25,7 +25,7 @@ Useful `--ak` options: `eikasia_bin_dir=<path>` (default `target/local`),
 ## Notes
 
 - The uploaded binaries are dynamically linked against glibc; a musl/Alpine
-  task image cannot run them. `install()` fails loudly when `e --version`
+  task image cannot run them. `install()` fails loudly when `eka --version`
   cannot start in the container.
 - The adapter runs eikasia with `--mode full` and no sandbox inside the container.
 - Dry-run without docker: add `--dry-run`.

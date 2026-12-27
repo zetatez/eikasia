@@ -3,7 +3,8 @@
 #
 # Usage: scripts/compat.sh [BINDIR]
 #
-# BINDIR defaults to target/release and must contain `e` and `eikasiad`. Set
+# BINDIR defaults to target/release and must contain `eka`, its `e` alias, and
+# `eikasiad`. Set
 # EIKASIA_COMPAT_IMAGES to override the container list. Requires docker or podman.
 
 set -eu
@@ -22,8 +23,12 @@ if [ -z "$ENGINE" ]; then
 	printf 'docker or podman is required to run the compatibility check\n' >&2
 	exit 1
 fi
-if [ ! -x "$BINDIR/e" ] || [ ! -x "$BINDIR/eikasiad" ]; then
-	printf 'no e/eikasiad in %s (run `make build-release` first)\n' "$BINDIR" >&2
+if [ ! -x "$BINDIR/eka" ] || [ ! -x "$BINDIR/eikasiad" ]; then
+	printf 'no eka/eikasiad in %s (run `make build-release` first)\n' "$BINDIR" >&2
+	exit 1
+fi
+if [ ! -e "$BINDIR/e" ]; then
+	printf 'no e compatibility alias in %s (run `make build-release` first)\n' "$BINDIR" >&2
 	exit 1
 fi
 BINDIR=$(cd "$BINDIR" && pwd)
@@ -34,7 +39,7 @@ BINDIR=$(cd "$BINDIR" && pwd)
 # only reached when objdump produced a version list, i.e. on ELF targets.
 CEILING=${EIKASIA_COMPAT_GLIBC:-2.35}
 if command -v objdump >/dev/null 2>&1; then
-	for bin in e eikasiad; do
+	for bin in eka eikasiad; do
 		ver=$(objdump -T "$BINDIR/$bin" 2>/dev/null |
 			grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -Vu | tail -n 1)
 		[ -n "$ver" ] || continue
@@ -75,9 +80,10 @@ while [ ! -S "$root/socket" ]; do
 done
 
 run() {
-	/e/e --socket "$root/socket" --data-dir "$root/data" --config "$root/config.toml" "$@"
+	/e/eka --socket "$root/socket" --data-dir "$root/data" --config "$root/config.toml" "$@"
 }
 
+/e/e --version >/dev/null
 run ls >/dev/null
 run new --name smoke >/dev/null
 run ls | grep -q smoke

@@ -77,7 +77,7 @@ A browser or another machine should not copy the daemon's static token. Mint a
 one-time code locally and redeem it over HTTP:
 
 ```sh
-e pair --name laptop
+eka pair --name laptop
 # pairing code: 1a2b-3c4d-5e6f-7a8b
 ```
 
@@ -91,8 +91,8 @@ client := anonymous.WithToken(paired.Token)
 ```
 
 ```sh
-e pair list
-e pair revoke <id>
+eka pair list
+eka pair revoke <id>
 ```
 
 ## Sessions and turns

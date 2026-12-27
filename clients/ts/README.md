@@ -25,7 +25,7 @@ A browser or another machine should not copy the daemon's static token. Mint a
 one-time code locally and redeem it over HTTP:
 
 ```sh
-e pair --name laptop
+eka pair --name laptop
 # pairing code: 1a2b-3c4d-5e6f-7a8b
 # expires: 2026-10-28 12:34:56 (5 minutes, single use)
 ```
@@ -42,7 +42,7 @@ await eikasia.stats();
 
 Codes are case- and dash-insensitive, valid for five minutes, and single use.
 The daemon stores only the token's SHA-256 hash and remembers the label.
-Manage clients with `e pair list` and `e pair revoke <id>`; revocation takes
+Manage clients with `eka pair list` and `eka pair revoke <id>`; revocation takes
 effect immediately. Failed redemptions are rate limited (20 per minute).
 
 ## Sessions and turns

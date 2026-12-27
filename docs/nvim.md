@@ -7,7 +7,7 @@ add the editor glue around it.
 `eikasia.nvim` never draws a chat transcript and never embeds a terminal. `eikasiad` owns sessions, the event
 log, tools, approvals and context; the TUI owns streaming, diffs and approval review. Neovim is one
 more daemon client: it submits prompts, forwards attention events to `vim.notify`, and opens the real
-`e` TUI in its own terminal window.
+`eka` TUI in its own terminal window.
 
 ```text
 Neovim ──(JSON-RPC, one connection)──┐
@@ -36,8 +36,8 @@ does not duplicate those pickers; it tells you that something is waiting.
 ## 2. Requirements
 
 - Neovim 0.11 or newer.
-- `e` on `PATH`, or `eikasia_cmd` configured.
-- A daemon. With `auto_start` (default) the plugin runs `e status --json`, which starts the daemon
+- `eka` on `PATH` (or the `e` compatibility alias), or `eikasia_cmd` configured.
+- A daemon. With `auto_start` (default) the plugin runs `eka status --json`, which starts the daemon
   when it is not already running.
 - A terminal emulator (`st`, `kitty`, `ghostty`, `wezterm`, `alacritty`, `foot`, `konsole`,
   `gnome-terminal`, `xterm`) or `tmux`, for the TUI window.
@@ -135,7 +135,7 @@ error instead of stalling the queue. `prompt()` and the operator mapping share t
 
 ## 6. The TUI terminal
 
-`e` is a full-screen TUI, so it runs in its own terminal window rather than inside Neovim. The
+`eka` is a full-screen TUI, so it runs in its own terminal window rather than inside Neovim. The
 launcher is picked in this order:
 
 1. `terminal.cmd`, when configured. Forces that terminal.
@@ -170,8 +170,8 @@ Consequences worth knowing:
 
 - **Same daemon, same directory.** The window starts in the session's `cwd` and is pointed at the
   same endpoint (`--socket`, or `--tcp` + `--token`), so the TUI and Neovim see one session.
-- **Toggle, not launcher.** The window title is `e · <session name>`, falling back to the directory
-  name (then `e`). `:Eikasia` matches titles with `tmux list-windows` inside tmux, otherwise with
+- **Toggle, not launcher.** The window title is `eka · <session name>`, falling back to the directory
+  name (then `eka`). `:Eikasia` matches titles with `tmux list-windows` inside tmux, otherwise with
   `wmctrl -l`; a match is closed, otherwise a window is spawned. Closing runs `tmux kill-window`, or
   sends `kill -TERM` to the TUI processes behind the window, falling back to `xdotool windowclose`
   / `wmctrl -i -c` when no TUI process is found. Only the TUI goes away: the daemon and a running turn keep
@@ -304,11 +304,11 @@ for streaming.
 
 ```lua
 require("eikasia").setup({
-  eikasia_cmd = "e",        -- string or argv table
+  eikasia_cmd = "eka",      -- string or argv table
   endpoint = nil,         -- unix path or "tcp://host:port"
   socket = nil,           -- explicit unix socket; wins over endpoint
   token = nil,            -- token for a TCP endpoint
-  auto_start = true,      -- discover/start through `e status --json`
+  auto_start = true,      -- discover/start through `eka status --json`
   auto_reconnect = true,  -- 500 ms → 30 s backoff
   request_timeout = 0,    -- milliseconds; 0 disables
   auto_open = true,       -- open the TUI after a prompt (once per session)
@@ -327,12 +327,12 @@ key by key. The built-in prompts are `Add tests`, `Document this`, `Explain this
 
 Endpoint resolution order: `socket`, `endpoint`, `EIKASIA_TCP`, `EIKASIA_SOCKET`, the default socket
 (`$XDG_RUNTIME_DIR/eikasia.sock`, `~/Library/Caches/eikasia/eikasia.sock` on macOS, `~/.cache/eikasia/eikasia.sock`,
-then `/tmp/eikasia-<user>.sock`), then `e status --json`. For a remote daemon:
+then `/tmp/eikasia-<user>.sock`), then `eka status --json`. For a remote daemon:
 
 ```lua
 require("eikasia").setup({
   endpoint = "tcp://127.0.0.1:7420",
-  token = "<token from `e pair`>",
+  token = "<token from `eka pair`>",
 })
 ```
 
@@ -345,11 +345,11 @@ configurations with `chat = { auto_open = … }` or `window = { … }` are migra
 
 ```sh
 :checkhealth eikasia
-tests/run.sh                 # EIKASIA_BIN=/path/to/e tests/run.sh
+tests/run.sh                 # EIKASIA_BIN=/path/to/eka tests/run.sh
 ```
 
-`checkhealth` covers the Neovim version, the `e` binary, the resolved endpoint, the chosen
-terminal, whether `:Eikasia` can close a window (tmux or `wmctrl`), `e status --json` (daemon endpoint,
+`checkhealth` covers the Neovim version, the `eka` binary, the resolved endpoint, the chosen
+terminal, whether `:Eikasia` can close a window (tmux or `wmctrl`), `eka status --json` (daemon endpoint,
 pid, version, protocol), a live `hello` handshake and the plugin's own connection state.
 `tests/run.sh` runs headless unit tests and an integration test that boots an isolated daemon
 (`EIKASIA_SOCKET`, `EIKASIA_DATA_DIR`, `EIKASIA_CONFIG` in a temp dir), connects, creates a session, builds and
@@ -368,9 +368,9 @@ multi-line JSON. Unix sockets are authenticated by filesystem permissions; TCP n
 
 The default socket is `eikasia_core::config::socket_path()`: `$EIKASIA_SOCKET`, then
 `$XDG_RUNTIME_DIR/eikasia.sock`, then the platform cache dir (`~/Library/Caches/eikasia/eikasia.sock` on macOS),
-then `$TMPDIR/eikasia-<user>.sock`. `e status --json` connects to (starting it if needed) and reports
+then `$TMPDIR/eikasia-<user>.sock`. `eka status --json` connects to (starting it if needed) and reports
 the live value as `daemon.endpoint` — a path or `tcp://<addr>` — so that command alone is enough for
-discovery. `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN` mirror `e --tcp <addr> --token <token>`.
+discovery. `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN` mirror `eka --tcp <addr> --token <token>`.
 
 ```toml
 [server]
@@ -384,8 +384,8 @@ token = "<shared secret>"
 
 `auth` must be the first request on a TCP connection. Success returns
 `{"id":0,"result":{"authenticated":true}}`; failure returns `unauthorized` and closes the connection.
-The token is `server.token` or a per-client token minted by exchanging an `e pair` code (the
-daemon stores only its SHA-256; `e pair list`, `e pair revoke <id>`). HTTP/SSE is the other
+The token is `server.token` or a per-client token minted by exchanging an `eka pair` code (the
+daemon stores only its SHA-256; `eka pair list`, `eka pair revoke <id>`). HTTP/SSE is the other
 transport; see [DESIGN.md](DESIGN.md) §19.4.
 
 ### 14.2 Message format
