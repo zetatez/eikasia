@@ -1360,7 +1360,7 @@ mod tests {
         let temp = Temp::new("poll");
         let info = temp.start("s1", "echo early; sleep 0.8; echo late").await;
         let started = Instant::now();
-        let output = temp
+        let mut output = temp
             .registry
             .write_stdin("s1", &info.id, "", Duration::from_secs(30), 64 * 1024)
             .await
@@ -1371,9 +1371,23 @@ mod tests {
             started.elapsed() >= Duration::from_millis(500),
             "poll returned too early"
         );
+        // The empty poll waits until exit or the suggested check interval,
+        // which starts at two seconds. A loaded runner can stretch `sleep 0.8`
+        // past that window, so keep polling the way the tool is meant to be
+        // used until the process exits.
+        let mut text = output.text.clone();
+        let exit_deadline = Instant::now() + Duration::from_secs(30);
+        while output.status.is_running() && Instant::now() < exit_deadline {
+            output = temp
+                .registry
+                .write_stdin("s1", &info.id, "", Duration::from_secs(30), 64 * 1024)
+                .await
+                .expect("poll");
+            text.push_str(&output.text);
+        }
         assert!(!output.status.is_running());
-        assert!(output.text.contains("early"), "{:?}", output.text);
-        assert!(output.text.contains("late"), "{:?}", output.text);
+        assert!(text.contains("early"), "{text:?}");
+        assert!(text.contains("late"), "{text:?}");
         assert!(output.next_check_secs.is_some());
     }
 
