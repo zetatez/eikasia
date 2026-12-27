@@ -1363,8 +1363,18 @@ mod tests {
             Some("deny-scratch-git".into())
         );
 
-        // `~` expansion works on the same constraint.
-        let home = std::env::var("HOME").expect("HOME");
+        // `~` expansion works on the same constraint. `HOME` is the Unix
+        // spelling; Windows names the same place `USERPROFILE`.
+        let home = std::env::var("HOME")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                std::env::var("USERPROFILE")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+            })
+            .expect("HOME or USERPROFILE")
+            .replace('\\', "/");
         let mut home_config = config.clone();
         home_config.tools.rules = vec![PermissionRule {
             id: "allow-home-git".into(),
