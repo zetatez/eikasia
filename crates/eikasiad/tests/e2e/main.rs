@@ -3204,7 +3204,7 @@ async fn start_provider(listener: TcpListener, bodies: Arc<Mutex<Vec<String>>>) 
             let events = if tool_results == 0 {
                 let arguments = json!({
                     "cmd": "echo e2e-process && sleep 30",
-                    "yield_time_ms": 200
+                    "yield_time_ms": 2000
                 })
                 .to_string();
                 let chunk = json!({
@@ -3238,7 +3238,7 @@ async fn start_provider(listener: TcpListener, bodies: Arc<Mutex<Vec<String>>>) 
                     .unwrap_or_default()
                     .to_string();
                 let arguments =
-                    json!({"session_id": session, "chars": "", "yield_time_ms": 200}).to_string();
+                    json!({"session_id": session, "chars": "", "yield_time_ms": 2000}).to_string();
                 let chunk = json!({
                     "model": "mock-tools",
                     "choices": [{
