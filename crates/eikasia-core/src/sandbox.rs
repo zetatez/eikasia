@@ -645,8 +645,7 @@ fn expand_deny_globs(workspace: &Path, patterns: &[String]) -> Vec<PathBuf> {
             .char_indices()
             .find_map(|(index, ch)| matches!(ch, '*' | '?' | '[' | ']').then_some(index));
         let Some(first_glob) = first_glob else {
-            let path = PathBuf::from(&normalized);
-            add_deny_match(&path, &mut matches);
+            add_deny_match(&absolute, &mut matches);
             continue;
         };
         let static_prefix = &normalized[..first_glob];
@@ -661,7 +660,9 @@ fn expand_deny_globs(workspace: &Path, patterns: &[String]) -> Vec<PathBuf> {
         let search_root = if root_end == 0 {
             PathBuf::from("/")
         } else {
-            PathBuf::from(&normalized[..root_end])
+            // Keep the native separators so `read_dir` yields entries that
+            // match `workspace.join(...)` on Windows too.
+            PathBuf::from(normalized[..root_end].replace('/', std::path::MAIN_SEPARATOR_STR))
         };
         if search_root == Path::new("/") {
             continue;
