@@ -1358,13 +1358,16 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, workspace.join("alias")).unwrap();
 
-        let patterns = vec![
+        let mut patterns = vec![
             "*.env".to_string(),
             "**/*.pem".to_string(),
             "private".to_string(),
-            "alias".to_string(),
             "missing.token".to_string(),
         ];
+        // The alias symlink only exists on Unix; without it the pattern would
+        // match a missing literal path and add its own synthetic mask.
+        #[cfg(unix)]
+        patterns.push("alias".to_string());
         let args = text(&bwrap_args_with_deny(
             &workspace,
             &workspace,
