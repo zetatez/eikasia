@@ -18,7 +18,7 @@ use eikasia_core::{
     InterruptPolicy, ModeSource, NameSource, Project, ProjectRole, Schedule, Session, SessionMode,
     SessionStatus, Task, TaskState, WriteIntent,
 };
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -2738,7 +2738,12 @@ impl Store {
     /// Remove and return the oldest queued prompt for a session.
     pub fn take_queued(&self, session_id: &str) -> Result<Option<QueuedPromptRow>> {
         let mut conn = self.conn();
-        let tx = conn.transaction()?;
+        // The read and the delete must be one atomic write transaction. A
+        // DEFERRED transaction reads first and then needs a lock upgrade; if
+        // another writer committed in between, SQLite returns SQLITE_BUSY
+        // immediately instead of waiting for busy_timeout, and the caller
+        // would lose the queue head as if the queue were empty.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let head = tx
             .query_row(
                 "SELECT position, text, images, origin FROM queued_prompts
