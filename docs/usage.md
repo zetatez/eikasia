@@ -5,6 +5,8 @@ log, tool execution, and approval, and each frontend (TUI, CLI, HTTP/SDK, Neovim
 client of it. Closing the terminal does not interrupt a running turn, and another machine can
 attach to the same session.
 
+Website: <https://eikasia.space/>
+
 ```sh
 e  # open the TUI (the default subcommand)
 e doctor  # environment check: config, paths, daemon state
@@ -15,12 +17,10 @@ This page is the entry-level overview; each topic has its own document:
 [Voice setup](./voice-setup.md) · [Plugins](./plugins.md) ·
 [dylib plugins](./plugin-dylib.md) · [Neovim](./nvim.md) ·
 [LSP](./lsp.md) · [Design](DESIGN.md)
-[Plugins](./plugins.md) · [dylib plugins](./plugin-dylib.md) · [Neovim](./nvim.md) ·
-[LSP](./lsp.md) · [Design](DESIGN.md)
 
 ## 1. Installation and first run
 
-**Requirements**: Rust stable 1.89+, Cargo, Linux or macOS (Windows is unsupported). `bwrap` is
+**Requirements**: Rust stable 1.90+, Cargo, Linux or macOS (Windows is unsupported). `bwrap` is
 optional and used for the command sandbox.
 
 ```sh

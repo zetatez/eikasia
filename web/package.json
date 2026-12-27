@@ -1,5 +1,6 @@
 {
   "name": "eikasia-web",
+  "homepage": "https://eikasia.space/",
   "private": true,
   "version": "0.0.0",
   "type": "module",
