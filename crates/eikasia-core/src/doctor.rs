@@ -244,7 +244,7 @@ pub fn network_source(explicit: Option<&Path>, project: Option<&Path>) -> &'stat
     if let Some(project) = project {
         if std::fs::read_to_string(project)
             .ok()
-            .and_then(|text| text.parse::<toml::Value>().ok())
+            .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
             .and_then(|doc| doc.get("tools").cloned())
             .and_then(|tools| tools.get("sandbox_network").cloned())
             .is_some()

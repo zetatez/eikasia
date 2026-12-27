@@ -103,7 +103,7 @@ struct Client {
 }
 
 enum Kind {
-    Stdio(StdioClient),
+    Stdio(Box<StdioClient>),
     Http(HttpClient),
 }
 
@@ -903,7 +903,7 @@ async fn connect(
             protocol_version: None,
         })
     } else {
-        Kind::Stdio(spawn_stdio(name, server)?)
+        Kind::Stdio(Box::new(spawn_stdio(name, server)?))
     };
     Ok(Client {
         kind,

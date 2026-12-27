@@ -295,7 +295,7 @@ impl Daemon {
         let blob = self.blobs.put(bytes).await?;
         let name = name.and_then(|raw| {
             let base = raw
-                .rsplit(|ch| ch == '/' || ch == '\\')
+                .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or_default()
                 .trim()
@@ -325,7 +325,7 @@ impl Daemon {
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(|| PathBuf::from("/"));
-        let expanded = if requested == PathBuf::from("~") {
+        let expanded = if requested == Path::new("~") {
             std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or(requested)
@@ -419,7 +419,7 @@ impl Daemon {
         push_place("Current", canonical.clone());
         if let Ok(sessions) = self.store.list_sessions() {
             for session in sessions.into_iter().take(4) {
-                push_place(&session.name, PathBuf::from(session.cwd));
+                push_place(&session.name, session.cwd);
             }
         }
         let parent = canonical

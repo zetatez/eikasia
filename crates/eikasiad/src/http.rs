@@ -496,7 +496,7 @@ async fn handle_one(
 
     if path == "/web/login" && method == "POST" {
         return web_login_route(
-            Arc::clone(&daemon),
+            Arc::clone(daemon),
             reader,
             writer,
             &body_prefix,
@@ -572,7 +572,7 @@ async fn handle_one(
             return write_json(writer, 401, &json!({ "error": "unauthorized" })).await;
         }
         return web_upload_route(
-            Arc::clone(&daemon),
+            Arc::clone(daemon),
             reader,
             writer,
             &body_prefix,

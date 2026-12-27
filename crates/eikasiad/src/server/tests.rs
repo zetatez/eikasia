@@ -3160,7 +3160,7 @@ async fn static_context_cache_hits_on_repeat_and_rebuilds_on_config_rev() {
 
     let reloaded = StaticContext::load_in_project_with_cache(&cache, &config, &dir, None).await;
     assert!(
-        reloaded.has_memory_snapshot() == false,
+        !reloaded.has_memory_snapshot(),
         "fixture sanity: a plain load carries no memory snapshot"
     );
     assert_eq!(

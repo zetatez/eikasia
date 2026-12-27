@@ -3207,7 +3207,6 @@ mod tests {
                 .find(|span| span.content.as_ref() == "#2e3440")
                 .expect("hex span")
                 .style
-                .clone()
         });
         assert_eq!(ansi256.bg, Some(Color::Indexed(59)));
         assert_eq!(ansi256.fg, Some(Color::Indexed(231)));
@@ -3220,7 +3219,6 @@ mod tests {
                 .find(|span| span.content.as_ref() == "#2e3440")
                 .expect("hex span")
                 .style
-                .clone()
         });
         assert_eq!(ansi16.bg, Some(Color::Indexed(8)));
         assert_eq!(ansi16.fg, Some(Color::Indexed(15)));

@@ -3,14 +3,14 @@
 # formatter_defaults = true
 
 # --- Remote: listeners off until set; plaintext needs token + SSH/TLS; uncomment tcp/http/token together ---
-[server]
-tcp = "0.0.0.0:7821"
-http = "127.0.0.1:7820"
-token = "AAaa00__"
+# [server]
+# tcp = "0.0.0.0:7821"
+# http = "127.0.0.1:7820"
+# token = "AAaa00__"
 # Browser owner client: separate password (not token), requires http; web_dir is absolute, ~, or relative to this file.
 # web_password = "{env:EIKASIA_WEB_PASSWORD}"
-web_password = "AAaa00__"
-web_dir = "~/.local/share/eikasia/web"
+# web_password = "AAaa00__"
+# web_dir = "~/.local/share/eikasia/web"
 
 # --- Providers: table key is the model prefix; exactly one sets default = true ---
 

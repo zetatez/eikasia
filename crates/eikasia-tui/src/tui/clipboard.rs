@@ -266,7 +266,7 @@ mod tests {
             Path::new("/tmp"),
         );
         assert_eq!(
-            out.map(|(bytes, source)| (bytes, source)),
+            out,
             Some((b"\x89PNG\r\n\x1a\nX".to_vec(), MacClipboardSource::Pngpaste))
         );
         assert_eq!(calls, vec!["pngpaste"]);
@@ -299,7 +299,7 @@ mod tests {
             &dir,
         );
         assert_eq!(
-            out.map(|(bytes, source)| (bytes, source)),
+            out,
             Some((b"\x89PNG\r\n\x1a\nY".to_vec(), MacClipboardSource::Png))
         );
         assert_eq!(calls[0], "pngpaste -");

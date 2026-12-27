@@ -1416,7 +1416,7 @@ pub fn summarize(tool: &str, args: &Value) -> String {
                 )
             } else {
                 let id = optional_string(args, "task_id").unwrap_or_default();
-                format!("task_report {}", truncate(&id, 12))
+                format!("task_report {}", truncate(id, 12))
             }
         }
         "update_task" => {
@@ -1481,7 +1481,7 @@ pub fn summarize(tool: &str, args: &Value) -> String {
             let action = optional_string(args, "action").unwrap_or("get");
             match (action, optional_string(args, "status")) {
                 ("update", Some(status)) if !status.is_empty() => {
-                    format!("goals status={}", truncate(&status, 40))
+                    format!("goals status={}", truncate(status, 40))
                 }
                 ("create", _) | ("update", _) => format!(
                     "goals {action}: {}",

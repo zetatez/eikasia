@@ -74,9 +74,8 @@ pub(super) struct TurnLedgerCache {
     ledger: Ledger,
 }
 
-/// How many times a turn ledger had to read the whole event log. Now a
-/// per-daemon counter on `Daemon::turn_ledger_full_reads`.
-
+// How many times a turn ledger had to read the whole event log. Now a
+// per-daemon counter on `Daemon::turn_ledger_full_reads`.
 impl Daemon {
     #[cfg(test)]
     pub(super) fn turn_ledger_full_reads(&self) -> usize {
