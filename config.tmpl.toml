@@ -475,7 +475,7 @@ enabled = true
 # [[formatter]]
 # extensions = ["md"]
 
-# --- Theme: presets (light-*/dark-* e.g. eikasia, ayu, github, solarized); inherit keeps terminal background/accents ---
+# --- Theme: presets (light-*/dark-* e.g. eikasia, ayu, github, solarized, rose-pine, nord, flexoki, oled); inherit keeps terminal background/accents ---
 [theme]
 preset = "inherit"
 

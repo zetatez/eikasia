@@ -791,7 +791,7 @@ fn picker_frame_is_inset_opaque_and_keeps_all_four_borders() {
     let top: String = (rect.left()..rect.right())
         .map(|x| buffer[(x, rect.top())].symbol())
         .collect();
-    assert!(top.contains("colorschemes — live preview (29)"), "{top}");
+    assert!(top.contains("colorschemes — live preview (35)"), "{top}");
     let bottom: String = (rect.left()..rect.right())
         .map(|x| buffer[(x, rect.bottom() - 1)].symbol())
         .collect();

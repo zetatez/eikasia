@@ -489,10 +489,17 @@ PaperColor uses the [default light palette](https://github.com/NLKNguyen/paperco
 [Vesper](https://github.com/raunofreiberg/vesper) uses a neutral black background with warm peach
 and mint accents. [Zenwritten Dark](https://github.com/mcchrish/zenbones.nvim) keeps syntax
 monochrome and reserves red/green for errors and diffs.
+[Rosé Pine](https://rosepinetheme.com) ships its Dawn light and Main dark palettes,
+[Nord](https://www.nordtheme.com) uses nord0/nord1 surfaces with frost and aurora accents, and
+[Flexoki](https://stephango.com/flexoki) ships its ink/paper light and dark pairs.
+`dark-oled` is a pure-black (`#000000`) page with a quiet `#141414` panel for OLED displays,
+where unlit black pixels keep the screen dark.
+`light-oled` is its pure-white (`#ffffff`) mirror with a quiet `#f0f0f0` panel and
+high-contrast inks for bright rooms.
 Every built-in preset is tuned for readability on its own page: all seven text slots
 (`normal`, `comment`, `string`, `function`, `error`, `diff_add`, `diff_delete`) clear 4.5:1
-contrast against `background`, and body text (`normal`) clears 7:1. A preset's `panel` is a
-visible step away from the page, and every `light-*` preset has a light page while every `dark-*`
+contrast against both `background` and `panel`, and body text (`normal`) clears 7:1 on both.
+A preset's `panel` is a visible but quiet step away from the page, and every `light-*` preset has a light page while every `dark-*`
 preset has a dark one. The two Ocean presets are the other way round: the light page is sea foam
 with deep-water ink, the dark page is deep water with foam-bright ink, so the pair reads as the
 same swell under sun and at night.

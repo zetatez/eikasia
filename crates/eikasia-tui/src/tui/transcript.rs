@@ -1924,7 +1924,7 @@ impl Transcript {
 }
 
 const TEXT: Color = Color::Rgb(220, 223, 228);
-const MUTED: Color = Color::Rgb(110, 116, 129);
+const MUTED: Color = Color::Rgb(138, 138, 138);
 /// Transparent palettes have no accent hue; follow the terminal foreground.
 const ACCENT: Color = Color::Reset;
 const SUCCESS: Color = Color::Rgb(126, 199, 149);
@@ -4754,21 +4754,23 @@ fn push_diff(out: &mut Transcript, path: &str, diff: &str, width: usize, theme: 
     let add = theme::paint_color(theme.diff_add.unwrap_or(SUCCESS), theme::depth());
     let delete = theme::paint_color(theme.diff_delete.unwrap_or(DANGER), theme::depth());
     for line in diff.lines() {
-        let color = if line.starts_with('+') && !line.starts_with("+++") {
-            add
+        let (color, bold) = if line.starts_with('+') && !line.starts_with("+++") {
+            (add, true)
         } else if line.starts_with('-') && !line.starts_with("---") {
-            delete
+            (delete, true)
         } else if line.starts_with("@@") {
-            accent(theme)
+            (accent(theme), false)
         } else {
-            comment(theme)
+            (comment(theme), false)
+        };
+        let style = if bold {
+            Style::default().fg(color).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(color)
         };
         for segment in wrap_text(line, width.saturating_sub(BODY_INDENT.len()).max(1)) {
             out.push(
-                Line::from(vec![
-                    Span::raw(BODY_INDENT),
-                    Span::styled(segment, Style::default().fg(color)),
-                ]),
+                Line::from(vec![Span::raw(BODY_INDENT), Span::styled(segment, style)]),
                 Some(fold),
             );
         }

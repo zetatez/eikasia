@@ -152,7 +152,7 @@ pub(super) fn highlight_diff(
         let mut spans = Vec::new();
         spans.push(Span::styled(
             marker.to_string(),
-            Style::default().fg(marker_fg),
+            Style::default().fg(marker_fg).add_modifier(Modifier::BOLD),
         ));
         // In plain mode the syntax colours would be invisible anyway; keep the
         // body ink so the marker stays the only difference.
@@ -758,7 +758,12 @@ fn side_spans(
             theme.slot_color(Slot::TextMuted, theme::depth())
         }),
     ));
-    spans.push(Span::styled(marker, Style::default().fg(changed_color)));
+    spans.push(Span::styled(
+        marker,
+        Style::default()
+            .fg(changed_color)
+            .add_modifier(Modifier::BOLD),
+    ));
     spans.push(Span::styled(" ", Style::default()));
 
     let expanded = text.replace('\t', "    ");
@@ -1005,9 +1010,18 @@ mod tests {
             .spans
             .iter()
             .filter(|span| span.content.as_ref() == "-" || span.content.as_ref() == "+")
-            .map(|span| span.style.fg)
+            .map(|span| {
+                (
+                    span.style.fg,
+                    span.style.add_modifier.contains(Modifier::BOLD),
+                )
+            })
             .collect();
-        assert_eq!(markers, vec![Some(delete_fg), Some(add_fg)]);
+        assert_eq!(
+            markers,
+            vec![(Some(delete_fg), true), (Some(add_fg), true)],
+            "the -/+ markers keep the diff ink and are bold"
+        );
         // Syntax highlighting splits the code into several spans; every
         // non-empty content span on a changed row is painted with one of the
         // two diff inks.
@@ -1064,12 +1078,17 @@ mod tests {
             rows[4].spans[0].style.fg,
             Some(theme::Slot::DiffDeleteFg.fallback())
         );
+        assert!(
+            rows[4].spans[0].style.add_modifier.contains(Modifier::BOLD),
+            "the unified diff marker is bold"
+        );
         assert_eq!(rows[5].spans[0].content.as_ref(), "+");
         assert_eq!(rows[5].spans[0].style.bg, None);
         assert_eq!(
             rows[5].spans[0].style.fg,
             Some(theme::Slot::DiffAddFg.fallback())
         );
+        assert!(rows[5].spans[0].style.add_modifier.contains(Modifier::BOLD));
         // The marker is decoration; the code itself still reads as a diff.
         assert_eq!(text(&rows[4]), "-let old = 1;");
         assert_eq!(text(&rows[5]), "+let new = 2;");
@@ -1137,8 +1156,8 @@ mod tests {
             ),
             (
                 "light-eikasia",
-                Color::Rgb(0x49, 0x7f, 0x43),
-                Color::Rgb(0xe2, 0x1b, 0x25),
+                Color::Rgb(0x43, 0x75, 0x3e),
+                Color::Rgb(0xcf, 0x19, 0x22),
             ),
         ] {
             let theme = Theme::from_config(&eikasia_core::ThemeConfig {

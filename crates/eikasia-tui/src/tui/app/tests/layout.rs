@@ -2471,8 +2471,8 @@ fn composer_box_is_visible_under_light_and_dark_presets() {
         (
             "light-eikasia",
             Color::Rgb(252, 253, 253),
-            Color::Rgb(63, 125, 246),
-            Color::Rgb(163, 163, 163),
+            Color::Rgb(50, 115, 245),
+            Color::Rgb(157, 157, 157),
         ),
         (
             "dark-github",
@@ -2625,7 +2625,7 @@ fn single_pane_frame_is_visible_in_the_inherit_theme() {
 #[test]
 fn pane_separator_follows_the_preset_accent() {
     for (preset, accent) in [
-        ("light-eikasia", Color::Rgb(30, 102, 245)),
+        ("light-eikasia", Color::Rgb(14, 91, 244)),
         ("dark-github", Color::Rgb(210, 168, 255)),
     ] {
         let mut app = app_with_panes(&["a", "b"]);
