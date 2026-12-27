@@ -12,6 +12,8 @@ export interface ThemeSlots {
   diff_delete?: string | null;
   panel?: string | null;
   stripe?: string | null;
+  /** Quiet hairline tone; absent from older daemons, which only send ten slots. */
+  border?: string | null;
 }
 
 export interface ThemePalette {

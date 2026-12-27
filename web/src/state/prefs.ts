@@ -2,12 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 
 export type ThemePreference = "system" | "light" | "dark";
 
+export type EditorFlavour = "vim" | "plain";
+
 export interface Prefs {
   theme: ThemePreference;
   colorscheme: string | null;
   fontSize: number;
   defaultLayout: string | null;
   math: boolean;
+  editor: EditorFlavour;
 }
 
 const STORAGE_KEY = "eikasia.web.prefs.v1";
@@ -16,7 +19,7 @@ function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true };
+      return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true, editor: "vim" };
     }
     const parsed = JSON.parse(raw) as Partial<Prefs>;
     const theme =
@@ -33,9 +36,10 @@ function loadPrefs(): Prefs {
       fontSize,
       defaultLayout: typeof parsed.defaultLayout === "string" ? parsed.defaultLayout : null,
       math: typeof parsed.math === "boolean" ? parsed.math : true,
+      editor: parsed.editor === "plain" ? "plain" : "vim",
     };
   } catch {
-    return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true };
+    return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true, editor: "vim" };
   }
 }
 
@@ -72,6 +76,10 @@ export function usePrefs() {
     (math: boolean) => save({ ...prefs, math }),
     [prefs, save],
   );
+  const setEditor = useCallback(
+    (editor: EditorFlavour) => save({ ...prefs, editor }),
+    [prefs, save],
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -98,5 +106,5 @@ export function usePrefs() {
     return () => media.removeEventListener("change", apply);
   }, [prefs.theme, prefs.fontSize]);
 
-  return { prefs, setTheme, setColorscheme, setFontSize, setDefaultLayout, setMath };
+  return { prefs, setTheme, setColorscheme, setFontSize, setDefaultLayout, setMath, setEditor };
 }

@@ -13,9 +13,12 @@ interface Schedule {
   created_at: number;
 }
 
-export function SchedulesPanel() {
+export function SchedulesPanel({ context = {} }: { context?: Record<string, unknown> }) {
   const { state, rpc, closePanel, toast, notifyError } = useRuntime();
-  const active = useActiveSession();
+  const focused = useActiveSession();
+  const scopedId = typeof context.sessionId === "string" ? context.sessionId : focused.sessionId;
+  const scopedSession = state.sessions.find((item) => item.id === scopedId) ?? focused.session;
+  const active = { sessionId: scopedId, session: scopedSession };
   const [all, setAll] = useState(false);
   const [kind, setKind] = useState<"loop" | "once">("loop");
   const [prompt, setPrompt] = useState("");

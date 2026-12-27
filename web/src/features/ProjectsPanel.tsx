@@ -157,7 +157,18 @@ export function ProjectsPanel() {
                   <button type="button" className="ghost small-button" disabled={busy !== null} onClick={() => void showInbox(project.id)}>
                     {expanded ? "Hide inbox" : "Inbox"}
                   </button>
-                  <button type="button" className="ghost small-button" onClick={() => openPanel("tasks", { projectId: project.id })}>
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    onClick={() => {
+                      const inProject = state.sessions.find((session) => session.project_id === project.id);
+                      if (inProject) {
+                        openPanel("picker", { mode: "tasks", sessionId: inProject.id });
+                      } else {
+                        openPanel("tasks", { projectId: project.id });
+                      }
+                    }}
+                  >
                     Tasks
                   </button>
                   <button type="button" className="ghost small-button" disabled={busy !== null} onClick={() => void remove(project.id, project.name)}>

@@ -247,6 +247,20 @@
   flex-direction: column;
   gap: 2px;
 }
+.picker-simple-row { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }
+.picker-row.selected { border-color: var(--accent); background: var(--accent-bg); }
+.picker-row-mark { flex: none; color: var(--accent-strong); font-weight: 600; }
+.picker-header,
+.picker-header:disabled {
+  cursor: default;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent-strong);
+  font-weight: 600;
+  opacity: 1;
+}
+.picker-header:hover { background: transparent; border-color: transparent; }
+.picker-hint, .picker-empty { margin: 0; }
 .picker-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-row-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker-preview {

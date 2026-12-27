@@ -259,7 +259,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
 const TRANSCRIPT_WINDOW = 320;
 
 export function Transcript({ sessionId }: { sessionId: string }) {
-  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript } = useRuntime();
+  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, openPanel } = useRuntime();
   const transcript = state.transcripts[sessionId];
   const filter = state.ui.search.trim().toLowerCase();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -579,7 +579,26 @@ export function Transcript({ sessionId }: { sessionId: string }) {
                     </span>
                   </div>
                 ) : null}
-                <div className="event-body">{content}</div>
+                <div className="event-body">
+                  {content}
+                  {event.kind === "user_message" && p.origin !== "relay" ? (
+                    <button
+                      type="button"
+                      className="ghost small-button message-actions"
+                      title="Message actions: revert, rewind, fork or copy here"
+                      aria-label={`Message actions for #${event.seq}`}
+                      onClick={() =>
+                        openPanel("picker", {
+                          mode: "message-actions",
+                          sessionId,
+                          seq: event.seq,
+                        })
+                      }
+                    >
+                      ⋯
+                    </button>
+                  ) : null}
+                </div>
               </div>
             );
           })}

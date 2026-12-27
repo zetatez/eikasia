@@ -52,12 +52,23 @@ export interface SubagentState {
   name: string;
   callId?: string;
   parentTurnId?: string;
-  status: "running" | "completed";
+  status: "running" | "completed" | "failed";
   ok?: boolean;
   startedAt: number;
   completedAt?: number;
   result?: string;
   error?: string;
+  events?: Array<Record<string, any>>;
+  reasoning?: string;
+  text?: string;
+}
+
+export interface ProjectCounts {
+  project_id: string;
+  sessions: number;
+  running: number;
+  queued: number;
+  attention: number;
 }
 
 export interface TranscriptState {
@@ -121,6 +132,10 @@ export interface UiState {
   search: string;
   pluginPanel: PluginPanelState | null;
   historyJump: HistoryJump | null;
+  /** Sequence for rewind-scope, set while a picker sub-mode is open. */
+  pendingRewind?: number | null;
+  /** Sequence for revert-confirm/message-actions, set on picker open. */
+  pendingMessageSeq?: number | null;
 }
 
 export interface AppState {
@@ -130,6 +145,7 @@ export interface AppState {
   connection: ConnectionState;
   sessions: Session[];
   projects: ProjectRow[];
+  projectCounts: ProjectCounts[];
   includeArchived: boolean;
   workspaces: Record<string, WorkspaceState>;
   activeCwd: string;
@@ -175,6 +191,7 @@ export function initialAppState(): AppState {
     connection: "closed",
     sessions: [],
     projects: [],
+    projectCounts: [],
     includeArchived: false,
     workspaces: {},
     activeCwd: "",
@@ -197,6 +214,8 @@ export function initialAppState(): AppState {
       search: "",
       pluginPanel: null,
       historyJump: null,
+      pendingRewind: null,
+      pendingMessageSeq: null,
     },
     processes: { version: 0, streams: {} },
     composerSignal: null,
@@ -303,7 +322,7 @@ export type Action =
   | { type: "config/set"; config: WebConfig }
   | { type: "connection/set"; connection: ConnectionState }
   | { type: "eventStream/opened" }
-  | { type: "sessions/set"; sessions: Session[]; projects: ProjectRow[] }
+  | { type: "sessions/set"; sessions: Session[]; projects: ProjectRow[]; counts?: ProjectCounts[] }
   | { type: "sessions/archived"; include: boolean }
   | { type: "session/upsert"; session: Session }
   | { type: "session/remove"; sessionId: string }
@@ -528,6 +547,7 @@ export function reducer(state: AppState, action: Action): AppState {
         ...state,
         sessions,
         projects: action.projects,
+        projectCounts: action.counts ?? state.projectCounts,
         transcripts: { ...state.transcripts, ...transcriptUpdates },
       };
     }
@@ -922,7 +942,7 @@ export function reducer(state: AppState, action: Action): AppState {
               name: action.name || existing?.name || action.agentId,
               callId: action.callId ?? existing?.callId,
               parentTurnId: existing?.parentTurnId,
-              status: "completed",
+              status: action.ok ? "completed" : "failed",
               ok: action.ok,
               startedAt: existing?.startedAt ?? Date.now(),
               completedAt: Date.now(),

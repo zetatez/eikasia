@@ -369,7 +369,7 @@ export function SessionRail() {
                               <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("rename", { sessionId: session.id }); }}>
                                 Rename…
                               </button>
-                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("fork", { sessionId: session.id }); }}>
+                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("picker", { mode: "fork", sessionId: session.id }); }}>
                                 Fork…
                               </button>
                               <button type="button" role="menuitem" disabled={busy !== null} onClick={(event) => { closeDetails(event.currentTarget); void exportSession(session); }}>

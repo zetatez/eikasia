@@ -95,6 +95,7 @@ export function useCommandRunner() {
     prefs,
     setTheme,
     setFontSize,
+    setEditor,
     rpc,
     notifyError,
     toast,
@@ -249,25 +250,9 @@ export function useCommandRunner() {
             openPanel("approvals", { sessionId: sessionId ?? undefined });
             return;
           case "project": {
-            if (!session) {
-              setStatus("attach a session first");
-              return;
-            }
-            if (!session.project_id) {
-              setStatus("this session belongs to no project");
-              return;
-            }
-            const project = state.projects.find((item) => item.id === session.project_id);
-            let coordinator = project?.coordinator_id ?? null;
-            if (!coordinator) {
-              const result = await rpc<{ session: Session }>("project.coordinator", {
-                project_id: session.project_id,
-              });
-              dispatch({ type: "session/upsert", session: result.session });
-              coordinator = result.session.id;
-            }
-            setStatus("opening new pane…");
-            await openSession(coordinator, { focus: true });
+            // Unified picker: search a project and open its coordinator,
+            // matching the coordinator picker the TUI has for /project.
+            openPanel("picker", { mode: "coordinators", sessionId: sessionId ?? undefined });
             return;
           }
           case "abort":
@@ -433,7 +418,7 @@ export function useCommandRunner() {
           }
           case "model": {
             if (!arg) {
-              openPanel("models", { sessionId: sessionId ?? undefined });
+              openPanel("picker", { mode: "models", sessionId: sessionId ?? undefined });
               return;
             }
             if (/^global(?:\s|$)/.test(arg)) {
@@ -460,7 +445,7 @@ export function useCommandRunner() {
           }
           case "model-plan": {
             if (!arg) {
-              openPanel("models", { sessionId: sessionId ?? undefined, target: "plan" });
+              openPanel("picker", { mode: "plan-models", sessionId: sessionId ?? undefined });
               return;
             }
             if (!sessionId) {
@@ -479,7 +464,7 @@ export function useCommandRunner() {
           }
           case "agents": {
             if (!arg) {
-              openPanel("agents", { sessionId: sessionId ?? undefined });
+              openPanel("picker", { mode: "agents", sessionId: sessionId ?? undefined });
               return;
             }
             if (!sessionId) {
@@ -724,6 +709,7 @@ export function useCommandRunner() {
               setError(`usage: /editor [vim|plain] (got ${JSON.stringify(arg)})`);
               return;
             }
+            setEditor(arg === "plain" ? "plain" : "vim");
             setStatus(
               arg === "plain"
                 ? "editor: plain — Enter sends, Shift/Alt-Enter adds a line"
@@ -1284,7 +1270,6 @@ export function useCommandRunner() {
             return;
           }
           case "reset":
-          case "new":
             return;
           case "help": {
             if (arg) openPanel("help", { query: arg });
@@ -1480,6 +1465,7 @@ export function useCommandRunner() {
       rpc,
       sendPrompt,
       setError,
+      setEditor,
       setFontSize,
       setLayout,
       setMath,

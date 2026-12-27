@@ -1,0 +1,210 @@
+import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { Session } from "../../../clients/ts/src/index.ts";
+import { Workbench } from "../Workbench";
+import { useCommandRunner } from "../commandRunner";
+import { Composer } from "../composer/Composer";
+import { ProjectsPanel } from "../features/ProjectsPanel";
+import { SessionRail } from "../panes/SessionRail";
+import { initialAppState } from "../state/store";
+import { Transcript } from "../transcript/Transcript";
+import { RuntimeTestProvider, makeRuntime } from "./helpers";
+
+function session(overrides: Partial<Session> = {}): Session {
+  return {
+    id: "s1",
+    name: "Thread",
+    cwd: "/repo",
+    status: "idle",
+    model: "test-model",
+    plan_model: null,
+    parent_id: null,
+    forked_from_seq: null,
+    worktree: null,
+    origin: "user",
+    mode: "build",
+    interrupt: "always",
+    agent: null,
+    archived: false,
+    project_id: "p1",
+    role: "worker",
+    name_source: "manual",
+    auto_name_turns: 0,
+    created_at: 1,
+    updated_at: 1,
+    ...overrides,
+  } as Session;
+}
+
+function stateWithSession(overrides: Partial<ReturnType<typeof initialAppState>> = {}) {
+  const base = initialAppState();
+  const row = session();
+  return {
+    ...base,
+    sessions: [row],
+    workspaces: {
+      "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+    },
+    activeCwd: "/repo",
+    ...overrides,
+  };
+}
+
+function runner(openPanel = vi.fn(), overrides: Parameters<typeof makeRuntime>[0] = {}) {
+  const runtime = makeRuntime({ state: stateWithSession(), openPanel, ...overrides });
+  const { result, unmount } = renderHook(() => useCommandRunner(), {
+    wrapper: ({ children }) => (
+      <RuntimeTestProvider runtime={runtime}>{children}</RuntimeTestProvider>
+    ),
+  });
+  return { result, unmount, openPanel, runtime };
+}
+
+describe("slash commands open the unified picker", () => {
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ["/model", { mode: "models", sessionId: "s1" }],
+    ["/model-plan", { mode: "plan-models", sessionId: "s1" }],
+    ["/agents", { mode: "agents", sessionId: "s1" }],
+    ["/project", { mode: "coordinators", sessionId: "s1" }],
+    ["/editor", { mode: "editor" }],
+    ["/effort", { mode: "effort", sessionId: "s1" }],
+    ["/interrupt", { mode: "interrupt", sessionId: "s1" }],
+    ["/subagents limit", { mode: "subagents", sessionId: "s1" }],
+    ["/fork", { mode: "fork", sessionId: "s1" }],
+    ["/skills", { mode: "data", kind: "skills", sessionId: "s1" }],
+    ["/plugins pick demo board", { mode: "plugin", plugin: "demo", id: "board", title: "board", query: "" }],
+  ];
+  for (const [text, context] of cases) {
+    it(`${text} dispatches ui/panel picker with ${JSON.stringify(context)}`, async () => {
+      const openPanel = vi.fn();
+      const { result, unmount } = runner(openPanel);
+      await result.current.runSlash(text);
+      expect(openPanel).toHaveBeenCalledWith("picker", context);
+      unmount();
+    });
+  }
+
+  it("/editor vim updates the local editor preference", async () => {
+    const setEditor = vi.fn();
+    const { result, unmount } = runner(vi.fn(), { setEditor });
+    await result.current.runSlash("/editor vim");
+    expect(setEditor).toHaveBeenCalledWith("vim");
+    unmount();
+  });
+});
+
+describe("entry points open the unified picker", () => {
+  it("Workbench Ctrl+/ opens the models picker", () => {
+    const openPanel = vi.fn();
+    const runtime = makeRuntime({ state: stateWithSession(), openPanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Workbench />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+    expect(openPanel).toHaveBeenCalledWith("picker", { mode: "models", sessionId: "s1" });
+  });
+
+  it("Composer chips open models, plan-models, agents and interrupt pickers", () => {
+    const openPanel = vi.fn();
+    const runtime = makeRuntime({ state: stateWithSession(), openPanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer session={session()} />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByTitle("Choose model for Plan-mode turns"));
+    fireEvent.click(screen.getByTitle("Choose agent"));
+    fireEvent.click(screen.getByTitle("Interrupt policy"));
+    fireEvent.click(screen.getByTitle("Choose model"));
+    expect(openPanel.mock.calls).toEqual([
+      ["picker", { mode: "plan-models", sessionId: "s1" }],
+      ["picker", { mode: "agents", sessionId: "s1" }],
+      ["picker", { mode: "interrupt", sessionId: "s1" }],
+      ["picker", { mode: "models", sessionId: "s1" }],
+    ]);
+  });
+
+  it("SessionRail fork menu opens the fork picker", () => {
+    const openPanel = vi.fn();
+    const runtime = makeRuntime({ state: stateWithSession(), openPanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    const details = document.querySelector<HTMLDetailsElement>("details.row-menu");
+    expect(details).not.toBeNull();
+    details!.setAttribute("open", "");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Fork…" }));
+    expect(openPanel).toHaveBeenCalledWith("picker", { mode: "fork", sessionId: "s1" });
+  });
+
+  it("ProjectsPanel Tasks opens the tasks picker for a session in the project", async () => {
+    const openPanel = vi.fn();
+    const rpc = vi.fn(async (method: string) => {
+      if (method === "project.list") {
+        return {
+          projects: [{ id: "p1", kind: "git", name: "Repo", root: "/repo", coordinator_id: "c1" }],
+          counts: [],
+        };
+      }
+      return {};
+    });
+    const runtime = makeRuntime({ state: stateWithSession(), openPanel, rpc: rpc as never });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <ProjectsPanel />
+      </RuntimeTestProvider>,
+    );
+    const button = await screen.findByRole("button", { name: "Tasks" });
+    fireEvent.click(button);
+    expect(openPanel).toHaveBeenCalledWith("picker", { mode: "tasks", sessionId: "s1" });
+  });
+});
+
+describe("Transcript message actions", () => {
+  it("opens message-actions for a user message with its seq", () => {
+    const openPanel = vi.fn();
+    const base = initialAppState();
+    const row = session();
+    const state = {
+      ...base,
+      sessions: [row],
+      transcripts: {
+        s1: {
+          session: row,
+          events: [
+            { seq: 7, ts: 1, kind: "user_message", payload: { text: "please fix it" } },
+          ],
+          hasMore: false,
+          queued: [],
+          goal: null,
+          loaded: true,
+          loading: false,
+          streaming: { turnId: null, text: "", reasoning: "" },
+          toolStatus: {},
+          pendingApprovals: [],
+          pendingInputs: [],
+          btw: null,
+          memorySuggestion: null,
+          subagents: {},
+        },
+      },
+    };
+    const runtime = makeRuntime({ state: state as never, openPanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    const button = screen.getByRole("button", { name: "Message actions for #7" });
+    fireEvent.click(button);
+    expect(openPanel).toHaveBeenCalledWith("picker", {
+      mode: "message-actions",
+      sessionId: "s1",
+      seq: 7,
+    });
+  });
+});

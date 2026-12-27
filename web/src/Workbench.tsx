@@ -124,7 +124,7 @@ export function Workbench() {
         }
         if (lower === "/") {
           event.preventDefault();
-          openPanel("models", { sessionId: activeRef.current?.id });
+          openPanel("picker", { mode: "models", sessionId: activeRef.current?.id });
           return;
         }
         if (lower === ".") {

@@ -51,4 +51,8 @@ export function applyColorscheme(
   set("--error", slots.error);
   if (slots.function) set("--accent", slots.function);
   if (slots.panel) set("--border-strong", slots.panel);
+  // `--border` is the quiet tone: the palette's border slot when one is set,
+  // otherwise its panel (border-strong also comes from panel).
+  const border = slots.border ?? slots.panel;
+  if (border) set("--border", border);
 }

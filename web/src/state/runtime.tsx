@@ -45,6 +45,7 @@ import {
   renderUiNodeText,
   type Action,
   type AppState,
+  type ProjectCounts,
   type ProjectRow,
   type Toast,
   type WorkspaceState,
@@ -54,6 +55,7 @@ import { WorkspaceSaver } from "./workspace";
 export interface SessionListPayload {
   sessions: Session[];
   projects: ProjectRow[];
+  counts?: ProjectCounts[];
 }
 
 export interface PluginUiActionResult {
@@ -86,6 +88,7 @@ export interface RuntimeValue {
   setFontSize: ReturnType<typeof usePrefs>["setFontSize"];
   setDefaultLayout: ReturnType<typeof usePrefs>["setDefaultLayout"];
   setMath: ReturnType<typeof usePrefs>["setMath"];
+  setEditor: ReturnType<typeof usePrefs>["setEditor"];
   rpc: <T>(method: string, params?: unknown) => Promise<T>;
   call: <T>(method: string, params?: unknown, prefix?: string) => Promise<T | null>;
   notifyError: (error: unknown, prefix?: string) => void;
@@ -285,8 +288,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (!result) return null;
     const sessions = result.sessions ?? [];
     const projects = result.projects ?? [];
-    dispatch({ type: "sessions/set", sessions, projects });
-    return { sessions, projects };
+    const counts = result.counts ?? [];
+    dispatch({ type: "sessions/set", sessions, projects, counts });
+    return { sessions, projects, counts };
   }, [call]);
 
   const refreshSessions = useCallback(async () => refreshSessionsInternal(), [refreshSessionsInternal]);
@@ -1279,6 +1283,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setFontSize: prefsApi.setFontSize,
       setDefaultLayout: prefsApi.setDefaultLayout,
       setMath: prefsApi.setMath,
+      setEditor: prefsApi.setEditor,
       rpc,
       call,
       notifyError,
@@ -1321,6 +1326,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       prefsApi.setFontSize,
       prefsApi.setDefaultLayout,
       prefsApi.setMath,
+      prefsApi.setEditor,
       rpc,
       call,
       notifyError,

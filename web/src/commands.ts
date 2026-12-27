@@ -297,7 +297,7 @@ export function commandLabel(command: Pick<CommandDef, "name" | "args">, prefix 
   return command.args ? `${prefix}${command.name} ${command.args}` : `${prefix}${command.name}`;
 }
 
-const COMMAND_HEADER_MARK = "\u0001";
+export const COMMAND_HEADER_MARK = "\u0001";
 export const isCommandHeader = (value: string): boolean => value.startsWith(COMMAND_HEADER_MARK);
 
 export type CommandCategory =

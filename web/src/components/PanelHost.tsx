@@ -91,7 +91,7 @@ export function PanelHost() {
     case "settings":
       return <SettingsPanel />;
     case "help":
-      return <HelpPanel />;
+      return <HelpPanel context={context} />;
     case "rename":
       return <RenamePanel context={context} />;
     case "fork":

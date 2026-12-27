@@ -793,7 +793,7 @@ export function Composer({ session }: { session: Session }) {
             type="button"
             className="composer-chip mono"
             title="Choose model"
-            onClick={() => openPanel("models", { sessionId })}
+            onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
             {session.model || "default model"}
           </button>
@@ -801,7 +801,7 @@ export function Composer({ session }: { session: Session }) {
             type="button"
             className="composer-chip"
             title="Choose model for Plan-mode turns"
-            onClick={() => openPanel("models", { sessionId, target: "plan" })}
+            onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
           >
             plan: {session.plan_model || "default"}
           </button>
@@ -809,7 +809,7 @@ export function Composer({ session }: { session: Session }) {
             type="button"
             className="composer-chip"
             title="Choose agent"
-            onClick={() => openPanel("agents", { sessionId })}
+            onClick={() => openPanel("picker", { mode: "agents", sessionId })}
           >
             {session.agent || "default agent"}
           </button>
@@ -817,7 +817,7 @@ export function Composer({ session }: { session: Session }) {
             type="button"
             className="composer-chip"
             title="Interrupt policy"
-            onClick={() => openPanel("interrupt", { sessionId })}
+            onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
           >
             interrupt: {session.interrupt || "always"}
           </button>
