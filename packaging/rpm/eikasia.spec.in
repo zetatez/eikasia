@@ -39,7 +39,9 @@ install -Dpm0755 eikasiad %{buildroot}%{_bindir}/eikasiad
 if [ -d share/eikasia/web ]; then
   install -d %{buildroot}%{_datadir}/eikasia/web
   cp -R share/eikasia/web/. %{buildroot}%{_datadir}/eikasia/web/
-  printf '%%{_datadir}/eikasia/web\n' > web-files.list
+  # Two levels of escaping: rpm turns `%%` into `%`, then printf needs its
+  # own `%%` to emit a literal `%{_datadir}` for the %files list.
+  printf '%%%%{_datadir}/eikasia/web\n' > web-files.list
 fi
 %files -f web-files.list
 %{_bindir}/eka
