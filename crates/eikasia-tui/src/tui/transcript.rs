@@ -2060,7 +2060,10 @@ fn push_bubble(
         return;
     }
 
-    let mut content_width = content.iter().map(Line::width).max().unwrap_or(0);
+    // Measure with the glyph table, not `Line::width`: a CJK or emoji rune
+    // counts as two cells here while `Line::width` can disagree (and ignores
+    // the parser's ambiguous-width setting), which clipped the right border.
+    let mut content_width = content.iter().map(glyphs::line_width).max().unwrap_or(0);
     for placement in &placements {
         let column = usize::from(placement.column);
         let cols = usize::from(placement.image.cols);
@@ -2068,7 +2071,12 @@ fn push_bubble(
         // that width; otherwise shrinking to the text would right-align it.
         content_width = content_width.max(column + cols).max(2 * column + cols);
     }
-    let content_width = content_width.max(1);
+    // The box must fit the pane: a wide content line (a `[image N]` label on a
+    // very narrow pane, or an unwrapped run) may not push the right border off
+    // the transcript. Clamp first, then the content rows below clip to it.
+    let content_width = content_width
+        .max(1)
+        .min(width.saturating_sub(2 * (BUBBLE_PAD + 1)).max(1));
     let box_width = content_width + 2 * (BUBBLE_PAD + 1);
     // A user bubble sits against the right edge of the transcript, so the gap
     // between it and the pane border is the same two cells the agent's prose
@@ -2097,6 +2105,29 @@ fn push_bubble(
 
     for line in content {
         let line_width = glyphs::line_width(&line);
+        // A content line wider than the box (for example a bare label the
+        // caller could not wrap) is clipped by display width, never allowed
+        // to push the right border onto the next cell or off the pane. Clip
+        // without an ellipsis so `[image N]` keeps its number in a tiny box.
+        let line = if line_width > content_width {
+            let mut used = 0;
+            let mut clipped = Vec::new();
+            for span in line.spans {
+                let remaining = content_width.saturating_sub(used);
+                if remaining == 0 {
+                    break;
+                }
+                let text = glyphs::take(span.content.as_ref(), remaining);
+                used += glyphs::width(&text);
+                if !text.is_empty() {
+                    clipped.push(Span::styled(text, span.style));
+                }
+            }
+            Line::from(clipped)
+        } else {
+            line
+        };
+        let line_width = glyphs::line_width(&line).min(content_width);
         let mut spans = Vec::with_capacity(line.spans.len() + 3);
         if body_pad > 0 {
             spans.push(Span::raw(" ".repeat(body_pad)));
@@ -6685,6 +6716,101 @@ mod tests {
         assert!(text.contains("Activity ·"), "{text}");
         assert!(text.contains("done"), "{text}");
         assert!(!text.contains("working on it"), "{text}");
+    }
+
+    #[test]
+    fn user_bubble_image_placeholders_keep_the_box_aligned() {
+        let attachment = |path: &str| ImageAttachment {
+            path: path.into(),
+            mime: "image/png".into(),
+            data: String::new(),
+            blob: None,
+            bytes: Some(3),
+        };
+        // Wide, normal and narrow panes; 1 or 2 images; text as typed in the
+        // draft (the `[image N]` tags ride along) and a CJK turn.
+        // 12 is a narrow split pane's transcript column; before the box was
+        // clamped to the pane, `[image 1]` forced a 13-cell box past its edge.
+        for width in [80usize, 24, 20, 16, 12] {
+            for (text, images) in [
+                ("", 1usize),
+                ("", 2),
+                ("[image 1]", 1),
+                ("[image 1] [image 2]", 2),
+                ("[image 1] describe this", 1),
+                ("看看这张图 [image 1]", 2),
+            ] {
+                let attachments: Vec<_> = (0..images)
+                    .map(|i| attachment(&format!("missing-{i}.png")))
+                    .collect();
+                let mut out = Transcript::new();
+                user_message(&mut out, text, &attachments, width, Theme::default(), None);
+                let rows: Vec<String> = out
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        line.spans
+                            .iter()
+                            .map(|span| span.content.as_ref())
+                            .collect::<String>()
+                    })
+                    .collect();
+                let boxed: Vec<&String> = rows.iter().filter(|row| !row.is_empty()).collect();
+                assert!(!boxed.is_empty(), "width={width} text={text:?}");
+                // Every row is the same display width and fits the pane: no
+                // row may push the box's right border past the transcript.
+                for row in &boxed {
+                    assert_eq!(
+                        glyphs::width(row.as_str()),
+                        width,
+                        "width={width} text={text:?} images={images}: {row:?}"
+                    );
+                }
+                // Borders line up in the same right-hand column on every row.
+                let right_col = |row: &str| {
+                    let trimmed = row.trim_end_matches(' ');
+                    trimmed.chars().last().unwrap_or(' ')
+                };
+                for row in &boxed {
+                    assert!(
+                        matches!(right_col(row), '┐' | '│' | '┘'),
+                        "width={width} text={text:?}: right border missing: {row:?}"
+                    );
+                }
+                let top = boxed[0].trim_start_matches(' ');
+                let bottom = boxed[boxed.len() - 1].trim_start_matches(' ');
+                assert!(
+                    top.starts_with('┌') && top.ends_with('┐'),
+                    "width={width} text={text:?}: {top:?}"
+                );
+                assert!(
+                    bottom.starts_with('└') && bottom.ends_with('┘'),
+                    "width={width} text={text:?}: {bottom:?}"
+                );
+                // Numbered placeholders keep their number; a full
+                // `[image N]` needs 9 cells, so 13+ wide boxes keep the tag
+                // whole while a 12-cell pane clips only the closing bracket.
+                for number in 1..=images {
+                    let tag = format!("[image {number}]");
+                    if width >= 13 {
+                        assert!(
+                            rows.iter().any(|row| row.contains(&tag)),
+                            "width={width} text={text:?}: missing {tag}: {rows:?}"
+                        );
+                    } else {
+                        let number_tag = format!("[image {number}");
+                        assert!(
+                            rows.iter().any(|row| row.contains(&number_tag)),
+                            "width={width} text={text:?}: missing {number_tag}: {rows:?}"
+                        );
+                    }
+                }
+                assert!(
+                    !rows.iter().any(|row| row.contains("[image]")),
+                    "width={width} text={text:?}: bare [image]: {rows:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -444,11 +444,13 @@ impl App {
     }
 
     pub(super) fn draw_pane(&mut self, frame: &mut Frame, area: Rect, index: usize) {
-        // Horizontal layout may squeeze a pane down to a title row. Draw it
-        // rather than leaving a blank gap; only an empty slot is skipped.
-        if area.width < 4 || area.height == 0 {
+        // Horizontal/Grid layouts may squeeze a pane below four columns. Draw
+        // what fits rather than leaving a blank gap; only an empty slot is
+        // skipped. Narrow panes still get their frame, just no title/content.
+        if area.width == 0 || area.height == 0 {
             return;
         }
+        let compact = area.width < 4;
         let focused = index == self.focused;
         let attention = !focused
             && (self.views[index].session.status.needs_attention()
@@ -746,6 +748,10 @@ impl App {
             title_style = title_style.add_modifier(Modifier::BOLD);
         }
         let mut block = Block::default().borders(borders);
+        if compact {
+            // No room for a title: keep the frame glyphs intact.
+            block = block.border_set(glyphs::border_set());
+        }
         if strip_rows > 0 {
             // Reserve the strip's rows inside the frame instead of shrinking it,
             // so the border and title stay where they were.
@@ -786,11 +792,22 @@ impl App {
             spans.push(Span::styled(format!("{marker_span}{name} "), name_style));
         }
         let title = Line::from(spans);
-        block = block
-            .title(title)
-            .border_style(border_style)
-            .title_style(title_style);
+        if !compact {
+            block = block.title(title);
+        }
+        block = block.border_style(border_style).title_style(title_style);
         let pane_inner = block.inner(area);
+        // Never hand content wider than the inner area to the paragraph: a
+        // wide (CJK/emoji) rune straddling the last column would push past the
+        // right border and overwrite it. Clip by display width, not char count.
+        if !compact {
+            lines = lines
+                .into_iter()
+                .map(|line| glyphs::clip_line(line, inner_width))
+                .collect();
+        } else {
+            lines.clear();
+        }
         // Suppress an unfocused pane's body one step. Each span is blended in
         // place, not just the line, because a span's own `fg` wins over the
         // line style and used to stay at full contrast beside grey runs. The

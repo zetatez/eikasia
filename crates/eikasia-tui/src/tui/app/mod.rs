@@ -5376,21 +5376,40 @@ fn pane_borders(areas: &[Rect], index: usize) -> Borders {
         borders.remove(Borders::BOTTOM);
         return borders;
     };
-    let overlaps = |a_start: u16, a_len: u16, b_start: u16, b_len: u16| {
-        a_start < b_start.saturating_add(b_len) && b_start < a_start.saturating_add(a_len)
-    };
-
     let mut borders = Borders::ALL;
     borders.remove(Borders::BOTTOM);
-    for (other_index, other) in areas.iter().enumerate() {
-        if other_index == index {
-            continue;
+    // Every left neighbour paints its own RIGHT border at `rect.x - 1`. The
+    // right pane may drop LEFT only when the union of those neighbours covers
+    // this pane's whole height: one partial neighbour, or a gap between two
+    // stacked ones, would leave the uncovered rows without any border.
+    let bottom = rect.y.saturating_add(rect.height);
+    let mut intervals: Vec<(u16, u16)> = areas
+        .iter()
+        .enumerate()
+        .filter(|(other_index, other)| {
+            *other_index != index
+                && other.width > 0
+                && other.height > 0
+                && other.x.saturating_add(other.width) == rect.x
+        })
+        .map(|(_, other)| {
+            (
+                other.y.max(rect.y),
+                other.y.saturating_add(other.height).min(bottom),
+            )
+        })
+        .filter(|(start, end)| start < end)
+        .collect();
+    intervals.sort_unstable();
+    let mut covered = rect.y;
+    for (start, end) in intervals {
+        if start > covered {
+            break;
         }
-        let left_neighbour = other.x.saturating_add(other.width) == rect.x
-            && overlaps(other.y, other.height, rect.y, rect.height);
-        if left_neighbour {
-            borders.remove(Borders::LEFT);
-        }
+        covered = covered.max(end);
+    }
+    if covered >= bottom {
+        borders.remove(Borders::LEFT);
     }
     borders
 }

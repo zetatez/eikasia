@@ -436,6 +436,7 @@ fn click_transcript_line(app: &mut App, line: usize, tx: &UnboundedSender<Comman
 }
 
 mod approval;
+mod borders;
 mod clipboard;
 mod commands;
 mod context;
