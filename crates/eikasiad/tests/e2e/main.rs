@@ -854,11 +854,31 @@ async fn mock_provider_delayed(
     bodies: Arc<Mutex<Vec<String>>>,
     delay: Duration,
 ) {
+    mock_provider_inner(listener, bodies, delay, None).await
+}
+
+/// Like `mock_provider`, but holds every chat completion until `release` is
+/// notified, so a test can act while a task's turn is still running.
+async fn mock_provider_gated(
+    listener: TcpListener,
+    bodies: Arc<Mutex<Vec<String>>>,
+    release: Arc<tokio::sync::Notify>,
+) {
+    mock_provider_inner(listener, bodies, Duration::ZERO, Some(release)).await
+}
+
+async fn mock_provider_inner(
+    listener: TcpListener,
+    bodies: Arc<Mutex<Vec<String>>>,
+    delay: Duration,
+    release: Option<Arc<tokio::sync::Notify>>,
+) {
     loop {
         let Ok((mut socket, _)) = listener.accept().await else {
             return;
         };
         let bodies = Arc::clone(&bodies);
+        let release = release.clone();
         tokio::spawn(async move {
             let mut buf = Vec::new();
             let header_end = loop {
@@ -907,6 +927,9 @@ async fn mock_provider_delayed(
 
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
+            }
+            if let Some(release) = release {
+                release.notified().await;
             }
             let events = concat!(
                 "data: {\"model\":\"mock-1\",\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",

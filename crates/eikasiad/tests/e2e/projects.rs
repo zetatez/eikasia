@@ -604,7 +604,12 @@ async fn disjoint_tasks_take_different_workers_and_overlapping_ones_queue_togeth
     let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let mock = tokio::spawn(mock_provider(listener, Arc::clone(&bodies)));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mock = tokio::spawn(mock_provider_gated(
+        listener,
+        Arc::clone(&bodies),
+        Arc::clone(&release),
+    ));
 
     let mut config = Config::default();
     config.default_provider_mut().base_url = format!("http://{addr}/v1");
@@ -625,6 +630,8 @@ async fn disjoint_tasks_take_different_workers_and_overlapping_ones_queue_togeth
     let worker_id = created.session.id.clone();
     let project_id = created.session.project_id.clone().expect("project");
 
+    // The mock provider holds first's turn open until `release`, so `first`
+    // stays `running` while the test cancels it and inspects the queue.
     let first: eikasia_core::TaskResult = client
         .request(
             "task.create",
@@ -741,6 +748,7 @@ async fn disjoint_tasks_take_different_workers_and_overlapping_ones_queue_togeth
         "invalid_state"
     );
 
+    release.notify_waiters();
     daemon.abort();
     mock.abort();
     let _ = tokio::fs::remove_dir_all(&dir).await;
