@@ -1506,6 +1506,7 @@ TUI 在 transcript 中把 user 附件、assistant Markdown 里的本地图片、
 （Kitty / Sixel / iTerm2）。远程 `http(s)` 图片由后台线程下载（15 秒超时、单张 32 MiB 上限），
 渲染路径只读内存缓存并在下载完成后重排，不会联网阻塞界面；没有图形协议或图片无法解码时
 保留编号文字占位（按该消息/附件列表的 1-based 顺序为 `[image 1]`、`[image 2]`…）。
+正文和 inline code 里的颜色表达式（`#RGB`/`#RRGGBB`/`#RRGGBBAA`、`rgb()`/`rgba()`、`hsl()`/`hsla()`，以及紧邻色值或成清单出现的 CSS 命名色）在 TrueColor/256/16 色终端上内联渲染为 `■` 标记加带对比前景的底色色块，结果按 `theme::depth()` 量化，Plain/`NO_COLOR` 下保留原样文字；URL 片段、`#[derive]` 等代码写法与单独出现的普通颜色词不会被误判。
 provider 返回的内联
 base64 直接写入 assistant 事件，URL 形式保留为链接。
 

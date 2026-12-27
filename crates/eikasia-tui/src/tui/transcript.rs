@@ -28,6 +28,8 @@ use super::math_image;
 use super::math_image_shared::ImageSource;
 use super::theme::{self, Slot, Theme};
 
+pub(crate) mod swatch;
+
 /// Tool output is capped so a verbose command cannot flood the transcript.
 /// File-change diffs are not capped: they stay open by default so a write is
 /// never silently folded away, and the daemon already bounds their size.
@@ -6034,6 +6036,34 @@ mod tests {
             );
             assert!(!row.contains('|'), "a text row kept a rail: {row:?}");
         }
+    }
+
+    #[test]
+    fn assistant_turn_renders_inline_colour_swatches() {
+        let theme = Theme::default();
+        let mut out = Transcript::new();
+        assistant_turn(
+            &mut out,
+            "background #2e3440\n\ngreen/yellow/orange/red",
+            &[],
+            false,
+            60,
+            theme,
+            false,
+            None,
+        );
+        let spans: Vec<_> = out.lines.iter().flat_map(|line| &line.spans).collect();
+        let hex = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "#2e3440")
+            .expect("hex swatch in transcript");
+        assert_eq!(hex.style.bg, Some(Color::Rgb(46, 52, 64)));
+        let green = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "green")
+            .expect("named swatch in transcript");
+        assert_eq!(green.style.bg, Some(Color::Rgb(0, 128, 0)));
+        assert!(all_text(&out).contains("■ "));
     }
 
     /// The waiting dots are the *absence* of a turn; they render in the same

@@ -28,6 +28,7 @@ use super::math_image;
 use super::math_image_shared::ImageSource;
 use super::syntax::{light_background, CodeHighlighter};
 use super::theme::{self, Theme};
+use super::transcript::swatch;
 
 // Semantic fallbacks, defined once in `theme.rs` so this file cannot drift from
 // the palette the rest of the UI uses. A configured palette still wins through
@@ -359,7 +360,7 @@ impl Renderer {
             Event::Text(text) => self.text(&text),
             Event::Code(text) => {
                 let style = Style::default().fg(inline_code(self.theme));
-                self.append_styled(&text, style);
+                self.append_swatches(&text, style, true);
                 self.capture(&text);
             }
             Event::InlineMath(text) => {
@@ -721,7 +722,7 @@ impl Renderer {
             if !urls.is_empty() {
                 let mut rest = 0;
                 for (start, end) in urls {
-                    self.append_styled(&text[rest..start], style);
+                    self.append_swatches(&text[rest..start], style, false);
                     let link = self
                         .style
                         .fg(link_color(self.theme))
@@ -732,11 +733,11 @@ impl Renderer {
                     self.inline.push(Span::raw(LINK_END.to_string()));
                     rest = end;
                 }
-                self.append_styled(&text[rest..], style);
+                self.append_swatches(&text[rest..], style, false);
                 return;
             }
         }
-        self.append_styled(text, style);
+        self.append_swatches(text, style, false);
         self.capture(text);
     }
 
@@ -761,6 +762,61 @@ impl Renderer {
             cell.push_text(text);
         } else {
             self.inline.push(Span::styled(text.to_string(), style));
+        }
+    }
+
+    /// Append prose or inline-code text, turning recognised colour tokens
+    /// into an inline swatch: a `■` in the colour followed by the original
+    /// token painted on that colour with a contrasting ink. `code` enables
+    /// the wider inline-code rule where a lone CSS colour name counts.
+    fn append_swatches(&mut self, text: &str, style: Style, code: bool) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(cell) = &mut self.cell {
+            cell.push_text(text);
+            return;
+        }
+        if !self.caps.is_empty() || theme::depth() == theme::Depth::Plain {
+            self.inline.push(Span::styled(text.to_string(), style));
+            return;
+        }
+        let tokens = if code {
+            swatch::find_code_tokens(text)
+        } else {
+            swatch::find_color_tokens(text)
+        };
+        if tokens.is_empty() {
+            self.inline.push(Span::styled(text.to_string(), style));
+            return;
+        }
+        let mut cursor = 0;
+        for token in tokens {
+            if token.range.start < cursor {
+                continue;
+            }
+            if token.range.start > cursor {
+                self.inline.push(Span::styled(
+                    text[cursor..token.range.start].to_string(),
+                    style,
+                ));
+            }
+            let token_text = &text[token.range.clone()];
+            match swatch_styles(token.color, style) {
+                Some((marker, swatch)) => {
+                    self.inline.push(Span::styled("■ ".to_string(), marker));
+                    self.inline
+                        .push(Span::styled(token_text.to_string(), swatch));
+                }
+                None => self
+                    .inline
+                    .push(Span::styled(token_text.to_string(), style)),
+            }
+            cursor = token.range.end;
+        }
+        if cursor < text.len() {
+            self.inline
+                .push(Span::styled(text[cursor..].to_string(), style));
         }
     }
 
@@ -2246,6 +2302,36 @@ fn inline_code(theme: Theme) -> Color {
     }
 }
 
+/// Styles for a colour swatch: `(marker, text)` or `None` when the terminal
+/// depth cannot show a colour. The marker is the square in the token colour;
+/// the text keeps its characters and wears the token colour as background
+/// with a black or white ink chosen by luminance, downgraded to the terminal
+/// depth. If quantisation makes foreground and background identical the text
+/// is left uncoloured instead of becoming unreadable.
+fn swatch_styles(color: swatch::Rgba, base: Style) -> Option<(Style, Style)> {
+    let depth = theme::depth();
+    if depth == theme::Depth::Plain {
+        return None;
+    }
+    let bg = theme::paint_color(Color::Rgb(color.r, color.g, color.b), depth);
+    if bg == Color::Reset {
+        return None;
+    }
+    let ink = if color.is_light() {
+        Color::Rgb(0, 0, 0)
+    } else {
+        Color::Rgb(255, 255, 255)
+    };
+    let fg = theme::paint_color(ink, depth);
+    let marker = Style::default().fg(bg);
+    let text_style = if fg == bg {
+        Style::default().fg(base.fg.unwrap_or(fg))
+    } else {
+        Style::default().fg(fg).bg(bg)
+    };
+    Some((marker, text_style))
+}
+
 fn dim(theme: Theme) -> Style {
     Style::default().fg(comment(theme))
 }
@@ -3002,6 +3088,159 @@ mod tests {
         let light = code_span(light);
         assert_eq!(light.style.fg, Some(INLINE_CODE_LIGHT));
         assert_eq!(light.style.bg, None, "inline code must stay transparent");
+    }
+
+    #[test]
+    fn colour_tokens_render_as_inline_swatches() {
+        let rendered = render("background #2e3440", 60, Theme::default());
+        let spans: Vec<_> = rendered.iter().flat_map(|line| &line.spans).collect();
+        let token = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "#2e3440")
+            .expect("hex token span");
+        assert_eq!(token.style.bg, Some(Color::Rgb(46, 52, 64)));
+        assert_eq!(token.style.fg, Some(Color::Rgb(255, 255, 255)));
+        let marker = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "■ ")
+            .expect("swatch marker");
+        assert_eq!(marker.style.fg, Some(Color::Rgb(46, 52, 64)));
+
+        let light = render("normal #e5e9f0", 60, Theme::default());
+        let light_token = light
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.as_ref() == "#e5e9f0")
+            .expect("light hex span");
+        assert_eq!(light_token.style.bg, Some(Color::Rgb(229, 233, 240)));
+        assert_eq!(light_token.style.fg, Some(Color::Rgb(0, 0, 0)));
+    }
+
+    #[test]
+    fn rgb_hsl_and_named_colour_lists_render_swatches() {
+        let rendered = render("rgb(255, 0, 0) hsl(120, 100%, 50%)", 60, Theme::default());
+        let spans: Vec<_> = rendered.iter().flat_map(|line| &line.spans).collect();
+        let rgb = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "rgb(255, 0, 0)")
+            .expect("rgb span");
+        assert_eq!(rgb.style.bg, Some(Color::Rgb(255, 0, 0)));
+        let hsl = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "hsl(120, 100%, 50%)")
+            .expect("hsl span");
+        assert_eq!(hsl.style.bg, Some(Color::Rgb(0, 255, 0)));
+
+        let names = render("green/yellow/orange/red", 60, Theme::default());
+        let green = names
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.as_ref() == "green")
+            .expect("green span");
+        assert_eq!(green.style.bg, Some(Color::Rgb(0, 128, 0)));
+    }
+
+    #[test]
+    fn prose_colour_words_and_fences_are_untouched() {
+        let prose = render("the red car", 60, Theme::default());
+        assert!(prose
+            .iter()
+            .flat_map(|line| &line.spans)
+            .all(|span| span.style.bg.is_none()));
+
+        let code = render("run `green` first", 60, Theme::default());
+        let span = code
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.as_ref() == "green")
+            .expect("inline code colour");
+        assert_eq!(span.style.bg, Some(Color::Rgb(0, 128, 0)));
+
+        let plain = render("see `git commit` first", 60, Theme::default());
+        assert!(plain
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.as_ref() == "git commit")
+            .expect("inline code span")
+            .style
+            .bg
+            .is_none());
+
+        // Fenced code keeps its syntax highlighting and never gains a swatch
+        // background, even when it contains a hex literal.
+        let fenced = render(
+            "```rust\nlet colour = \"#2e3440\";\n```",
+            60,
+            Theme::default(),
+        );
+        assert!(
+            fenced
+                .iter()
+                .flat_map(|line| &line.spans)
+                .all(|span| span.style.bg != Some(Color::Rgb(46, 52, 64))),
+            "fenced code must not be swatched"
+        );
+        assert!(text(&fenced).contains("#2e3440"));
+    }
+
+    #[test]
+    fn colour_swatches_degrade_by_depth() {
+        let sample = "background #2e3440";
+        let plain_text = theme::with_depth(theme::Depth::Plain, || {
+            text(&render(sample, 60, Theme::default()))
+        });
+        assert!(plain_text.contains("#2e3440"));
+        assert!(!plain_text.contains('■'), "plain depth drops the marker");
+        theme::with_depth(theme::Depth::Plain, || {
+            let rendered = render(sample, 60, Theme::default());
+            assert!(rendered
+                .iter()
+                .flat_map(|line| &line.spans)
+                .all(|span| span.style.bg.is_none()));
+        });
+
+        let ansi256 = theme::with_depth(theme::Depth::Ansi256, || {
+            let rendered = render(sample, 60, Theme::default());
+            rendered
+                .iter()
+                .flat_map(|line| &line.spans)
+                .find(|span| span.content.as_ref() == "#2e3440")
+                .expect("hex span")
+                .style
+                .clone()
+        });
+        assert_eq!(ansi256.bg, Some(Color::Indexed(59)));
+        assert_eq!(ansi256.fg, Some(Color::Indexed(231)));
+
+        let ansi16 = theme::with_depth(theme::Depth::Ansi16, || {
+            let rendered = render(sample, 60, Theme::default());
+            rendered
+                .iter()
+                .flat_map(|line| &line.spans)
+                .find(|span| span.content.as_ref() == "#2e3440")
+                .expect("hex span")
+                .style
+                .clone()
+        });
+        assert_eq!(ansi16.bg, Some(Color::Indexed(8)));
+        assert_eq!(ansi16.fg, Some(Color::Indexed(15)));
+    }
+
+    #[test]
+    fn swatches_preserve_tokens_and_never_overflow_the_width() {
+        let width = 16;
+        let rendered = render(
+            "background #2e3440 panel #3b4252 normal #e5e9f0",
+            width,
+            Theme::default(),
+        );
+        let joined = text(&rendered);
+        assert!(joined.contains("#2e3440"), "{joined}");
+        assert!(joined.contains("#3b4252"), "{joined}");
+        assert!(joined.contains("#e5e9f0"), "{joined}");
+        assert!(rendered
+            .iter()
+            .all(|line| glyphs::line_width(line) <= width));
     }
 
     #[test]
