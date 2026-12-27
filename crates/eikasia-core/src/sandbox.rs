@@ -1475,6 +1475,7 @@ mod tests {
         assert_eq!(open, expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_seccomp_filter_blocks_io_uring_and_vsock_and_sets_no_new_privs() {
         if !bwrap_available() || seccomp_filter().is_none() {
