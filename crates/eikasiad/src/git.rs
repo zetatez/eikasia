@@ -230,6 +230,16 @@ mod tests {
             "git init: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        // Internal `git command` calls run with the inherited environment, so
+        // identity has to live in the repo config rather than global config:
+        // CI runners have no `user.name`/`user.email` set.
+        for (key, value) in [
+            ("user.name", "eikasia"),
+            ("user.email", "eikasia@example.com"),
+        ] {
+            let status = raw_git(dir, &["config", key, value]).status;
+            assert!(status.success(), "git config {key}: {status}");
+        }
     }
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
