@@ -1155,36 +1155,37 @@ async fn a_finished_batch_relays_every_task_body() -> anyhow::Result<()> {
     }
 
     // Each task is relayed as it finishes, so the coordinator hears about the
-    // work instead of waiting for the whole batch to settle.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
+    // work instead of waiting for the whole batch to settle. A second wake is
+    // only submitted after the first report turn ends, so under load the two
+    // reports can arrive across separate coordinator turns. Poll (bounded)
+    // until every finished task appears in a wake rather than stopping at the
+    // first `turn.completed`.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let mut wakes = coordinator_relay_wakes(&mut client, &coordinator_id).await?;
+    let relayed_both = |wakes: &[String]| {
+        let relayed = wakes.join("\n");
+        relayed.contains("write a") && relayed.contains("write b")
+    };
+    while !relayed_both(&wakes) {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        assert!(!remaining.is_zero(), "coordinator was never woken");
-        let notification = tokio::time::timeout(remaining, client.next_notification()).await??;
+        assert!(
+            !remaining.is_zero(),
+            "the wake prompts must carry every finished task within the wait budget: {wakes:?}"
+        );
+        let notification = match tokio::time::timeout(remaining, client.next_notification()).await {
+            Ok(notification) => notification?,
+            Err(_) => {
+                wakes = coordinator_relay_wakes(&mut client, &coordinator_id).await?;
+                break;
+            }
+        };
         if notification.method == "turn.completed"
             && notification.params["session_id"] == coordinator_id.as_str()
         {
-            break;
+            wakes = coordinator_relay_wakes(&mut client, &coordinator_id).await?;
         }
     }
 
-    let attached: AttachResult = client
-        .request(
-            "session.attach",
-            json!({"session_id": coordinator_id, "tail": 200}),
-        )
-        .await?;
-    let wakes: Vec<String> = attached
-        .events
-        .iter()
-        .filter(|event| event.kind == EventKind::UserMessage)
-        .filter_map(|event| {
-            serde_json::from_value::<eikasia_core::UserMessagePayload>(event.payload.clone())
-                .ok()
-                .map(|payload| payload.text)
-        })
-        .filter(|text| text.contains("Finished work follows"))
-        .collect();
     // One wake per finished task, or one wake listing each separately; either
     // way no report collapses into an undifferentiated blob.
     assert!(!wakes.is_empty(), "the finished tasks were never relayed");
@@ -1217,6 +1218,20 @@ async fn a_finished_batch_relays_every_task_body() -> anyhow::Result<()> {
     mock.abort();
     let _ = tokio::fs::remove_dir_all(&dir).await;
     Ok(())
+}
+
+/// The coordinator's relay wakes currently recorded in its log.
+async fn coordinator_relay_wakes(
+    client: &mut TestClient,
+    coordinator_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    let attached: AttachResult = client
+        .request(
+            "session.attach",
+            json!({"session_id": coordinator_id, "tail": 200}),
+        )
+        .await?;
+    Ok(finishes(attached))
 }
 
 /// The report wakes a coordinator has recorded, in delivery order.

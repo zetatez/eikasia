@@ -3073,6 +3073,63 @@ async fn test_daemon_builds_a_usable_daemon_without_background_loops() {
     assert_eq!(wake_debounce(), WAKE_DEBOUNCE);
 }
 
+/// Two tasks that settle in the same millisecond are distinct outcomes: a
+/// timestamp watermark skipped the second one forever. The relay ledger names
+/// them by identity, so both are in the first wake and neither repeats.
+#[tokio::test]
+async fn a_same_millisecond_batch_is_relayed_once_each() {
+    let daemon = test_daemon(Config::default())
+        .await
+        .expect("test daemon builds");
+    let project = daemon
+        .store
+        .upsert_project("/tmp/eikasia-same-ms", "dir", "same-ms")
+        .unwrap();
+    let mut coordinator = eikasia_core::Session::new("lead", "lead", "/tmp");
+    coordinator.project_id = Some(project.id.clone());
+    coordinator.role = eikasia_core::ProjectRole::Coordinator;
+    daemon.store.create_session(&coordinator).unwrap();
+    let stamp = now_ms();
+    for (id, title) in [("t1", "write a"), ("t2", "write b")] {
+        let mut task = task_with(&[]);
+        task.id = id.into();
+        task.project_id = project.id.clone();
+        task.title = title.into();
+        task.state = eikasia_core::TaskState::Done;
+        task.finished_at = Some(stamp);
+        daemon.store.create_task(&task).unwrap();
+    }
+    let (text, ids, cutoff, _) = daemon
+        .coordinator_wake_text(&project.id, WakeReason::Report)
+        .await
+        .unwrap();
+    assert!(
+        text.contains("write a") && text.contains("write b"),
+        "both same-millisecond finishes belong in the wake: {text}"
+    );
+    assert_eq!(ids.len(), 2, "one identity per finished task: {ids:?}");
+    daemon
+        .project_reported
+        .lock()
+        .unwrap()
+        .entry(project.id.clone())
+        .or_insert_with(|| RelayLedger {
+            cutoff,
+            seen: HashSet::new(),
+        })
+        .seen
+        .extend(ids);
+    let (again, ids, _, _) = daemon
+        .coordinator_wake_text(&project.id, WakeReason::Report)
+        .await
+        .unwrap();
+    assert!(ids.is_empty(), "relayed tasks must not repeat: {again}");
+    assert!(
+        again.contains("No new terminal result"),
+        "second wake has nothing fresh to relay: {again}"
+    );
+}
+
 /// The same workspace loaded twice in a row must not walk the instruction
 /// chain or rescan the workspace listing again; a config revision bump forces
 /// a rebuild.

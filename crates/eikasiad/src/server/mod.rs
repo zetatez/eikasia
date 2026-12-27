@@ -205,6 +205,23 @@ const PROJECT_WAKE_CAPACITY: usize = 256;
 const WAKE_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Longest a wake batch waits while new completions keep arriving.
 const WAKE_MAX_WAIT: Duration = Duration::from_secs(2);
+
+/// Identity of one terminal outcome for coordinator relay dedup. The task id
+/// alone is enough while a row stays terminal; pairing it with `finished_at`
+/// also re-reports it if a retried task finishes a second time.
+fn reported_task_key(task: &eikasia_core::Task) -> String {
+    format!("{}@{}", task.id, task.finished_at.unwrap_or(0))
+}
+/// What one project's coordinator has already been woken about. `cutoff` is
+/// frozen at the first relay so the initial ten-minute look-back does not slide
+/// forward and hide an old unreported task; `seen` names the exact outcomes
+/// already included, so two tasks settling in the same millisecond are both
+/// relayed instead of the second being swallowed by a timestamp watermark.
+#[derive(Clone, Default)]
+struct RelayLedger {
+    cutoff: i64,
+    seen: HashSet<String>,
+}
 /// Fallback timer for the task dispatcher; normally a wake notification drives
 /// it, this only catches anything the notifications missed.
 const TASK_DISPATCH_FALLBACK: Duration = Duration::from_secs(5);
@@ -1999,9 +2016,11 @@ pub(crate) struct Daemon {
     /// channel lets synchronous completion paths notify without holding an
     /// `Arc<Daemon>`. The reason decides whether the turn may route new work.
     project_wake: ProjectWake,
-    /// Last timestamp already included in a coordinator wake. Prevents the same
-    /// finished task from being re-reported on every wake.
-    project_reported: std::sync::Mutex<HashMap<String, i64>>,
+    /// What each project's coordinator has already been woken about: the
+    /// frozen look-back cutoff plus the exact outcomes included. Tracking
+    /// identities keeps every finished task reportable exactly once, even when
+    /// two settle in the same millisecond.
+    project_reported: std::sync::Mutex<HashMap<String, RelayLedger>>,
     /// Reported projects whose coordinator was busy. The wake is replayed when
     /// that turn ends, so a completion landing during a user turn is not lost.
     pending_wakes: std::sync::Mutex<HashMap<String, WakeReason>>,
@@ -4228,7 +4247,8 @@ impl Daemon {
             }
             return Ok(());
         }
-        let (text, reported_through, more) = self.coordinator_wake_text(project_id, reason).await?;
+        let (text, reported_ids, cutoff, more) =
+            self.coordinator_wake_text(project_id, reason).await?;
         let submitted = self
             .submit_or_queue(SubmitParams {
                 session_id: coordinator.id.clone(),
@@ -4248,11 +4268,19 @@ impl Daemon {
                         turns.insert(coordinator.id, result.turn_id);
                     }
                 }
-                // Advance to the newest report included, not the wall clock: a
-                // task finishing while this prompt is built must still appear
-                // in the next wake instead of being skipped.
+                // Record exactly the reports included, not the wall clock: a
+                // task finishing while this prompt is built stays unreported
+                // for the next wake, and two tasks finishing in the same
+                // millisecond are both recorded.
                 if let Ok(mut reported) = self.project_reported.lock() {
-                    reported.insert(project_id.to_string(), reported_through);
+                    let ledger =
+                        reported
+                            .entry(project_id.to_string())
+                            .or_insert_with(|| RelayLedger {
+                                cutoff,
+                                seen: HashSet::new(),
+                            });
+                    ledger.seen.extend(reported_ids);
                 }
                 // A batch larger than one prompt is relayed in consecutive
                 // turns. The wake loop parks this one behind the turn that just
@@ -4279,28 +4307,37 @@ impl Daemon {
         &self,
         project_id: &str,
         reason: WakeReason,
-    ) -> Result<(String, i64, bool)> {
-        let since = self
+    ) -> Result<(String, Vec<String>, i64, bool)> {
+        let ledger = self
             .project_reported
             .lock()
             .ok()
-            .and_then(|reported| reported.get(project_id).copied())
-            // Before the first wake, only surface recent work rather than the
-            // whole project history.
-            .unwrap_or_else(|| now_ms() - 10 * 60 * 1000);
+            .and_then(|reported| reported.get(project_id).cloned());
+        // Before the first wake, only surface recent work rather than the
+        // whole project history.
+        let cutoff = ledger
+            .as_ref()
+            .map_or_else(|| now_ms() - 10 * 60 * 1000, |ledger| ledger.cutoff);
         let mut fresh: Vec<eikasia_core::Task> = self
             .store
             .list_tasks(project_id)?
             .into_iter()
             .filter(|task| task.state.is_terminal())
-            .filter(|task| task.finished_at.unwrap_or(0) > since)
+            .filter(|task| {
+                let key = reported_task_key(task);
+                task.finished_at.unwrap_or(0) > cutoff
+                    && !ledger
+                        .as_ref()
+                        .is_some_and(|ledger| ledger.seen.contains(&key))
+            })
             .collect();
         // Relay in completion order. If a batch is too large for one turn, this
-        // keeps the oldest reports and leaves the newer ones above
-        // `reported_through`, so the follow-up wake cannot skip them.
+        // keeps the oldest reports and leaves the newer ones unreported, so the
+        // follow-up wake cannot skip them.
         fresh.sort_by_key(|task| task.finished_at.unwrap_or(0));
         let more = fresh.len() > MAX_REPORTS_PER_WAKE;
         fresh.truncate(MAX_REPORTS_PER_WAKE);
+        let reported_ids: Vec<String> = fresh.iter().map(reported_task_key).collect();
         let mut text = match reason {
             WakeReason::Report => {
                 "Finished work follows. The worker's report is the evidence; the daemon already \
@@ -4414,12 +4451,7 @@ impl Daemon {
             "\n\nDo not call `list_tasks` and do not start another round of checks for work that \
              is already done.",
         );
-        let reported_through = fresh
-            .iter()
-            .filter_map(|task| task.finished_at)
-            .max()
-            .unwrap_or(since);
-        Ok((text, reported_through, more))
+        Ok((text, reported_ids, cutoff, more))
     }
 
     /// Render what a coordinator needs to decide what to do next.

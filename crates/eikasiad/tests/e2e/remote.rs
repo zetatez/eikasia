@@ -117,15 +117,12 @@ async fn tcp_attach_requires_the_configured_token_body() -> anyhow::Result<()> {
     assert_eq!(pong.result.expect("ping result")["pong"], true);
 
     // The token does not grant local-only execution or a way to escape the
-    // daemon's workspace through full mode or an absolute cwd.
+    // daemon's workspace through an absolute cwd. (`full` mode is allowed to
+    // authenticated remote clients; see the check after the broadcast test.)
     for (method, params) in [
         (
             "shell.run",
             json!({"session_id": "unknown", "command": "printf tcp-pwn"}),
-        ),
-        (
-            "session.create",
-            json!({"name": "full", "cwd": dir.clone(), "mode": "full"}),
         ),
         ("session.create", json!({"name": "escape", "cwd": "/"})),
     ] {
@@ -144,8 +141,8 @@ async fn tcp_attach_requires_the_configured_token_body() -> anyhow::Result<()> {
             .result
             .expect("session list"),
     )?;
-    // Every rejected create left no session behind: `full` mode and an
-    // absolute cwd are both refused for a shared token.
+    // The rejected create left no session behind: an absolute cwd outside the
+    // workspace is refused for a shared token.
     assert!(sessions.sessions.is_empty());
 
     // An authenticated TCP client gets the same event broadcast as a local
@@ -169,6 +166,19 @@ async fn tcp_attach_requires_the_configured_token_body() -> anyhow::Result<()> {
         seen,
         "authenticated TCP client did not receive the session.updated broadcast"
     );
+
+    // Docs/config.md §15 and docs/http-api.md §3: authenticated remote clients
+    // may use `full` mode; the workspace fence still holds.
+    let created: SessionResult = serde_json::from_value(
+        raw.send_until_response(
+            "session.create",
+            json!({"name": "full", "cwd": dir.clone(), "mode": "full"}),
+        )
+        .await?
+        .result
+        .expect("full session result"),
+    )?;
+    assert_eq!(created.session.mode, SessionMode::Full, "{created:?}");
 
     daemon.abort();
     let _ = tokio::fs::remove_dir_all(&dir).await;
