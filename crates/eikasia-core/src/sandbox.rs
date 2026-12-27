@@ -1386,7 +1386,7 @@ mod tests {
             args.windows(3).any(|win| {
                 win[0] == "--ro-bind"
                     && win[1] == "/dev/null"
-                    && win[2] == workspace.join("sub/key.pem").to_str().unwrap()
+                    && win[2] == workspace.join("sub").join("key.pem").to_str().unwrap()
             }),
             "{args:?}"
         );
