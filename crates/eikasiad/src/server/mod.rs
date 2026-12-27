@@ -1098,6 +1098,8 @@ fn render_rebase_recovery(recovery: &crate::worktree::RebaseRecovery) -> String 
 }
 
 pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<()> {
+    let alive = Arc::new(AtomicBool::new(true));
+    let _alive_guard = turns::DaemonAliveGuard(Arc::clone(&alive));
     crate::log::init_from_env();
     fs::create_dir_all(&data_dir)
         .with_context(|| format!("cannot create data dir {}", data_dir.display()))?;
@@ -1209,6 +1211,8 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
         web_login_failures: std::sync::Mutex::new(web::WebLoginFailures::default()),
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
+        queue_pumps: std::sync::Mutex::new(HashSet::new()),
+        alive,
     });
     let restored = daemon.staging.load();
     if restored > 0 {
@@ -2034,6 +2038,12 @@ pub(crate) struct Daemon {
     board_reads: std::sync::Mutex<HashMap<SessionId, (String, u32)>>,
     /// In-flight turns, used for busy checks and cancellation.
     turns: Mutex<HashMap<SessionId, Arc<crate::cancel::Cancel>>>,
+    /// Sessions whose queue pump is already running. A pump drains the whole
+    /// queue, so a second pump racing it would take a later prompt first.
+    queue_pumps: std::sync::Mutex<HashSet<SessionId>>,
+    /// False once this daemon's `run` future ends; orphaned tasks from a
+    /// stopped daemon must not drain a restarted daemon's queue.
+    alive: Arc<AtomicBool>,
     /// Per-daemon static context cache. A process-level static used to let
     /// several daemon instances (each e2e test) share entries and counters.
     static_context: crate::context::StaticContextCache,
@@ -5519,6 +5529,8 @@ pub(crate) async fn test_daemon(config: Config) -> Result<Arc<Daemon>> {
         web_login_failures: std::sync::Mutex::new(web::WebLoginFailures::default()),
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
+        queue_pumps: std::sync::Mutex::new(HashSet::new()),
+        alive: Arc::new(AtomicBool::new(true)),
     }))
 }
 

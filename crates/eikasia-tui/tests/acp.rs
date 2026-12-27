@@ -494,5 +494,13 @@ fn temp_dir(prefix: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()))
+    // macOS caps `AF_UNIX` paths at 104 bytes, and `TMPDIR` under
+    // `/var/folders/...` leaves no room for this test's name plus the socket;
+    // `/tmp` is short there and names the same filesystem.
+    let root = if cfg!(target_os = "macos") {
+        PathBuf::from("/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    root.join(format!("{prefix}-{}-{nanos}", std::process::id()))
 }

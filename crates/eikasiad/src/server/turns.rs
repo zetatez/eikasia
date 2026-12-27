@@ -1,5 +1,29 @@
 use super::*;
 
+/// Clears the daemon's alive flag when its `run` future stops, so tasks it
+/// leaked can no longer steal prompts from a restarted daemon reading the
+/// same database.
+pub(super) struct DaemonAliveGuard(pub(super) Arc<AtomicBool>);
+
+impl Drop for DaemonAliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct QueuePumpGuard<'a> {
+    pumps: &'a std::sync::Mutex<HashSet<SessionId>>,
+    session_id: &'a str,
+}
+
+impl Drop for QueuePumpGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pumps) = self.pumps.lock() {
+            pumps.remove(self.session_id);
+        }
+    }
+}
+
 /// The stored `user_message` payload for a prompt.
 ///
 /// Both store sites (a fresh turn and a steering delta) build it here so the
@@ -239,10 +263,17 @@ impl Daemon {
         session_id: &str,
         turn_id: &str,
     ) -> Result<usize> {
+        if !self.alive.load(Ordering::SeqCst) {
+            return Ok(0);
+        }
         let session = self.require_session(session_id)?;
         let mut drained = 0;
         let mut user_steered = false;
         while let Some(prompt) = self.take_queued(session_id).await {
+            if !self.alive.load(Ordering::SeqCst) {
+                self.requeue_front(session_id, &prompt).await;
+                break;
+            }
             let relay = prompt.origin.as_deref() == Some("relay");
             let config = self.config.load();
             let images =
@@ -308,6 +339,12 @@ impl Daemon {
     /// cannot strand the rest; losing a race to another submit puts it back
     /// at the head of the queue instead.
     pub(super) async fn pump_queued(self: &Arc<Self>, session_id: &str) {
+        if !self.alive.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(_pump_guard) = self.begin_queue_pump(session_id) else {
+            return;
+        };
         // Bounded retries for the window where the turn that beat us ends
         // after we lost the claim but before it drains the queue.
         let mut busy_retries = 0u8;
@@ -379,6 +416,20 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    fn begin_queue_pump<'a>(&'a self, session_id: &'a str) -> Option<QueuePumpGuard<'a>> {
+        let mut pumps = self
+            .queue_pumps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !pumps.insert(session_id.to_string()) {
+            return None;
+        }
+        Some(QueuePumpGuard {
+            pumps: &self.queue_pumps,
+            session_id,
+        })
     }
 
     /// `internal` repair turns keep the integration state in `repairing`
