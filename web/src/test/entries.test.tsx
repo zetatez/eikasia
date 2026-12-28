@@ -8,6 +8,7 @@ import { useCommandRunner } from "../commandRunner";
 import { Composer } from "../composer/Composer";
 import { ProjectsPanel } from "../features/ProjectsPanel";
 import { SessionRail } from "../panes/SessionRail";
+import { TabbyTabs } from "../panes/TabbyTabs";
 import { initialAppState } from "../state/store";
 import { Transcript } from "../transcript/Transcript";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
@@ -334,6 +335,72 @@ describe("entry points open the unified picker", () => {
     fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     expect(screen.getByText("Archived thread")).toBeInTheDocument();
     second.unmount();
+  });
+
+  it("marks opened sidebar sessions with a thick accent border and leaves unopened rows thin", () => {
+    const open = session({ id: "s1", name: "Open thread" });
+    const closed = session({ id: "s2", name: "Closed thread" });
+    const runtime = makeRuntime({
+      state: railOpenState({
+        sessions: [open, closed],
+        workspaces: {
+          "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+        },
+      }),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    const rows = [...container.querySelectorAll(".rail-session")];
+    const openRow = rows.find((row) => row.textContent?.includes("Open thread"));
+    const closedRow = rows.find((row) => row.textContent?.includes("Closed thread"));
+    expect(openRow).not.toBeNull();
+    expect(closedRow).not.toBeNull();
+    expect(openRow!.className).toMatch(/\bin-pane\b/);
+    expect(closedRow!.className).not.toMatch(/\bin-pane\b/);
+
+    const layout = readFileSync(resolve(process.cwd(), "src/styles/layout.css"), "utf8");
+    expect(layout).toMatch(/\.rail-session\s*\{[^}]*border:\s*1px solid var\(--border\)/);
+    expect(layout).toMatch(/\.rail-session\.in-pane\s*\{[^}]*border:\s*2px solid var\(--accent\)/);
+  });
+
+  it("TabbyTabs highlights every opened tab with a thick border and distinguishes focus and hover", () => {
+    const first = session({ id: "s1", name: "First" });
+    const second = session({ id: "s2", name: "Second" });
+    const onFocus = vi.fn();
+    const onClose = vi.fn();
+    const runtime = makeRuntime({
+      state: railOpenState({ sessions: [first, second] }),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <TabbyTabs sessions={[first, second]} focusedId="s1" onFocus={onFocus} onClose={onClose} />
+      </RuntimeTestProvider>,
+    );
+    const tabs = [...container.querySelectorAll(".tabby-tab")];
+    expect(tabs).toHaveLength(2);
+    for (const tab of tabs) {
+      expect(tab.className).toMatch(/\bopened\b/);
+      expect(tab).toHaveAttribute("data-open", "true");
+    }
+    expect(tabs[0].className).toMatch(/\bactive\b/);
+    expect(tabs[1].className).not.toMatch(/\bactive\b/);
+    expect(tabs[0].querySelector(".tabby-tab-main")).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1].querySelector(".tabby-tab-main")).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.click(tabs[1].querySelector(".tabby-tab-main")!);
+    expect(onFocus).toHaveBeenCalledWith("s2");
+    fireEvent.click(tabs[1].querySelector(".tabby-tab-close")!);
+    expect(onClose).toHaveBeenCalledWith("s2");
+
+    const layout = readFileSync(resolve(process.cwd(), "src/styles/layout.css"), "utf8");
+    expect(layout).toMatch(/\.tabby-tab\s*\{[^}]*border:\s*1px solid var\(--border\)/);
+    expect(layout).toMatch(/\.tabby-tab\.opened\s*\{[^}]*border:\s*2px solid var\(--accent\)/);
+    expect(layout).toMatch(/\.tabby-tab:hover\s*\{[^}]*border-color:\s*var\(--border-strong\)/);
+    expect(layout).toMatch(/\.tabby-tab\.active\s*\{[^}]*border-color:\s*var\(--accent-strong\)/);
   });
 
   it("SessionRail merges New thread and Browse into the search row and keeps icon footer controls", () => {

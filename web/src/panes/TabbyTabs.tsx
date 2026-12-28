@@ -25,7 +25,11 @@ export function TabbyTabs({
         const waiting =
           (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0);
         return (
-          <div key={session.id} className={`tabby-tab ${focused ? "active" : ""}`}>
+          <div
+            key={session.id}
+            className={`tabby-tab opened ${focused ? "active" : ""}`}
+            data-open="true"
+          >
             <button
               type="button"
               role="tab"

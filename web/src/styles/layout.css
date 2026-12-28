@@ -194,11 +194,24 @@ body.rail-resizing .session-rail { transition: none; }
   align-items: stretch;
   gap: 1px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   color: var(--text);
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.rail-session:hover { background: var(--bg-hover); }
+.rail-session:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+/* Opened in a pane of this workspace: thick accent frame; focus adds fill. */
+.rail-session.in-pane {
+  border: 2px solid var(--accent);
+  padding: 0;
+}
+.rail-session.in-pane:hover {
+  border-color: var(--accent-strong);
+  background: var(--bg-hover);
+}
+.rail-session.in-pane.active {
+  border-color: var(--accent-strong);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
 .rail-session.active,
 .rail-session.selected {
   background: var(--rail-selected-bg, var(--bg-active));
@@ -464,12 +477,19 @@ body.rail-resizing .session-rail { transition: none; }
   display: inline-flex;
   align-items: center;
   max-width: 240px;
+  /* Closed/other entries default to a thin neutral frame; opened tabs are
+     marked with `.tabby-tab.opened` and get the thick accent frame below. */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
   overflow: hidden;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
-.tabby-tab.active { border-color: var(--accent); background: var(--accent-bg); }
+.tabby-tab:hover { border-color: var(--border-strong); }
+.tabby-tab.opened { border: 2px solid var(--accent); }
+.tabby-tab.opened:hover { border-color: var(--accent-strong); }
+.tabby-tab.active { border-color: var(--accent-strong); background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.tabby-tab.active:hover { border-color: var(--accent-strong); }
 .tabby-tab-main {
   display: inline-flex;
   align-items: center;
