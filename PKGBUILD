@@ -24,7 +24,6 @@ build() {
 package() {
   cd "$startdir"
   install -Dm755 "$startdir/target/release/eka" "$pkgdir/usr/bin/eka"
-  ln -s eka "$pkgdir/usr/bin/e"
   install -Dm755 "$startdir/target/release/eikasiad" "$pkgdir/usr/bin/eikasiad"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

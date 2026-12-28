@@ -11,7 +11,6 @@ git clone https://github.com/zetatez/eikasia.git
 cd eikasia
 cargo build --release
 install -Dm0755 target/release/eka ~/.local/bin/eka
-ln -sf eka ~/.local/bin/e
 install -Dm0755 target/release/eikasiad ~/.local/bin/eikasiad
 ```
 

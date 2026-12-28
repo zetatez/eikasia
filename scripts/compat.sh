@@ -3,8 +3,7 @@
 #
 # Usage: scripts/compat.sh [BINDIR]
 #
-# BINDIR defaults to target/release and must contain `eka`, its `e` alias, and
-# `eikasiad`. Set
+# BINDIR defaults to target/release and must contain `eka` and `eikasiad`. Set
 # EIKASIA_COMPAT_IMAGES to override the container list. Requires docker or podman.
 
 set -eu
@@ -25,10 +24,6 @@ if [ -z "$ENGINE" ]; then
 fi
 if [ ! -x "$BINDIR/eka" ] || [ ! -x "$BINDIR/eikasiad" ]; then
 	printf 'no eka/eikasiad in %s (run `make build-release` first)\n' "$BINDIR" >&2
-	exit 1
-fi
-if [ ! -e "$BINDIR/e" ]; then
-	printf 'no e compatibility alias in %s (run `make build-release` first)\n' "$BINDIR" >&2
 	exit 1
 fi
 BINDIR=$(cd "$BINDIR" && pwd)
@@ -83,7 +78,6 @@ run() {
 	/e/eka --socket "$root/socket" --data-dir "$root/data" --config "$root/config.toml" "$@"
 }
 
-/e/e --version >/dev/null
 run ls >/dev/null
 run new --name smoke >/dev/null
 run ls | grep -q smoke

@@ -50,14 +50,11 @@ foreach ($exe in 'eka.exe', 'eikasiad.exe') {
     if (-not (Test-Path $source)) { throw "missing $source; run scripts/build-windows.ps1 first" }
     Copy-Item $source (Join-Path $staging $exe)
 }
-# Windows has no symlink convention here, so the e compatibility alias is a copy.
-Copy-Item (Join-Path $staging 'eka.exe') (Join-Path $staging 'e.exe')
 
 $readme = @'
 eikasia for Windows (experimental)
 
   1. Unzip anywhere and run eka.exe for the terminal UI.
-     (e.exe is a compatibility alias for eka.exe.)
   2. To run the daemon as a service, open an administrator shell and run:
          eikasiad.exe --install-service
      It starts automatically and listens on the per-user named pipe.

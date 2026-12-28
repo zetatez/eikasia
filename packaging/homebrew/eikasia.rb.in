@@ -9,7 +9,6 @@ class @CLASS@ < Formula
   def install
     bin.install "eka"
     bin.install "eikasiad"
-    bin.install_symlink "eka" => "e"
     (share/"eikasia/web").install Dir["share/eikasia/web/*"] if File.directory?("share/eikasia/web")
   end
 

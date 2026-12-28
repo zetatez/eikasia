@@ -39,6 +39,5 @@ src_install() {
 	local target="${CARGO_TARGET_DIR:-${S}/target}"
 	dobin "${target}"/release/eka
 	dobin "${target}"/release/eikasiad
-	dosym eka /usr/bin/e
 	einstalldocs
 }

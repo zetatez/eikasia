@@ -132,7 +132,6 @@ BUILD_DEPS = $(if $(SKIP_BUILD),,build-release)
 # $(call stage,bin_dir,doc_dir): install release binaries and docs into a tree.
 stage = install -m 0755 '$(CARGO_TARGET_DIR)/release/eka' '$(1)/eka' \
 	&& install -m 0755 '$(CARGO_TARGET_DIR)/release/eikasiad' '$(1)/eikasiad' \
-	&& ln -sf eka '$(1)/e' \
 	&& install -m 0644 README.md docs/DESIGN.md '$(2)/'
 
 # $(call unstage,dir): drop a staging tree, then the shared parent if empty.
@@ -165,7 +164,6 @@ build: ## Build debug binaries (eka, eikasiad)
 
 build-release: ## Build release binaries (also used by packaging)
 	$(CARGO) build --workspace --release --locked
-	@ln -sf eka '$(CARGO_TARGET_DIR)/release/e'
 
 build-install: ## Build the install binaries (eka + eikasiad)
 	@# Show what the build directory costs before it grows again. Printing only:
@@ -270,11 +268,10 @@ deps: ## Check build tools and print this distribution's install command
 
 release: package ## Build release and package for this OS/arch
 
-install: build-install ## Install eka/eikasiad (and e alias) to PREFIX/bin and web/dist to PREFIX/share/eikasia/web
+install: build-install ## Install eka/eikasiad to PREFIX/bin and web/dist to PREFIX/share/eikasia/web
 	@mkdir -p '$(DESTDIR)$(BINDIR)'
 	install -m 0755 '$(INSTALL_TARGET_DIR)/eka' '$(DESTDIR)$(BINDIR)/eka'
 	install -m 0755 '$(INSTALL_TARGET_DIR)/eikasiad' '$(DESTDIR)$(BINDIR)/eikasiad'
-	ln -sf eka '$(DESTDIR)$(BINDIR)/e'
 	@if [ -d '$(WEB_DIST)' ]; then \
 		mkdir -p '$(DESTDIR)$(PREFIX)/share/eikasia/web'; \
 		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eikasia/web/'; \
@@ -282,7 +279,7 @@ install: build-install ## Install eka/eikasiad (and e alias) to PREFIX/bin and w
 	else \
 		printf 'note: %s not found; skipping the web client (run `make web` first)\n' '$(WEB_DIST)'; \
 	fi
-	@printf 'installed eka, e (alias) and eikasiad to %s\n' '$(BINDIR)'
+	@printf 'installed eka and eikasiad to %s\n' '$(BINDIR)'
 
 package: web-if-node glibc-note package-$(NATIVE_FORMAT) ## Build the native package for this OS/arch
 
@@ -432,7 +429,6 @@ build-glibc: ## Build release binaries against GLIBC_FLOOR (docker/podman)
 			set +e; cargo build --release --workspace --locked; s=$$?; set -e; \
 			chown -Rh $$HOST_UID:$$HOST_GID /out 2>/dev/null || true; \
 			exit $$s'
-	@ln -sf eka '$(GLIBC_TARGET_DIR)/release/e'
 
 dist-glibc: build-glibc ## Build Linux packages from the GLIBC_FLOOR binaries
 	@$(MAKE) --no-print-directory dist-linux SKIP_BUILD=1 \

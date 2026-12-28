@@ -35,7 +35,6 @@ try {
         if (-not (Test-Path $path)) { throw "missing $path" }
         Write-Host "built $((Resolve-Path $path).Path)"
     }
-    Copy-Item (Join-Path $out 'eka.exe') (Join-Path $out 'e.exe') -Force
 }
 finally {
     Pop-Location

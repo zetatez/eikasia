@@ -26,7 +26,6 @@ UninstallDisplayIcon={app}\eka.exe
 
 [Files]
 Source: "{#SourceDir}\eka.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\e.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\eikasiad.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README-WINDOWS.txt"; DestDir: "{app}"; Flags: ignoreversion
 
