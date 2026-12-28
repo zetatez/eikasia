@@ -36,9 +36,15 @@ export function SessionPane({
     >
       <header className={`pane-head ${compactHeader ? "compact" : ""}`}>
         <div className="pane-title">
-          <span className={`status-dot tone-${status.tone}`} aria-hidden="true" />
+          {status.label === "running" ? (
+            <span className="pane-running-spin" role="img" aria-label="Running" title="Running">
+              <TranscriptIcon name="spinner" size={13} />
+            </span>
+          ) : (
+            <span className={`status-dot tone-${status.tone}`} aria-hidden="true" />
+          )}
           <h2 title={`${session.name}\n${session.cwd}`}>{session.name}</h2>
-          {status.tone !== "neutral" ? (
+          {status.tone !== "neutral" && status.label !== "running" ? (
             <span className={`status-pill tone-${status.tone}`}>{status.label}</span>
           ) : null}
           {pendingCount > 1 ? <span className="badge badge-warn">{pendingCount} waiting</span> : null}

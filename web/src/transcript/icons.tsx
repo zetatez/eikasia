@@ -48,6 +48,8 @@ const ICONS = {
   ),
   "rotate-left": <path d="M4 9a8 8 0 1 1 2 6 M4 4v5h5" />,
   "rotate-right": <path d="M20 9a8 8 0 1 0-2 6 M20 4v5h-5" />,
+  // TUI spinner frames (`glyphs.rs`): an open arc that rotates while running.
+  spinner: <path d="M12 4a8 8 0 1 1-8 8" />,
   // TUI `view_image` ▣: pane / overlay marker.
   pane: <path d="M4 5h16v14H4z M10 5v14" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,

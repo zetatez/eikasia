@@ -8,6 +8,7 @@ import { useCommandRunner } from "../commandRunner";
 import { Composer } from "../composer/Composer";
 import { ProjectsPanel } from "../features/ProjectsPanel";
 import { SessionRail } from "../panes/SessionRail";
+import { SessionPane } from "../panes/Pane";
 import { TabbyTabs } from "../panes/TabbyTabs";
 import { initialAppState } from "../state/store";
 import { Transcript } from "../transcript/Transcript";
@@ -565,6 +566,42 @@ describe("Transcript message actions", () => {
 });
 
 describe("Transcript icons", () => {
+  it("renders a rotating TUI-style spinner for a running pane and drops the running text pill", () => {
+    const running = session({ id: "s1", name: "Running thread", status: "running" });
+    const runtime = makeRuntime({ state: railOpenState({ sessions: [running] }) });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionPane session={running} focused onFocus={vi.fn()} />
+      </RuntimeTestProvider>,
+    );
+    const title = container.querySelector(".pane-title")!;
+    const spin = title.querySelector(".pane-running-spin");
+    expect(spin).not.toBeNull();
+    expect(spin!.querySelector('.transcript-icon[data-icon="spinner"]')).not.toBeNull();
+    expect(spin).toHaveAttribute("aria-label", "Running");
+    expect(spin).toHaveAttribute("title", "Running");
+    expect(title.querySelector(".status-pill")).toBeNull();
+    expect(title).not.toHaveTextContent("running");
+
+    const idle = session({ id: "s1", name: "Idle thread", status: "idle" });
+    const idleRuntime = makeRuntime({ state: railOpenState({ sessions: [idle] }) });
+    const idleRender = render(
+      <RuntimeTestProvider runtime={idleRuntime}>
+        <SessionPane session={idle} focused onFocus={vi.fn()} />
+      </RuntimeTestProvider>,
+    );
+    expect(idleRender.container.querySelector(".pane-running-spin")).toBeNull();
+    expect(idleRender.container.querySelector(".pane-title .status-dot")).not.toBeNull();
+
+    const layout = readFileSync(resolve(process.cwd(), "src/styles/layout.css"), "utf8");
+    expect(layout).toMatch(/\.pane-title h2\s*\{[^}]*font-size:\s*var\(--font-sm\)/);
+    expect(layout).toMatch(/\.pane-title h2\s*\{[^}]*font-weight:\s*500/);
+    expect(layout).not.toMatch(/\.pane-title h2\s*\{[^}]*font-weight:\s*[67]00/);
+    expect(layout).toMatch(/\.pane-running-spin\s*\{[^}]*color:\s*var\(--accent\)/);
+    expect(layout).toMatch(/\.pane-running-spin \.transcript-icon\s*\{[^}]*animation:\s*spin 0\.9s linear infinite/);
+    expect(layout).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.pane-running-spin \.transcript-icon\s*\{[^}]*animation:\s*none/);
+  });
+
   it("renders inline SVG icons instead of Unicode glyphs for tools, reasoning and meta rows", () => {
     const base = initialAppState();
     const row = session();

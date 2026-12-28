@@ -433,12 +433,30 @@ body.rail-resizing .session-rail { transition: none; }
 .pane-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pane-title h2 {
   margin: 0;
-  font-size: var(--font-ui);
-  font-weight: 600;
+  font-size: var(--font-sm);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+.pane-running-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+.pane-running-spin .transcript-icon {
+  display: block;
+  animation: spin 0.9s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pane-running-spin .transcript-icon {
+    animation: none;
+  }
 }
 .pane-title .status-pill, .pane-title .badge { flex: none; }
 .pane-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
