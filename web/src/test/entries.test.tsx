@@ -515,4 +515,64 @@ describe("Transcript icons", () => {
     expect(button).toHaveAttribute("aria-expanded", "true");
     expect(container.querySelector(".disclosure-arrow")!.classList.contains("open")).toBe(true);
   });
+
+  it("maps tool and meta states to the TUI glyph vocabulary as SVGs", () => {
+    const base = initialAppState();
+    const row = session();
+    const state = {
+      ...base,
+      sessions: [row],
+      transcripts: {
+        s1: {
+          session: row,
+          events: [
+            { seq: 1, ts: 1, kind: "tool_call", payload: { call_id: "c1", tool: "exec_command", arguments: { command: "ls" } } },
+            { seq: 2, ts: 1, kind: "tool_result", payload: { call_id: "c1", tool: "exec_command", ok: true, output: "ok" } },
+            { seq: 3, ts: 1, kind: "tool_call", payload: { call_id: "c2", tool: "exec_command", arguments: { command: "false" } } },
+            { seq: 4, ts: 1, kind: "tool_result", payload: { call_id: "c2", tool: "exec_command", ok: false, output: "no" } },
+            { seq: 5, ts: 1, kind: "approval_resolved", payload: { decision: "approve", call_id: "c1" } },
+            { seq: 6, ts: 1, kind: "process_started", payload: { process_id: "p1", command: "sleep 1" } },
+            { seq: 7, ts: 1, kind: "process_exited", payload: { process_id: "p1", status: "exited", exit_code: 0 } },
+            { seq: 8, ts: 1, kind: "permission_evaluated", payload: { tool: "exec_command", action: "allow", risk: "low" } },
+            { seq: 9, ts: 1, kind: "snapshot", payload: { scope: "file", tool: "exec_command", ok: true, files: 1 } },
+          ],
+          hasMore: false,
+          queued: [],
+          goal: null,
+          loaded: true,
+          loading: false,
+          streaming: { turnId: null, text: "", reasoning: "" },
+          toolStatus: {},
+          pendingApprovals: [],
+          pendingInputs: [],
+          btw: null,
+          memorySuggestion: null,
+          subagents: {},
+        },
+      },
+    };
+    const runtime = makeRuntime({ state: state as never });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    // TUI `ok` is a filled dot, `failed` is x; both tool cards expose data-icon.
+    const icons = Array.from(container.querySelectorAll("svg.transcript-icon"));
+    const names = icons.map((icon) => icon.getAttribute("data-icon"));
+    expect(names).toContain("dot");
+    expect(names).toContain("x");
+    expect(names).toContain("half");
+    expect(names).toContain("square");
+    expect(names).toContain("shield");
+    expect(names).toContain("file");
+    // Every SVG icon is decorative and stroked with the shared line language.
+    for (const icon of icons) {
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+      expect(icon.getAttribute("fill")).toBe("none");
+      expect(icon.getAttribute("stroke")).toBe("currentColor");
+    }
+    const text = container.querySelector(".transcript")!.textContent ?? "";
+    expect(text).not.toMatch(/[▸▶▾◂■□✓✔✕✗●○◐◦◆⑂❯↩⇄⚠▤▥▦▣⌕⌗⧉✎✚◈◌◔☰☑❖❏↵⇣↻ⓘ]/);
+  });
 });

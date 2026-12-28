@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { TranscriptIcon } from "../transcript/icons";
 
 export interface PanelProps {
   title: string;
@@ -21,7 +22,7 @@ export function Panel({ title, subtitle, onClose, children, size = "normal", foo
             {subtitle ? <p className="muted small">{subtitle}</p> : null}
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close panel">
-            ✕
+            <TranscriptIcon name="x" />
           </button>
         </header>
         <div className="modal-body">{children}</div>

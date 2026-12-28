@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner } from "../commandRunner";
 import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import { TranscriptIcon } from "../transcript/icons";
 import { sessionStatus } from "./status";
 
 interface SessionGroup {
@@ -341,7 +342,9 @@ export function SessionRail() {
                     onClick={() => toggleGroup(group.key)}
                     title={group.root}
                   >
-                    <span className="caret" aria-hidden="true">{isCollapsed ? "▸" : "▾"}</span>
+                    <span className={`caret ${isCollapsed ? "" : "open"}`} aria-hidden="true">
+                      <TranscriptIcon name="chevron-right" size={12} />
+                    </span>
                     <span className="rail-group-name">{group.name}</span>
                     <span
                       className={`rail-kind ${group.isProject ? "kind-project" : "kind-dir"}`}
@@ -401,7 +404,11 @@ export function SessionRail() {
                             </span>
                             {waiting > 0 ? <span className="badge badge-warn">{waiting}</span> : null}
                             {session.archived ? <span className="badge badge-neutral">archived</span> : null}
-                            {inPane && !isFocused ? <span className="pane-mark" title="Open in pane">▣</span> : null}
+                            {inPane && !isFocused ? (
+                              <span className="pane-mark" title="Open in pane" aria-hidden="true">
+                                <TranscriptIcon name="pane" size={12} />
+                              </span>
+                            ) : null}
                           </button>
                           <details className="row-menu">
                             <summary className="icon-button tiny" aria-label={`Actions for ${session.name}`} title="Thread actions">

@@ -3,6 +3,7 @@ import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "../commandRunner";
 import { DEFAULT_LAYOUTS, LAYOUT_LABELS } from "../layout/layoutNames";
 import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import { TranscriptIcon } from "../transcript/icons";
 
 function baseName(path: string): string {
   if (!path) return "";
@@ -65,7 +66,7 @@ export function WorkspaceControls({ sessions }: { sessions: Session[] }) {
             aria-label="Rotate panes backward"
             onClick={() => rotatePane(-1)}
           >
-            ↺
+            <TranscriptIcon name="rotate-left" size={13} />
           </button>
           <button
             type="button"
@@ -74,7 +75,7 @@ export function WorkspaceControls({ sessions }: { sessions: Session[] }) {
             aria-label="Rotate panes forward"
             onClick={() => rotatePane(1)}
           >
-            ↻
+            <TranscriptIcon name="rotate-right" size={13} />
           </button>
         </>
       ) : null}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Event as SessionEvent, Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner } from "../commandRunner";
 import { Panel } from "../components/Panel";
+import { TranscriptIcon } from "../transcript/icons";
 import { errorMessage, useRuntime } from "../state/runtime";
 import { applyColorscheme, INHERIT_THEME } from "../theme";
 import {
@@ -2330,7 +2331,9 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
                     }}
                   >
                     {marked || (kind === "diff" && marks.includes(item.value)) ? (
-                      <span className="picker-row-mark">✓ </span>
+                      <span className="picker-row-mark" aria-hidden="true">
+                        <TranscriptIcon name="dot" size={12} />
+                      </span>
                     ) : null}
                     <span className="picker-row-label">
                       {header ? `▍ ${item.label}` : item.label}

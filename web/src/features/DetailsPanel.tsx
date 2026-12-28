@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
 import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import { TranscriptIcon } from "../transcript/icons";
 import { formatTime, relativeTime, useActiveSession, useRpcData, ErrorNote } from "./common";
 
 interface TodoItem {
@@ -305,7 +306,12 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
       <ul className="todo-list">
         {(todos.data?.items ?? []).map((item, index) => (
           <li key={index} className={`todo-item status-${item.status}`}>
-            <span className="todo-box" aria-hidden="true">{item.status === "completed" ? "✓" : item.status === "in_progress" ? "•" : "○"}</span>
+            <span className="todo-box" aria-hidden="true">
+              <TranscriptIcon
+                name={item.status === "completed" ? "dot" : item.status === "in_progress" ? "half" : "circle"}
+                size={12}
+              />
+            </span>
             <span>{item.content}</span>
             <span className="muted small">{item.status}</span>
           </li>

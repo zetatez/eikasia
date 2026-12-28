@@ -10,6 +10,7 @@ import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
 import { WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
 import { useRuntime } from "./state/runtime";
+import { TranscriptIcon } from "./transcript/icons";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -240,7 +241,7 @@ export function Workbench() {
               title="Toggle sidebar (Ctrl+B)"
               onClick={() => dispatch({ type: "ui/patch", patch: { railOpen: !railOpen } })}
             >
-              ☰
+              <TranscriptIcon name="menu" size={15} />
             </button>
             <div className="topbar-title">
               <span className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`} aria-hidden="true" />

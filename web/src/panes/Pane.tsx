@@ -1,6 +1,7 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useRuntime } from "../state/runtime";
 import { Transcript } from "../transcript/Transcript";
+import { TranscriptIcon } from "../transcript/icons";
 import { Tooltip } from "./Tooltip";
 import { sessionStatus } from "./status";
 
@@ -54,7 +55,7 @@ export function SessionPane({
                 openPanel("details", { sessionId: session.id });
               }}
             >
-              ⓘ
+              <TranscriptIcon name="info" />
             </button>
           </Tooltip>
           {closable ? (
@@ -68,7 +69,7 @@ export function SessionPane({
                   removePane(session.id);
                 }}
               >
-                ✕
+                <TranscriptIcon name="x" />
               </button>
             </Tooltip>
           ) : null}

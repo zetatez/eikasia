@@ -54,11 +54,19 @@ function MetaRow({
   );
 }
 
-function AuditDetails({ title, payload }: { title: string; payload: unknown }) {
+function AuditDetails({
+  title,
+  payload,
+  icon,
+}: {
+  title: string;
+  payload: unknown;
+  icon?: TranscriptIconName;
+}) {
   return (
     <details className="audit-details">
       <summary>
-        <SummaryContent>{title}</SummaryContent>
+        <SummaryContent icon={icon}>{title}</SummaryContent>
       </summary>
       <pre className="tool-pre">{JSON.stringify(payload, null, 2)}</pre>
     </details>
@@ -166,7 +174,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       );
     case "approval_resolved":
       return (
-        <MetaRow icon="check">
+        <MetaRow icon="dot" tone="ok">
           Approval {p.decision ?? "resolved"} for <span className="mono">{p.call_id || p.approval_id}</span>
         </MetaRow>
       );
@@ -181,7 +189,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
     }
     case "input_answered":
       return (
-        <MetaRow icon="check">
+        <MetaRow icon="dot" tone="ok">
           Answered question
           {p.answers && typeof p.answers === "object"
             ? `: ${Object.values(p.answers as Record<string, string[]>)
@@ -192,14 +200,14 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       );
     case "patch_applied":
       return (
-        <MetaRow icon="check" tone="ok">
+        <MetaRow icon="dot" tone="ok">
           Patch applied to <span className="mono">{p.path || p.patch_id}</span>
           {typeof p.hunks?.length === "number" && p.hunks.length > 0 ? ` · ${p.hunks.length} hunks` : ""}
         </MetaRow>
       );
     case "patch_rejected":
       return (
-        <MetaRow icon="x" tone="warn">
+        <MetaRow icon="x" tone="error">
           Patch rejected{p.path ? ` for ${p.path}` : ""}{p.message ? ` — ${p.message}` : p.reason ? ` — ${p.reason}` : ""}
         </MetaRow>
       );
@@ -226,14 +234,14 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       );
     case "process_started":
       return (
-        <MetaRow icon="play">
+        <MetaRow icon="half" tone="accent">
           Background process {p.process_id ? `#${p.process_id}` : ""} started
           {p.command ? <code className="inline-code">{p.command}</code> : null}
         </MetaRow>
       );
     case "process_exited":
       return (
-        <MetaRow icon="square">
+        <MetaRow icon="square" tone={p.exit_code === 0 || p.exit_code == null ? "ok" : "error"}>
           Background process {p.process_id ? `#${p.process_id}` : ""} {p.status || "exited"}
           {p.exit_code !== undefined && p.exit_code !== null ? ` · code ${p.exit_code}` : ""}
         </MetaRow>
@@ -250,6 +258,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
         <AuditDetails
           title={`Permission: ${p.tool || "tool"} · ${p.action || "decision"}${p.risk ? ` (${p.risk})` : ""}`}
           payload={p}
+          icon="shield"
         />
       );
     case "snapshot":
@@ -257,6 +266,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
         <AuditDetails
           title={`Snapshot ${p.scope || "file"} · ${p.tool || "tool"} · ${p.ok ? "ok" : "failed"}${p.files ? ` · ${p.files} files` : ""}`}
           payload={p}
+          icon="file"
         />
       );
     case "hook_run":
@@ -264,10 +274,11 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
         <AuditDetails
           title={`Hook ${p.plugin || ""}${p.point ? ` · ${p.point}` : ""} · ${p.ok ? "ok" : "failed"}`}
           payload={p}
+          icon="note"
         />
       );
     default:
-      return <AuditDetails title={event.kind} payload={p} />;
+      return <AuditDetails title={event.kind} payload={p} icon="note" />;
   }
 }
 

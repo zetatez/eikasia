@@ -120,7 +120,9 @@
   font-weight: 500;
 }
 .rail-group-toggle:hover { background: var(--bg-hover); }
-.rail-group-toggle .caret { color: var(--muted); width: 8px; font-size: 0.6rem; flex: none; opacity: 0.75; }
+.rail-group-toggle .caret { display: inline-flex; color: var(--muted); width: 12px; height: 12px; align-items: center; justify-content: center; flex: none; opacity: 0.75; }
+.rail-group-toggle .caret .transcript-icon { transition: transform 0.12s ease; }
+.rail-group-toggle .caret.open .transcript-icon { transform: rotate(90deg); }
 .rail-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rail-group-count {
   margin-left: auto;
@@ -188,7 +190,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.pane-mark { color: var(--accent-strong); font-size: var(--font-xs); margin-top: 2px; }
+.pane-mark { display: inline-flex; align-items: center; color: var(--accent-strong); font-size: var(--font-xs); margin-top: 2px; }
 .rail-session .badge { flex: 0 0 auto; margin-top: 0; }
 .rail-session .row-menu > summary { color: var(--muted); opacity: 0.6; }
 .rail-session:hover .row-menu > summary,
@@ -642,7 +644,7 @@
   box-shadow: var(--shadow-pop);
   font-size: var(--font-sm);
 }
-.toast-icon { flex: none; font-weight: 700; line-height: 1.45; }
+.toast-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-top: 2px; }
 .toast-success { border-color: var(--ok-border); }
 .toast-success .toast-icon { color: var(--ok); }
 .toast-error { border-color: var(--error-border); }

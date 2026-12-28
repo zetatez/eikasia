@@ -1,5 +1,6 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useRuntime } from "../state/runtime";
+import { TranscriptIcon } from "../transcript/icons";
 import { sessionStatus } from "./status";
 
 export function TabbyTabs({
@@ -46,7 +47,7 @@ export function TabbyTabs({
                 onClose(session.id);
               }}
             >
-              ✕
+              <TranscriptIcon name="x" />
             </button>
           </div>
         );

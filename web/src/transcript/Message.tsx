@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { SummaryContent } from "./icons";
+import { SummaryContent, TranscriptIcon } from "./icons";
 import { Markdown } from "./Markdown";
 import { attachmentUrl, type ImageAttachmentInfo } from "./utils";
 
@@ -104,7 +104,12 @@ export const AssistantMessage = memo(function AssistantMessage({
     <article className={`msg msg-assistant ${cancelled ? "cancelled" : ""}`}>
       <header className="msg-head">
         <span className="msg-author">eikasia</span>
-        {phase === "commentary" ? <span className="msg-phase muted tiny">commentary</span> : null}
+        {phase === "commentary" ? (
+          <span className="msg-phase muted tiny">
+            <TranscriptIcon name="dot" />
+            commentary
+          </span>
+        ) : null}
         {cancelled ? <span className="badge badge-warn">partial</span> : null}
         <UsageLine usage={payload.usage} />
       </header>

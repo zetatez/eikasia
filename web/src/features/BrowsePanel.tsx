@@ -4,6 +4,7 @@ import { useRuntime } from "../state/runtime";
 import { fetchWebConfig } from "../api/web";
 import type { BrowseResult } from "../api/web";
 import type { Session } from "../../../clients/ts/src/index.ts";
+import { TranscriptIcon } from "../transcript/icons";
 import { ErrorNote, useActiveSession } from "./common";
 
 export function BrowsePanel({ context }: { context: Record<string, unknown> }) {
@@ -202,7 +203,9 @@ export function BrowsePanel({ context }: { context: Record<string, unknown> }) {
             disabled={entry.kind !== "dir"}
             title={entry.kind === "dir" ? `Open ${entry.path}` : entry.path}
           >
-            <span className="browse-icon" aria-hidden="true">{entry.kind === "dir" ? "▸" : "·"}</span>
+            <span className="browse-icon" aria-hidden="true">
+              <TranscriptIcon name={entry.kind === "dir" ? "chevron-right" : "file"} size={13} />
+            </span>
             <span className="browse-name">{entry.name}</span>
             {entry.git ? <span className="badge badge-neutral">git</span> : null}
           </button>

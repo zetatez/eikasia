@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useRuntime } from "../state/runtime";
 import type { Toast } from "../state/store";
+import { TranscriptIcon } from "../transcript/icons";
 
 function ToastRow({ toast }: { toast: Toast }) {
   const { dispatch } = useRuntime();
@@ -10,11 +11,20 @@ function ToastRow({ toast }: { toast: Toast }) {
     }, toast.kind === "error" ? 8000 : 4500);
     return () => clearTimeout(timer);
   }, [dispatch, toast.id, toast.kind]);
+  // TUI glyph semantics: failed ✗, ok ●, warning ⚠, note/info.
   const icon =
-    toast.kind === "error" ? "✕" : toast.kind === "success" ? "✓" : toast.kind === "warning" ? "!" : "i";
+    toast.kind === "error"
+      ? "x"
+      : toast.kind === "success"
+        ? "dot"
+        : toast.kind === "warning"
+          ? "alert"
+          : "info";
   return (
     <div className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
-      <span className="toast-icon" aria-hidden="true">{icon}</span>
+      <span className="toast-icon" aria-hidden="true">
+        <TranscriptIcon name={icon} size={13} />
+      </span>
       <span className="toast-message">{toast.message}</span>
       <button
         type="button"
@@ -22,7 +32,7 @@ function ToastRow({ toast }: { toast: Toast }) {
         aria-label="Dismiss notification"
         onClick={() => dispatch({ type: "toast/dismiss", id: toast.id })}
       >
-        ✕
+        <TranscriptIcon name="x" size={12} />
       </button>
     </div>
   );

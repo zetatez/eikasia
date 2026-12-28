@@ -14,6 +14,7 @@ import type { Session, SessionMode } from "../../../clients/ts/src/index.ts";
 import { parseSlashInCatalog, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
 import { useRuntime } from "../state/runtime";
+import { TranscriptIcon } from "../transcript/icons";
 
 interface Attachment {
   id: number;
@@ -800,7 +801,7 @@ export function Composer({ session }: { session: Session }) {
                 aria-label={`Remove ${item.name}`}
                 onClick={() => removeImage(item.id)}
               >
-                ✕
+                <TranscriptIcon name="x" size={12} />
               </button>
             </div>
           ))}

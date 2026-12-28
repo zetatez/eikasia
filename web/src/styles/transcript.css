@@ -314,7 +314,7 @@ details[open] > summary .summary-chevron,
 .tool-icon { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; color: var(--muted); }
 .tool-icon.tone-ok { color: var(--ok); }
 .tool-icon.tone-failed { color: var(--error); }
-.tool-icon.tone-denied { color: var(--warn); }
+.tool-icon.tone-denied { color: var(--error); }
 .tool-icon.tone-running { color: var(--accent); }
 .tool-name { font-weight: 600; font-size: var(--font-sm); overflow-wrap: anywhere; }
 .tool-summary { min-width: 0; color: var(--muted); font-size: var(--font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
@@ -354,6 +354,8 @@ details[open] > summary .summary-chevron,
 .meta-error .meta-icon, .meta-error .meta-content { color: var(--error); }
 .meta-accent .meta-icon, .meta-accent .meta-content { color: var(--accent-strong); }
 .meta-ok .meta-icon, .meta-ok .meta-content { color: var(--ok); }
+.msg-phase { display: inline-flex; align-items: center; gap: 4px; }
+.msg-phase .transcript-icon { color: var(--muted); }
 .meta-expand { font-size: var(--font-sm); color: var(--muted); }
 .meta-expand > summary { cursor: pointer; padding: 2px 0; }
 .meta-expand > summary .summary-icon { color: var(--muted); }

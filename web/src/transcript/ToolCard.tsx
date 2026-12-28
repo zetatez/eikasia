@@ -57,6 +57,8 @@ export function ToolCard({
   );
   const output = typeof result?.output === "string" ? result.output : "";
   const argsText = prettyJson(args);
+  // TUI status_dot: ok ● (dot), failed/denied ✗ (x), running ◐ (half),
+  // idle □ (hollow circle). One glyph per state, so shape and colour agree.
   const iconTone = running ? "running" : denied ? "denied" : ok === false ? "failed" : hasResult ? "ok" : "pending";
 
   return (
@@ -72,13 +74,13 @@ export function ToolCard({
       >
         <span className={`tool-icon tone-${iconTone}`} aria-hidden="true">
           {running ? (
-            <span className="spinner tiny" />
+            <TranscriptIcon name="half" />
           ) : denied ? (
-            <TranscriptIcon name="ban" />
+            <TranscriptIcon name="x" />
           ) : ok === false ? (
             <TranscriptIcon name="x" />
           ) : hasResult ? (
-            <TranscriptIcon name="check" />
+            <TranscriptIcon name="dot" />
           ) : (
             <TranscriptIcon name="circle" />
           )}

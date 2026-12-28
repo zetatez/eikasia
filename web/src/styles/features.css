@@ -79,7 +79,7 @@
 }
 .browse-row:hover { background: var(--bg-hover); border-color: var(--border); }
 .browse-row.parent-row { border-color: var(--border); background: var(--bg-elev-2); margin-bottom: 3px; }
-.browse-icon { flex: none; width: 20px; text-align: center; color: var(--accent-strong); }
+.browse-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; color: var(--accent-strong); }
 .browse-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browse-row .badge { flex: none; }
 
@@ -249,7 +249,7 @@
 }
 .picker-simple-row { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; }
 .picker-row.selected { border-color: var(--accent); background: var(--accent-bg); }
-.picker-row-mark { flex: none; color: var(--accent-strong); font-weight: 600; }
+.picker-row-mark { flex: none; display: inline-flex; align-items: center; color: var(--accent-strong); margin-right: 3px; }
 .picker-header,
 .picker-header:disabled {
   cursor: default;
