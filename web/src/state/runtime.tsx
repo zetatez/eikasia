@@ -248,6 +248,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const approvalsFlightRef = useRef(
     new Map<string, { again: boolean; promise: Promise<void> }>(),
   );
+  // Coalesce concurrent ensureTranscript calls for the same session (mounted
+  // panes, the open-pane effect and the SSE handler can all ask at once).
+  const ensureFlightRef = useRef(new Map<string, Promise<void>>());
 
   const prefsApi = usePrefs();
   const prefRef = useRef(prefsApi.prefs);
@@ -457,33 +460,41 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     async (sessionId: string): Promise<void> => {
       const current = stateRef.current.transcripts[sessionId];
       if (current?.loaded || current?.loading) return;
+      const inFlight = ensureFlightRef.current.get(sessionId);
+      if (inFlight) return inFlight;
       dispatch({ type: "transcript/loading", sessionId, loading: true });
-      try {
-        const attach = await rpc<AttachResult>("session.attach", {
-          session_id: sessionId,
-          tail: 400,
-        });
-        dispatch({ type: "session/upsert", session: attach.session });
-        dispatch({
-          type: "transcript/attach",
-          sessionId,
-          session: attach.session,
-          events: attach.events ?? [],
-          hasMore: Boolean(attach.has_more),
-          queued: attach.queued ?? [],
-          goal: attach.goal ?? null,
-        });
-        await refreshApprovals(sessionId);
-      } catch (error) {
-        if (isUnauthorized(error)) return;
-        dispatch({
-          type: "transcript/loading",
-          sessionId,
-          loading: false,
-          error: errorMessage(error),
-        });
-        notifyError(error, "load transcript");
-      }
+      const flight = (async () => {
+        try {
+          const attach = await rpc<AttachResult>("session.attach", {
+            session_id: sessionId,
+            tail: 400,
+          });
+          dispatch({ type: "session/upsert", session: attach.session });
+          dispatch({
+            type: "transcript/attach",
+            sessionId,
+            session: attach.session,
+            events: attach.events ?? [],
+            hasMore: Boolean(attach.has_more),
+            queued: attach.queued ?? [],
+            goal: attach.goal ?? null,
+          });
+          await refreshApprovals(sessionId);
+        } catch (error) {
+          if (isUnauthorized(error)) return;
+          dispatch({
+            type: "transcript/loading",
+            sessionId,
+            loading: false,
+            error: errorMessage(error),
+          });
+          notifyError(error, "load transcript");
+        } finally {
+          ensureFlightRef.current.delete(sessionId);
+        }
+      })();
+      ensureFlightRef.current.set(sessionId, flight);
+      return flight;
     },
     [notifyError, refreshApprovals, rpc],
   );
@@ -1103,6 +1114,25 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     void refreshCommands(focusedSessionId);
   }, [state.auth, state.activeCwd, focusedSessionId, refreshCommands]);
 
+  // Every session opened in any workspace pane gets a transcript, focused or
+  // not. The SSE handler drops scoped notifications for sessions without a
+  // transcript entry, so an unfocused pane would otherwise never receive
+  // events until it was clicked.
+  const openSessionKey = useMemo(() => {
+    if (state.auth !== "authenticated") return "";
+    const ids = new Set<string>();
+    for (const workspace of Object.values(state.workspaces)) {
+      for (const id of workspace.sessions ?? []) ids.add(id);
+    }
+    return [...ids].sort().join("\n");
+  }, [state.auth, state.workspaces]);
+  useEffect(() => {
+    if (!openSessionKey) return;
+    for (const id of openSessionKey.split("\n")) {
+      if (id) void ensureTranscript(id);
+    }
+  }, [openSessionKey, ensureTranscript]);
+
   // Persist workspace changes with a debounce whenever anything is dirty.
   const saverRef = useRef<WorkspaceSaver | null>(null);
   if (!saverRef.current) {
@@ -1191,8 +1221,15 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       syncing = true;
       try {
         if (refreshList) await refreshSessionsInternal();
+        const openIds = new Set<string>();
+        for (const workspace of Object.values(stateRef.current.workspaces)) {
+          for (const id of workspace.sessions ?? []) openIds.add(id);
+        }
+        for (const id of openIds) {
+          if (!stateRef.current.transcripts[id]?.loaded) await ensureTranscript(id);
+        }
         const entries = Object.entries(stateRef.current.transcripts).filter(
-          ([, transcript]) => transcript.loaded,
+          ([id, transcript]) => transcript.loaded && (openIds.has(id) || transcript.events.length > 0),
         );
         // Fill gaps in parallel batches so a reconnect with many open panes
         // finishes quickly without flooding the daemon with hundreds of calls.
@@ -1227,7 +1264,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       const batches = [...pendingDeltas.entries()];
       pendingDeltas.clear();
       for (const [id, pending] of batches) {
-        if (!stateRef.current.transcripts[id]) continue;
+        const openInPane = Object.values(stateRef.current.workspaces).some(
+          (workspace) => (workspace.sessions ?? []).includes(id),
+        );
+        if (!stateRef.current.transcripts[id] && !openInPane) continue;
         // The token text lives in the small streaming store (subscribed only by
         // the live region), so a frame does not replace the app state and
         // re-render the whole tree. Only a turn id change touches the reducer.
@@ -1265,12 +1305,26 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
     const handleNotification = (notification: Notification) => {
       const sessionId = notificationSessionId(notification);
+      const openInPane =
+        sessionId !== undefined &&
+        Object.values(stateRef.current.workspaces).some((workspace) =>
+          (workspace.sessions ?? []).includes(sessionId),
+        );
       if (
         sessionId &&
         transcriptScoped(notification.method) &&
-        !stateRef.current.transcripts[sessionId]
+        !stateRef.current.transcripts[sessionId] &&
+        !openInPane
       ) {
         return;
+      }
+      if (
+        sessionId &&
+        transcriptScoped(notification.method) &&
+        openInPane &&
+        !stateRef.current.transcripts[sessionId]
+      ) {
+        void ensureTranscript(sessionId);
       }
       if (
         sessionId &&

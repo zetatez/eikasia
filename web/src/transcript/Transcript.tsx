@@ -422,12 +422,16 @@ const EmptyTranscriptHint = memo(function EmptyTranscriptHint({
   );
 });
 
-export function Transcript({ sessionId }: { sessionId: string }) {
-  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, openPanel } = useRuntime();
+export function Transcript({ sessionId, focused = false }: { sessionId: string; focused?: boolean }) {
+  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel } = useRuntime();
   const transcript = state.transcripts[sessionId];
   const filter = state.ui.search.trim().toLowerCase();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const lastScrollHeightRef = useRef(0);
+  const pinFrameRef = useRef<number | ReturnType<typeof setTimeout> | null>(null);
+  const wasFocusedRef = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const [windowLimit, setWindowLimit] = useState(TRANSCRIPT_WINDOW);
   const [btwBusy, setBtwBusy] = useState(false);
@@ -502,18 +506,77 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     [pendingApprovals],
   );
 
-  const keepStick = useCallback(() => {
+  const pinToBottom = useCallback(() => {
     const element = scrollRef.current;
-    if (element && stickRef.current) element.scrollTop = element.scrollHeight;
+    if (!element || !stickRef.current) return;
+    element.scrollTop = element.scrollHeight;
+    lastScrollTopRef.current = element.scrollTop;
+    lastScrollHeightRef.current = element.scrollHeight;
+    if (pinFrameRef.current !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrameRef.current as number);
+      else clearTimeout(pinFrameRef.current as ReturnType<typeof setTimeout>);
+    }
+    // A second pin after layout settles (content-visibility rows growing)
+    // keeps the view on the latest line without being treated as a user scroll.
+    const settle = () => {
+      pinFrameRef.current = null;
+      const node = scrollRef.current;
+      if (node && stickRef.current) {
+        node.scrollTop = node.scrollHeight;
+        lastScrollTopRef.current = node.scrollTop;
+        lastScrollHeightRef.current = node.scrollHeight;
+      }
+    };
+    pinFrameRef.current =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(settle)
+        : setTimeout(settle, 16);
   }, []);
+
+  const keepStick = useCallback(() => {
+    pinToBottom();
+  }, [pinToBottom]);
+
+  // Every mounted pane must own a transcript: without one the SSE handler in
+  // runtime.tsx drops that session's events (see transcriptScoped), which is
+  // why unfocused panes could stay frozen on an old event until clicked.
+  useEffect(() => {
+    void ensureTranscript(sessionId);
+  }, [sessionId, ensureTranscript]);
 
   useEffect(() => {
     stickRef.current = true;
     setShowJump(false);
     setWindowLimit(TRANSCRIPT_WINDOW);
+    lastScrollTopRef.current = 0;
+    lastScrollHeightRef.current = 0;
+    pinToBottom();
+  }, [sessionId, pinToBottom]);
+
+  // Focusing a pane again returns it to the live tail and clears any stale
+  // "↓ Latest" left from an earlier manual scroll; losing focus must not
+  // reset the user's reading position.
+  useEffect(() => {
+    if (focused && !wasFocusedRef.current) {
+      stickRef.current = true;
+      setShowJump(false);
+      pinToBottom();
+    }
+    wasFocusedRef.current = focused;
+  }, [focused, pinToBottom]);
+
+  // Re-pin after layout changes (pane resize, layout switch, early events).
+  // PaneGrid/SessionPane own the boxes, so the observer covers resize/layout.
+  useEffect(() => {
     const element = scrollRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [sessionId]);
+    if (!element) return;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      pinToBottom();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [pinToBottom, transcript?.loaded]);
 
   const jumpRef = useRef(0);
   useEffect(() => {
@@ -534,9 +597,7 @@ export function Transcript({ sessionId }: { sessionId: string }) {
   }, [events, sessionId, state.ui.historyJump, windowLimit]);
 
   useEffect(() => {
-    const element = scrollRef.current;
-    if (!element || !stickRef.current) return;
-    element.scrollTop = element.scrollHeight;
+    pinToBottom();
   }, [
     events.length,
     queued.length,
@@ -546,23 +607,63 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     btw?.text,
     btw?.done,
     memorySuggestion?.text,
+    windowedEvents.length,
+    transcript?.loaded,
+    transcript?.loading,
+    pinToBottom,
   ]);
+
+  useEffect(() => {
+    return () => {
+      if (pinFrameRef.current !== null) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrameRef.current as number);
+        else clearTimeout(pinFrameRef.current as ReturnType<typeof setTimeout>);
+        pinFrameRef.current = null;
+      }
+    };
+  }, []);
 
   const onScroll = () => {
     const element = scrollRef.current;
     if (!element) return;
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const top = element.scrollTop;
+    const height = element.scrollHeight;
+    if (height < lastScrollHeightRef.current) {
+      // The rendered list shrank (windowed slice, compacted card or hidden
+      // row) and the browser clamped scrollTop: that is not the user scrolling
+      // away from the tail, so keep following and never raise "Latest".
+      lastScrollHeightRef.current = height;
+      lastScrollTopRef.current = top;
+      const clamped = height - top - element.clientHeight;
+      if (clamped < 96) {
+        stickRef.current = true;
+        setShowJump(false);
+      } else if (stickRef.current) {
+        pinToBottom();
+      }
+      return;
+    }
+    lastScrollHeightRef.current = height;
+    const distance = height - top - element.clientHeight;
     const near = distance < 96;
-    stickRef.current = near;
-    setShowJump(!near);
+    if (near) {
+      stickRef.current = true;
+      setShowJump(false);
+    } else if (top < lastScrollTopRef.current - 1) {
+      // Only a real upward move away from the tail unlocks following;
+      // content-visibility height estimates or window slice changes can move
+      // `distance` without the user scrolling, and must not raise "Latest".
+      stickRef.current = false;
+      setShowJump(true);
+    }
+    lastScrollTopRef.current = top;
   };
 
   const jumpToLatest = () => {
-    const element = scrollRef.current;
-    if (!element) return;
-    element.scrollTop = element.scrollHeight;
     stickRef.current = true;
     setShowJump(false);
+    lastScrollTopRef.current = Number.POSITIVE_INFINITY;
+    pinToBottom();
   };
 
   const cancelBtw = async () => {

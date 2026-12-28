@@ -77,7 +77,7 @@ export function SessionPane({
         </div>
       </header>
       <div className="pane-body">
-        <Transcript sessionId={session.id} />
+        <Transcript sessionId={session.id} focused={focused} />
       </div>
     </section>
   );
