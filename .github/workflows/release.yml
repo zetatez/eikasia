@@ -43,6 +43,10 @@ jobs:
             os: ubuntu-22.04-arm
             package: dist-linux
             artifact: linux-aarch64
+          - name: linux-x86_64-legacy
+            os: ubuntu-22.04
+            package: dist-glibc-legacy
+            artifact: linux-x86_64-legacy
           - name: macos-x86_64
             os: macos-15-intel
             package: package-darwin
@@ -130,7 +134,10 @@ jobs:
           merge-multiple: true
       - name: Generate installer checksums
         working-directory: dist
-        run: sha256sum -- *.tar.gz *.zip > SHA256SUMS
+        run: sha256sum -- *.tar.gz *.zip *.deb *.rpm *.rb *.pkg.tar.* > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          generate_release_notes: true
+          body: |
+            Linux assets: `.deb` (amd64/arm64), `.rpm` (x86_64/aarch64), Arch package (x86_64), portable `.tar.gz`, and `linux-glibc231` tar/deb for Debian 11 / Ubuntu 20.04 (glibc 2.31, x86_64). The main Linux binaries need glibc 2.35+ (Ubuntu 22.04+, Debian 12/13, Fedora 36+, Arch). `scripts/install.sh` picks the right asset for the host. macOS assets (x86_64/arm64) need macOS 11+. Windows is an experimental zip.

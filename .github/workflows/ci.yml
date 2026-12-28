@@ -58,6 +58,22 @@ jobs:
       - name: Smoke-test on supported distributions
         run: scripts/compat.sh target/release
 
+  legacy-glibc:
+    name: Distribution compatibility (glibc 2.31)
+    # Builds the fallback binaries used by older releases of Debian (11) and
+    # Ubuntu (20.04) and checks them in containers that still ship glibc 2.31.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          override: true
+      - name: Build legacy-glibc binaries and packages
+        run: make dist-glibc-legacy
+      - name: Smoke-test on glibc 2.31 distributions
+        run: EIKASIA_COMPAT_GLIBC=2.31 scripts/compat.sh target/glibc-legacy/release
+
   math:
     name: Math rendering
     runs-on: ubuntu-latest
