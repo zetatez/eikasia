@@ -1,4 +1,4 @@
-//! The client binary is `eka`; `e` is only installed as a compatibility alias.
+//! The client binary is `eka`; the old `e` compatibility alias is not installed.
 
 use std::process::Command;
 
