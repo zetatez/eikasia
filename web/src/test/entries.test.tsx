@@ -143,6 +143,27 @@ describe("entry points open the unified picker", () => {
     expect(screen.getByRole("button", { name: "+ thread" })).toBeInTheDocument();
   });
 
+  it("Workbench renders no top status row and forwards errors to toasts", () => {
+    const dispatch = vi.fn();
+    const runtime = makeRuntime({
+      state: stateWithSession({
+        status: "colorscheme → dark-desert (Vim Desert)",
+        error: "boom",
+      }),
+      dispatch,
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Workbench />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelector(".workbench-notice")).toBeNull();
+    expect(screen.queryByText(/colorscheme/)).toBeNull();
+    expect(screen.queryByText("boom")).toBeNull();
+    expect(dispatch).toHaveBeenCalledWith({ type: "toast/push", kind: "error", message: "boom" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "error/set", error: null });
+  });
+
   it("Composer keeps defaults quiet and opens pickers from the model chip and overflow menu", () => {
     const openPanel = vi.fn();
     const runtime = makeRuntime({ state: stateWithSession(), openPanel });

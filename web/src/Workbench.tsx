@@ -57,6 +57,14 @@ export function Workbench() {
   const railOpen = state.ui.railOpen;
 
   useEffect(() => {
+    // The top status row is gone; keep failures visible by surfacing them as
+    // toasts (the same channel RPC errors already use) and clearing the slot.
+    if (!state.error) return;
+    dispatch({ type: "toast/push", kind: "error", message: state.error });
+    dispatch({ type: "error/set", error: null });
+  }, [dispatch, state.error]);
+
+  useEffect(() => {
     let pendingSpace = false;
     let spaceTimer: ReturnType<typeof setTimeout> | undefined;
     const clearSpace = () => {
@@ -297,22 +305,6 @@ export function Workbench() {
           <div className="connection-banner" role="status">
             <span className="spinner tiny" aria-hidden="true" />
             {state.connection === "connecting" ? "Connecting to eikasiad…" : "Connection lost — reconnecting and filling missed events…"}
-          </div>
-        ) : null}
-
-        {state.error || state.status ? (
-          <div className={`workbench-notice ${state.error ? "tone-error" : "tone-info"}`} role={state.error ? "alert" : "status"}>
-            <span className="workbench-notice-text">{state.error ?? state.status}</span>
-            {state.error ? (
-              <button
-                type="button"
-                className="icon-button tiny"
-                aria-label="Dismiss error"
-                onClick={() => dispatch({ type: "error/set", error: null })}
-              >
-                ✕
-              </button>
-            ) : null}
           </div>
         ) : null}
 
