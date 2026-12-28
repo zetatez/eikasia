@@ -4,6 +4,7 @@ import { useCommandRunner, resolvedWorkspaceLayout } from "./commandRunner";
 import { CommandPalette } from "./components/CommandPalette";
 import { PanelHost } from "./components/PanelHost";
 import { ToastHost } from "./components/ToastHost";
+import { Composer } from "./composer/Composer";
 import { useMediaQuery, useVisualViewportHeight } from "./layout/hooks";
 import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
@@ -325,6 +326,7 @@ export function Workbench() {
             onBrowse={() => openPanel("browse", { purpose: "new" })}
           />
         </main>
+        {focusedSession ? <Composer session={focusedSession} /> : null}
       </div>
       <PanelHost />
       <CommandPalette />

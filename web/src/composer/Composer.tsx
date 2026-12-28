@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -85,6 +86,7 @@ export function Composer({ session }: { session: Session }) {
   const textRef = useRef(text);
   textRef.current = text;
   const lastSessionRef = useRef(sessionId);
+  const draftsRef = useRef<Map<string, string>>(new Map());
   const serverDraftRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
 
@@ -93,6 +95,8 @@ export function Composer({ session }: { session: Session }) {
   const previewsRef = useRef<Set<string>>(new Set());
   const nextAttachmentId = useRef(1);
   const [images, setImages] = useState<Attachment[]>([]);
+  const imagesRef = useRef<Attachment[]>([]);
+  const imagesBySessionRef = useRef<Map<string, Attachment[]>>(new Map());
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -114,6 +118,7 @@ export function Composer({ session }: { session: Session }) {
     (value: string) => {
       dirtyRef.current = true;
       historyIndexRef.current = -1;
+      draftsRef.current.set(sessionId, value);
       setText(value);
       textRef.current = value;
       dispatch({ type: "draft/set", sessionId, text: value });
@@ -121,17 +126,43 @@ export function Composer({ session }: { session: Session }) {
     [dispatch, sessionId],
   );
 
+  // Attachments are remembered per session so switching panes never sends one
+  // thread's images with another thread's prompt.
+  const setImagesFor = useCallback(
+    (target: string, updater: (previous: Attachment[]) => Attachment[]) => {
+      const previous =
+        imagesBySessionRef.current.get(target) ??
+        (target === lastSessionRef.current ? imagesRef.current : []);
+      const next = updater(previous);
+      imagesBySessionRef.current.set(target, next);
+      if (lastSessionRef.current === target) {
+        imagesRef.current = next;
+        setImages(next);
+      }
+    },
+    [],
+  );
+  const updateImages = useCallback(
+    (updater: (previous: Attachment[]) => Attachment[]) => setImagesFor(sessionId, updater),
+    [sessionId, setImagesFor],
+  );
+
   // Load the shared draft when the focused session changes, then keep it
   // persisted with a short debounce on the server's draft store.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const switched = lastSessionRef.current !== sessionId;
     if (switched) {
+      const previousId = lastSessionRef.current;
+      draftsRef.current.set(previousId, textRef.current);
+      imagesBySessionRef.current.set(previousId, imagesRef.current);
       lastSessionRef.current = sessionId;
       serverDraftRef.current = null;
       dirtyRef.current = false;
       setError(null);
-      setImages([]);
-      const local = state.drafts[sessionId] ?? "";
+      const savedImages = imagesBySessionRef.current.get(sessionId) ?? [];
+      imagesRef.current = savedImages;
+      setImages(savedImages);
+      const local = draftsRef.current.get(sessionId) ?? state.drafts[sessionId] ?? "";
       setText(local);
       textRef.current = local;
     }
@@ -140,10 +171,16 @@ export function Composer({ session }: { session: Session }) {
       .then((result) => {
         if (!alive) return;
         serverDraftRef.current = result.text ?? "";
-        if (!dirtyRef.current && lastSessionRef.current === sessionId) {
-          setText(result.text ?? "");
-          textRef.current = result.text ?? "";
-          dispatch({ type: "draft/set", sessionId, text: result.text ?? "" });
+        const serverText = result.text ?? "";
+        if (
+          !dirtyRef.current &&
+          lastSessionRef.current === sessionId &&
+          !draftsRef.current.has(sessionId)
+        ) {
+          draftsRef.current.set(sessionId, serverText);
+          setText(serverText);
+          textRef.current = serverText;
+          dispatch({ type: "draft/set", sessionId, text: serverText });
         }
       })
       .catch(() => {
@@ -181,10 +218,11 @@ export function Composer({ session }: { session: Session }) {
     seenSignalRef.current = signal.nonce;
     const next = state.drafts[sessionId] ?? "";
     dirtyRef.current = true;
+    draftsRef.current.set(sessionId, next);
     setText(next);
     textRef.current = next;
     if (signal.clearImages) {
-      setImages((previous) => {
+      updateImages((previous) => {
         for (const item of previous) {
           if (item.preview) {
             URL.revokeObjectURL(item.preview);
@@ -195,7 +233,7 @@ export function Composer({ session }: { session: Session }) {
       });
     }
     if (signal.images && signal.images.length > 0) {
-      setImages((previous) => {
+      updateImages((previous) => {
         const room = Math.max(0, maxImages - previous.length);
         const added: Attachment[] = signal.images!
           .filter((path) => !previous.some((item) => item.path === path))
@@ -213,7 +251,7 @@ export function Composer({ session }: { session: Session }) {
         return [...previous, ...added];
       });
     }
-  }, [maxImages, sessionId, state.composerSignal, state.drafts]);
+  }, [maxImages, sessionId, state.composerSignal, state.drafts, updateImages]);
 
   // Prompt history powers ArrowUp / ArrowDown navigation like the TUI editor.
   useEffect(() => {
@@ -352,6 +390,7 @@ export function Composer({ session }: { session: Session }) {
     }
     const accepted = imageFiles.slice(0, room);
     const prepared: Array<{ file: File; entry: Attachment }> = [];
+    const targetSession = sessionId;
     for (const file of accepted) {
       if (file.size > maxImageBytes) {
         setError(`${file.name || "image"} is ${formatSize(file.size)}; the limit is ${formatSize(maxImageBytes)}.`);
@@ -368,12 +407,12 @@ export function Composer({ session }: { session: Session }) {
       prepared.push({ file, entry });
     }
     if (prepared.length === 0) return;
-    setImages((previous) => [...previous, ...prepared.map((item) => item.entry)]);
+    setImagesFor(targetSession, (previous) => [...previous, ...prepared.map((item) => item.entry)]);
     await Promise.all(
       prepared.map(async ({ file, entry }) => {
         try {
           const uploaded = await uploadImage(file, entry.name);
-          setImages((previous) =>
+          setImagesFor(targetSession, (previous) =>
             previous.map((item) =>
               item.id === entry.id
                 ? {
@@ -389,7 +428,7 @@ export function Composer({ session }: { session: Session }) {
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          setImages((previous) =>
+          setImagesFor(targetSession, (previous) =>
             previous.map((item) =>
               item.id === entry.id ? { ...item, status: "error", error: message } : item,
             ),
@@ -401,7 +440,7 @@ export function Composer({ session }: { session: Session }) {
   };
 
   const removeImage = (id: number) => {
-    setImages((previous) => {
+    updateImages((previous) => {
       const target = previous.find((item) => item.id === id);
       if (target && target.preview) {
         URL.revokeObjectURL(target.preview);
@@ -411,8 +450,8 @@ export function Composer({ session }: { session: Session }) {
     });
   };
 
-  const clearImages = () => {
-    setImages((previous) => {
+  const clearSessionImages = (target: string) => {
+    setImagesFor(target, (previous) => {
       for (const item of previous) {
         if (item.preview) {
           URL.revokeObjectURL(item.preview);
@@ -423,19 +462,23 @@ export function Composer({ session }: { session: Session }) {
     });
   };
 
-  const clearPrompt = () => {
+  const clearSessionPrompt = (target: string) => {
+    draftsRef.current.set(target, "");
+    dispatch({ type: "draft/set", sessionId: target, text: "" });
+    void rpc("draft.set", { session_id: target, text: "" }).catch(() => undefined);
+    // A send that resolves after the user focused another pane must clear the
+    // originating session's draft without wiping the pane now on screen.
+    if (lastSessionRef.current !== target) return;
     dirtyRef.current = true;
     setText("");
     textRef.current = "";
-    dispatch({ type: "draft/set", sessionId, text: "" });
     serverDraftRef.current = "";
-    void rpc("draft.set", { session_id: sessionId, text: "" }).catch(() => undefined);
     setError(null);
   };
 
-  const clearComposer = () => {
-    clearPrompt();
-    clearImages();
+  const clearComposer = (target: string) => {
+    clearSessionPrompt(target);
+    clearSessionImages(target);
   };
 
   const running =
@@ -464,7 +507,7 @@ export function Composer({ session }: { session: Session }) {
         if (parsed) {
           // TUI prompt commands clear the draft before dispatch; /init then
           // installs its own prompt. Attachments stay untouched.
-          clearPrompt();
+          clearSessionPrompt(sessionId);
         }
         await runSlash(trimmed);
       } finally {
@@ -481,7 +524,7 @@ export function Composer({ session }: { session: Session }) {
         ready.map((item) => (item.path ? item.path : `blob:${item.blob}`)),
       );
       if (result.queued) toast("info", "Prompt queued behind the running turn");
-      clearComposer();
+      clearComposer(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       notifyError(err, "send prompt");
@@ -532,6 +575,7 @@ export function Composer({ session }: { session: Session }) {
     historyIndexRef.current = index;
     const value = index < 0 ? historyDraftRef.current : history[index];
     dirtyRef.current = true;
+    draftsRef.current.set(sessionId, value);
     setText(value);
     textRef.current = value;
     dispatch({ type: "draft/set", sessionId, text: value });

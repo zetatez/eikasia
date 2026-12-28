@@ -37,7 +37,9 @@ export function OpenPanePanel({ context }: { context: Record<string, unknown> })
   });
 
   const pick = async (session: Session) => {
-    await openSession(session.id);
+    // Adding a pane always makes it the focused pane, so the shared composer
+    // immediately targets the newly opened thread.
+    await openSession(session.id, { focus: true });
     closePanel();
   };
 

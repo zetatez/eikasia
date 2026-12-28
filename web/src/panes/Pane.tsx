@@ -1,5 +1,4 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { Composer } from "../composer/Composer";
 import { useRuntime } from "../state/runtime";
 import { Transcript } from "../transcript/Transcript";
 import { Tooltip } from "./Tooltip";
@@ -78,7 +77,6 @@ export function SessionPane({
       <div className="pane-body">
         <Transcript sessionId={session.id} />
       </div>
-      <Composer session={session} />
     </section>
   );
 }
