@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Composer } from "../composer/Composer";
-import { initialAppState } from "../state/store";
+import { emptyTranscript, initialAppState } from "../state/store";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
 
 function session(): Session {
@@ -180,5 +180,108 @@ describe("Composer toolbar", () => {
     ]);
     // Interrupt policy is not an inline chip.
     expect(screen.queryByText(/interrupt:/)).toBeNull();
+  });
+});
+
+describe("Composer double Escape recalls the last queued prompt", () => {
+  function queuedRuntime(queued: string[]) {
+    const base = initialAppState();
+    const s = session();
+    const recallQueued = vi.fn(async () => null);
+    const runtime = makeRuntime({
+      state: {
+        ...base,
+        sessions: [s],
+        workspaces: {
+          "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+        },
+        activeCwd: "/repo",
+        transcripts: { s1: { ...emptyTranscript(s), loaded: true, queued } },
+      } as never,
+      recallQueued: recallQueued as never,
+      rpc: vi.fn(async (method: string) => {
+        if (method === "draft.get") return { text: "" };
+        if (method === "draft.set") return { text: "" };
+        if (method === "session.input_history") return { events: [] };
+        return {};
+      }) as never,
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer session={s} />
+      </RuntimeTestProvider>,
+    );
+    return { recallQueued, runtime };
+  }
+
+  it("recalls the newest queued prompt only when Escape is pressed twice within 500ms", () => {
+    const now = vi.spyOn(Date, "now");
+    const { recallQueued } = queuedRuntime(["first", "second"]);
+    const input = screen.getByLabelText("Message input");
+
+    now.mockReturnValue(1000);
+    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+    expect(recallQueued).not.toHaveBeenCalled();
+
+    now.mockReturnValue(1400);
+    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+    expect(recallQueued).toHaveBeenCalledTimes(1);
+    expect(recallQueued).toHaveBeenCalledWith("s1");
+  });
+
+  it("does not recall when the second Escape arrives after the 500ms window", () => {
+    const now = vi.spyOn(Date, "now");
+    const { recallQueued } = queuedRuntime(["first", "second"]);
+    const input = screen.getByLabelText("Message input");
+
+    now.mockReturnValue(1000);
+    fireEvent.keyDown(input, { key: "Escape" });
+    now.mockReturnValue(1501);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(recallQueued).not.toHaveBeenCalled();
+  });
+
+  it("leaves a single Escape and composing keystrokes alone, and ignores empty queues", () => {
+    const now = vi.spyOn(Date, "now");
+    const { recallQueued } = queuedRuntime(["first"]);
+    const input = screen.getByLabelText("Message input");
+
+    now.mockReturnValue(2000);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(recallQueued).not.toHaveBeenCalled();
+
+    now.mockReturnValue(2100);
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    now.mockReturnValue(2200);
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(recallQueued).not.toHaveBeenCalled();
+
+    // The composing Escape happened within 500ms of the earlier one; it must
+    // not have armed recall either, so another plain Escape alone still waits.
+    now.mockReturnValue(2300);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(recallQueued).not.toHaveBeenCalled();
+  });
+
+  it("closes the slash menu first instead of recalling on Escape", () => {
+    const now = vi.spyOn(Date, "now");
+    const { recallQueued } = queuedRuntime(["first", "second"]);
+    const input = screen.getByLabelText("Message input");
+    fireEvent.change(input, { target: { value: "/" } });
+    expect(
+      screen.getByRole("listbox", { name: "Slash command suggestions" }),
+    ).toBeInTheDocument();
+
+    now.mockReturnValue(3000);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(
+      screen.queryByRole("listbox", { name: "Slash command suggestions" }),
+    ).toBeNull();
+    expect(recallQueued).not.toHaveBeenCalled();
+
+    // The Escape that closed the menu did not arm the double-Escape timer.
+    now.mockReturnValue(3100);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(recallQueued).not.toHaveBeenCalled();
   });
 });

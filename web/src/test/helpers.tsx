@@ -51,6 +51,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): RuntimeValue {
     cycleLayout: vi.fn(),
     sendPrompt: vi.fn(async () => ({ session: undefined as never, turn_id: "t", queued: false })),
     cancelTurn: vi.fn(async () => undefined),
+    recallQueued: vi.fn(async () => null),
     uploadImage: vi.fn(async () => ({ blob: "b", mime: "image/png", bytes: 1 })),
     openPanel: vi.fn(),
     closePanel: vi.fn(),

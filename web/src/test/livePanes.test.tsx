@@ -4,6 +4,7 @@ import type { Session } from "../../../clients/ts/src/index.ts";
 import { RuntimeProvider, useRuntime } from "../state/runtime";
 import { emptyTranscript, initialAppState } from "../state/store";
 import { appendStreaming, resetAllStreaming } from "../state/streaming";
+import { Composer } from "../composer/Composer";
 import { Transcript } from "../transcript/Transcript";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
 
@@ -424,5 +425,168 @@ describe("RuntimeProvider keeps every open pane live over SSE and gap fill", () 
       { timeout: 4000 },
     );
     expect(calls.filter((method) => method === "session.attach").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("RuntimeProvider queues and recalls prompts over SSE", () => {
+  it("double-click recalls a queued prompt into the composer and failures toast and resync", async () => {
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const encoder = new TextEncoder();
+    const sse = (notification: unknown) =>
+      encoder.encode(`data: ${JSON.stringify(notification)}\n\n`);
+    const recalls: Array<Record<string, unknown>> = [];
+    let queued = ["first", "second"];
+    let failRecall = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/events")) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller);
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      if (url.pathname === "/web/session") {
+        return jsonResponse({ web: true, authenticated: true, version: "test", csrf: "1" });
+      }
+      if (url.pathname === "/web/config") {
+        return jsonResponse({
+          version: "test",
+          layouts: { enabled: ["grid"], default: "grid" },
+          images: { max_prompt_images: 4, max_image_bytes: 1024 },
+          features: {},
+        });
+      }
+      if (url.pathname.endsWith("/rpc")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          id: number;
+          method: string;
+          params: Record<string, any>;
+        };
+        let result: unknown = {};
+        if (body.method === "session.list") {
+          result = { sessions: [s1], projects: [], counts: [] };
+        } else if (body.method === "workspace.get") {
+          result = { sessions: ["s1"], focused: "s1", layout: "grid" };
+        } else if (body.method === "session.attach") {
+          result = { session: s1, events: [], has_more: false, queued };
+        } else if (body.method === "approval.list") {
+          result = { approvals: [] };
+        } else if (body.method === "plugin.list") {
+          result = { plugins: [] };
+        } else if (body.method === "plugin.commands" || body.method === "commands.list") {
+          result = { commands: [] };
+        } else if (body.method === "draft.get" || body.method === "draft.set") {
+          result = { text: "" };
+        } else if (body.method === "session.input_history") {
+          result = { events: [] };
+        } else if (body.method === "prompt.recall") {
+          recalls.push(body.params);
+          if (failRecall) {
+            return jsonResponse({
+              id: body.id,
+              error: { code: "invalid_params", message: "queued prompt index is out of range" },
+            });
+          }
+          const index =
+            typeof body.params.index === "number" ? body.params.index : queued.length - 1;
+          const text = queued[index];
+          queued = queued.filter((_, item) => item !== index);
+          result = { session_id: "s1", text, images: [], queued };
+        }
+        return jsonResponse({ id: body.id, result });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    function Harness() {
+      const { state } = useRuntime();
+      return (
+        <div>
+          <div data-testid="queued">{state.transcripts.s1?.queued.join("|") ?? ""}</div>
+          <div data-testid="draft">{state.drafts.s1 ?? ""}</div>
+          <div data-testid="toasts">
+            {(state.toasts ?? []).map((toast) => toast.message).join("|")}
+          </div>
+          <Transcript sessionId="s1" focused />
+          <Composer session={s1} />
+        </div>
+      );
+    }
+
+    render(
+      <RuntimeProvider>
+        <Harness />
+      </RuntimeProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("queued").textContent).toBe("first|second"),
+    );
+    await waitFor(() => expect(controllers.length).toBeGreaterThan(0));
+    const cards = () => [...document.querySelectorAll(".msg-queued")];
+    expect(cards()).toHaveLength(2);
+    expect(cards()[0]).toHaveAttribute("title", "Double-click to edit this queued prompt");
+    expect(cards()[0]).toHaveAttribute(
+      "aria-label",
+      "Queued prompt: first. Double-click to edit",
+    );
+
+    // Failure: the queue is kept, a toast reports the error, and the session
+    // resyncs from the daemon.
+    fireEvent.doubleClick(cards()[1]);
+    await waitFor(() => expect(recalls).toHaveLength(1));
+    expect(recalls[0]).toEqual({ session_id: "s1", index: 1 });
+    await waitFor(() =>
+      expect(screen.getByTestId("toasts").textContent).toContain("recall queued prompt"),
+    );
+    expect(screen.getByTestId("queued").textContent).toBe("first|second");
+
+    // Success: the recalled prompt leaves the queue and lands in the shared
+    // composer.
+    failRecall = false;
+    fireEvent.doubleClick(cards()[0]);
+    await waitFor(() => expect(screen.getByTestId("queued").textContent).toBe("second"));
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Message input" })).toHaveValue("first"),
+    );
+    expect(screen.getByTestId("draft").textContent).toBe("first");
+    expect(recalls[1]).toEqual({ session_id: "s1", index: 0 });
+
+    // Another client's queue/recall notifications update the list in place.
+    const stream = controllers[controllers.length - 1];
+    // Open the stream first so the initial syncGaps resync settles before the
+    // notifications under test arrive.
+    act(() => {
+      stream.enqueue(sse({ method: "session.updated", params: s1 }));
+    });
+    await waitFor(() => expect(screen.getByTestId("queued").textContent).toBe("second"));
+    act(() => {
+      queued = ["second", "third"];
+      stream.enqueue(
+        sse({
+          method: "prompt.queued",
+          params: { session_id: "s1", position: 2, text: "third" },
+        }),
+      );
+    });
+    await waitFor(() => expect(screen.getByTestId("queued").textContent).toBe("second|third"));
+    act(() => {
+      queued = ["third"];
+      stream.enqueue(
+        sse({
+          method: "prompt.recalled",
+          params: { session_id: "s1", queued: ["third"] },
+        }),
+      );
+    });
+    await waitFor(() => expect(screen.getByTestId("queued").textContent).toBe("third"));
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toHaveTextContent("third");
   });
 });

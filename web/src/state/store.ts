@@ -350,6 +350,8 @@ export type Action =
   | { type: "transcript/turnCompleted"; sessionId: string; turnId?: string; error?: { code?: string; message?: string } | null }
   | { type: "transcript/queued"; sessionId: string; text: string }
   | { type: "transcript/queuedCleared"; sessionId: string }
+  | { type: "transcript/queuedSet"; sessionId: string; queued: string[] }
+  | { type: "transcript/queuedRemoved"; sessionId: string; index: number }
   | { type: "transcript/goal"; sessionId: string; goal: GoalState | null }
   | { type: "transcript/toolStarted"; sessionId: string; callId: string }
   | { type: "transcript/toolCompleted"; sessionId: string; callId: string; ok: boolean; denied?: boolean; durationMs?: number }
@@ -799,6 +801,13 @@ export function reducer(state: AppState, action: Action): AppState {
       }));
     case "transcript/queuedCleared":
       return updateTranscript(state, action.sessionId, (t) => ({ ...t, queued: [] }));
+    case "transcript/queuedSet":
+      return updateTranscript(state, action.sessionId, (t) => ({ ...t, queued: action.queued }));
+    case "transcript/queuedRemoved":
+      return updateTranscript(state, action.sessionId, (t) => ({
+        ...t,
+        queued: t.queued.filter((_, index) => index !== action.index),
+      }));
     case "transcript/goal":
       return updateTranscript(state, action.sessionId, (t) => ({ ...t, goal: action.goal }));
     case "transcript/toolStarted":
@@ -1217,7 +1226,19 @@ export function actionsForNotification(
       if (!sessionId) return [];
       return [{ type: "transcript/turnCompleted", sessionId, turnId: p.turn_id, error: p.error ?? null }];
     case "prompt.queued":
-      return [];
+      if (!sessionId) return [];
+      return typeof p.text === "string" && p.text
+        ? [{ type: "transcript/queued", sessionId, text: p.text }]
+        : [];
+    case "prompt.recalled":
+      if (!sessionId || !Array.isArray(p.queued)) return [];
+      return [
+        {
+          type: "transcript/queuedSet",
+          sessionId,
+          queued: p.queued.filter((item: unknown): item is string => typeof item === "string"),
+        },
+      ];
     case "prompt.failed":
       return [
         { type: "toast/push", kind: "error", message: String(p.error ?? "prompt failed") },

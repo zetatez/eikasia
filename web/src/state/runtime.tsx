@@ -80,6 +80,13 @@ export interface PluginCommandResult {
   output?: string | null;
 }
 
+export interface RecallQueuedResult {
+  session_id: string;
+  text: string;
+  images?: string[];
+  queued: string[];
+}
+
 export interface RuntimeValue {
   state: AppState;
   dispatch: (action: Action) => void;
@@ -113,6 +120,7 @@ export interface RuntimeValue {
   cycleLayout: () => void;
   sendPrompt: (sessionId: string, text: string, images?: string[]) => Promise<SubmitResult>;
   cancelTurn: (sessionId: string) => Promise<void>;
+  recallQueued: (sessionId: string, index?: number) => Promise<RecallQueuedResult | null>;
   uploadImage: (file: File | Blob, name?: string) => Promise<UploadedImage>;
   openPanel: (panel: string, context?: Record<string, unknown>) => void;
   closePanel: () => void;
@@ -199,6 +207,7 @@ function transcriptScoped(method: string): boolean {
     method === "turn.started" ||
     method === "turn.completed" ||
     method === "prompt.queued" ||
+    method === "prompt.recalled" ||
     method === "prompt.steered" ||
     method === "prompt.cancelled" ||
     method === "tool.started" ||
@@ -764,9 +773,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         images,
       });
       if (result.session) dispatch({ type: "session/upsert", session: result.session });
-      if (result.queued) {
-        dispatch({ type: "transcript/queued", sessionId, text });
-      }
+      // The daemon emits `prompt.queued` over SSE (with the text) for every
+      // client including this one, so the reducer appends it exactly once.
       return result;
     },
     [rpc],
@@ -784,6 +792,50 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
     },
     [notifyError, rpc, toast],
+  );
+
+  const recallQueued = useCallback(
+    async (sessionId: string, index?: number): Promise<RecallQueuedResult | null> => {
+      try {
+        const result = await rpc<RecallQueuedResult>(
+          "prompt.recall",
+          index === undefined ? { session_id: sessionId } : { session_id: sessionId, index },
+        );
+        dispatch({
+          type: "transcript/queuedSet",
+          sessionId,
+          queued: Array.isArray(result.queued) ? result.queued : [],
+        });
+        const previous = stateRef.current.drafts[sessionId] ?? "";
+        const merged =
+          previous.trim().length === 0 ? result.text : `${previous}\n${result.text}`;
+        dispatch({
+          type: "composer/insert",
+          sessionId,
+          text: merged,
+          replace: true,
+          images: result.images ?? [],
+        });
+        // Bring the shared composer to this session so the recalled text is
+        // the one the user is looking at.
+        focusPane(sessionId);
+        return result;
+      } catch (error) {
+        notifyError(error, "recall queued prompt");
+        try {
+          const attach = await rpc<AttachResult>("session.attach", {
+            session_id: sessionId,
+          });
+          if (Array.isArray(attach.queued)) {
+            dispatch({ type: "transcript/queuedSet", sessionId, queued: attach.queued });
+          }
+        } catch {
+          // Keep the queue view when the resync also fails.
+        }
+        return null;
+      }
+    },
+    [focusPane, notifyError, rpc],
   );
 
   const login = useCallback(async (password: string): Promise<void> => {
@@ -1506,6 +1558,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       cycleLayout,
       sendPrompt,
       cancelTurn,
+      recallQueued,
       uploadImage,
       openPanel,
       closePanel,
@@ -1551,6 +1604,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       cycleLayout,
       sendPrompt,
       cancelTurn,
+      recallQueued,
       uploadImage,
       openPanel,
       closePanel,

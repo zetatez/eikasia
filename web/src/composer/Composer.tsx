@@ -73,6 +73,7 @@ export function Composer({ session }: { session: Session }) {
     prefs,
     sendPrompt,
     cancelTurn,
+    recallQueued,
     uploadImage,
     notifyError,
     toast,
@@ -102,6 +103,7 @@ export function Composer({ session }: { session: Session }) {
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [mentionItems, setMentionItems] = useState<PickerItem[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionLoading, setMentionLoading] = useState(false);
@@ -111,6 +113,7 @@ export function Composer({ session }: { session: Session }) {
   const historyIndexRef = useRef(-1);
   const historyDraftRef = useRef("");
   const seenSignalRef = useRef(0);
+  const lastEscapeRef = useRef(0);
 
   const maxImages = state.config?.images.max_prompt_images ?? 4;
   const maxImageBytes = state.config?.images.max_image_bytes ?? 8 * 1024 * 1024;
@@ -252,6 +255,13 @@ export function Composer({ session }: { session: Session }) {
         return [...previous, ...added];
       });
     }
+    requestAnimationFrame(() => {
+      const element = textareaRef.current;
+      if (element) {
+        element.focus();
+        element.setSelectionRange(next.length, next.length);
+      }
+    });
   }, [maxImages, sessionId, state.composerSignal, state.drafts, updateImages]);
 
   // Prompt history powers ArrowUp / ArrowDown navigation like the TUI editor.
@@ -337,13 +347,19 @@ export function Composer({ session }: { session: Session }) {
 
   useEffect(() => {
     setSlashIndex(0);
+    setSlashDismissed(false);
+    lastEscapeRef.current = 0;
   }, [text]);
+
+  useEffect(() => {
+    lastEscapeRef.current = 0;
+  }, [sessionId]);
 
   const commandMatch = text.match(/^\s*([/:])([^\s]*)/);
   const slashPrefix = commandMatch && images.length === 0 ? (commandMatch[1] as "/" | ":") : null;
   const slashQuery =
     commandMatch && slashPrefix && !/\s/.test(text) ? commandMatch[2] : null;
-  const suggestions = useMemo<CommandDef[]>(() => {
+  const matchingSuggestions = useMemo<CommandDef[]>(() => {
     if (slashQuery === null) return [];
     const needle = slashQuery.toLowerCase();
     const matches = (command: CommandDef) =>
@@ -359,6 +375,7 @@ export function Composer({ session }: { session: Session }) {
     // canonical row once instead of a duplicate.
     return found;
   }, [catalog, slashQuery]);
+  const suggestions = slashDismissed ? [] : matchingSuggestions;
 
   const pickSuggestion = (command: CommandDef) => {
     const value = `${slashPrefix ?? "/"}${command.name} `;
@@ -591,7 +608,12 @@ export function Composer({ session }: { session: Session }) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) {
+      // An IME consumes Escape to cancel its candidate window; it must neither
+      // recall a queued prompt nor count as the first Escape of a pair.
+      if (event.key === "Escape") lastEscapeRef.current = 0;
+      return;
+    }
     if (suggestions.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -655,6 +677,31 @@ export function Composer({ session }: { session: Session }) {
     if (event.key === "Escape" && mentionItems.length > 0) {
       event.preventDefault();
       setMentionItems([]);
+      lastEscapeRef.current = 0;
+      return;
+    }
+    if (event.key === "Escape") {
+      // The slash menu owns Escape while it is open.
+      if (suggestions.length > 0) {
+        event.preventDefault();
+        setSlashDismissed(true);
+        lastEscapeRef.current = 0;
+        return;
+      }
+      const queued = state.transcripts[sessionId]?.queued ?? [];
+      if (queued.length === 0) {
+        lastEscapeRef.current = 0;
+        return;
+      }
+      const now = Date.now();
+      if (lastEscapeRef.current && now - lastEscapeRef.current <= 500) {
+        event.preventDefault();
+        lastEscapeRef.current = 0;
+        void recallQueued(sessionId);
+        return;
+      }
+      event.preventDefault();
+      lastEscapeRef.current = now;
       return;
     }
     if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) {

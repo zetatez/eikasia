@@ -247,6 +247,55 @@ describe("store transcript reduction", () => {
     expect(state.transcripts.s1.queued).toEqual([]);
     expect(state.transcripts.s1.goal).toBeNull();
   });
+
+  it("applies queued prompt notifications, recall lists and partial removals", () => {
+    let state = run(
+      initialAppState(),
+      {
+        type: "transcript/attach",
+        sessionId: "s1",
+        session: session("s1"),
+        events: [],
+        hasMore: false,
+        queued: ["first", "second"],
+        goal: null,
+      },
+    );
+    // Another client (or this one) queued a prompt: the notification carries its
+    // text so the list grows without waiting for a full attach.
+    state = run(
+      state,
+      ...actionsForNotification({
+        method: "prompt.queued",
+        params: { session_id: "s1", position: 3, text: "third", steering: true },
+      }),
+    );
+    expect(state.transcripts.s1.queued).toEqual(["first", "second", "third"]);
+
+    // A recall from any client replaces the list with the daemon's remainder
+    // instead of clearing the whole queue.
+    state = run(
+      state,
+      ...actionsForNotification({
+        method: "prompt.recalled",
+        params: { session_id: "s1", queued: ["first", "third"] },
+      }),
+    );
+    expect(state.transcripts.s1.queued).toEqual(["first", "third"]);
+
+    state = run(state, { type: "transcript/queuedRemoved", sessionId: "s1", index: 1 });
+    expect(state.transcripts.s1.queued).toEqual(["first"]);
+
+    // A queued notification without text (older daemons) is ignored.
+    state = run(
+      state,
+      ...actionsForNotification({
+        method: "prompt.queued",
+        params: { session_id: "s1", position: 4 },
+      }),
+    );
+    expect(state.transcripts.s1.queued).toEqual(["first"]);
+  });
 });
 
 describe("store notifications and workspace actions", () => {

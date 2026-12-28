@@ -406,7 +406,7 @@ const EmptyTranscriptHint = memo(function EmptyTranscriptHint({
 });
 
 export function Transcript({ sessionId, focused = false }: { sessionId: string; focused?: boolean }) {
-  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel } = useRuntime();
+  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel, recallQueued } = useRuntime();
   const transcript = state.transcripts[sessionId];
   const filter = state.ui.search.trim().toLowerCase();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -795,7 +795,15 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
         </div>
 
         {queued.map((text, index) => (
-          <div key={`${index}-${text.slice(0, 24)}`} className="msg msg-user msg-queued">
+          <div
+            key={`${index}-${text.slice(0, 24)}`}
+            className="msg msg-user msg-queued"
+            title="Double-click to edit this queued prompt"
+            aria-label={`Queued prompt: ${text}. Double-click to edit`}
+            onDoubleClick={() => {
+              void recallQueued(sessionId, index);
+            }}
+          >
             <header className="msg-head">
               <span className="msg-author">you</span>
               <span className="badge badge-neutral">queued</span>
