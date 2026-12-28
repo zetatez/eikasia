@@ -106,6 +106,43 @@ describe("entry points open the unified picker", () => {
     expect(openPanel).toHaveBeenCalledWith("picker", { mode: "models", sessionId: "s1" });
   });
 
+  it("Workbench merges the workspace row into a single top bar", () => {
+    const runtime = makeRuntime({
+      state: {
+        ...stateWithSession(),
+        projects: [{ id: "p1", kind: "git", name: "eikasia", root: "/repo" }],
+      },
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Workbench />
+      </RuntimeTestProvider>,
+    );
+    const topbar = container.querySelector("header.topbar");
+    expect(topbar).not.toBeNull();
+    expect(container.querySelectorAll("header.topbar")).toHaveLength(1);
+    expect(container.querySelector(".workspace-bar")).toBeNull();
+
+    // The workspace name stays inline; the full path moves to the tooltip and
+    // the second-row uppercase WORKSPACE label is gone.
+    const workspaceTitle = topbar!.querySelector(".workspace-title");
+    expect(workspaceTitle).toHaveAttribute("title", "/repo");
+    expect(workspaceTitle).toHaveTextContent("eikasia");
+    expect(topbar).not.toHaveTextContent("/repo");
+    expect(topbar).not.toHaveTextContent("WORKSPACE");
+
+    // One layout control, no duplicate layout button, all top-bar actions kept.
+    expect(screen.getAllByRole("combobox", { name: "Layout" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Fibonacci/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Context" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Diff" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Terminal" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Commands" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ pane" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ thread" })).toBeInTheDocument();
+  });
+
   it("Composer chips open models, plan-models, agents and interrupt pickers", () => {
     const openPanel = vi.fn();
     const runtime = makeRuntime({ state: stateWithSession(), openPanel });

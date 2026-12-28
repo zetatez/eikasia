@@ -7,7 +7,7 @@ import { ToastHost } from "./components/ToastHost";
 import { useMediaQuery, useVisualViewportHeight } from "./layout/hooks";
 import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
-import { WorkspaceBar } from "./panes/WorkspaceBar";
+import { WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
 import { useRuntime } from "./state/runtime";
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -237,7 +237,13 @@ export function Workbench() {
               <span className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`} aria-hidden="true" />
               <span className="topbar-title-text">{focusedSession ? focusedSession.name : "eikasia workbench"}</span>
             </div>
+            <WorkspaceTitle />
           </div>
+          {state.activeCwd ? (
+            <div className="topbar-workspace">
+              <WorkspaceControls sessions={openSessions} />
+            </div>
+          ) : null}
           <div className="topbar-actions">
             <button
               type="button"
@@ -258,18 +264,21 @@ export function Workbench() {
             <button
               type="button"
               className="ghost tiny-button"
+              aria-label="Terminal"
               title="Terminal panel (Ctrl+`)"
               onClick={() => void runCommand("terminal")}
             >
-              <span className="mono" aria-hidden="true">&gt;_</span> Terminal
+              <span className="mono" aria-hidden="true">&gt;_</span>
+              <span className="topbar-label">Terminal</span>
             </button>
             <button
               type="button"
               className="primary tiny-button palette-button"
+              aria-label="Commands"
               title="Command palette (Ctrl+P)"
               onClick={() => dispatch({ type: "ui/patch", patch: { paletteOpen: true } })}
             >
-              ⌘ Commands
+              <span className="topbar-label">⌘ Commands</span>
             </button>
             <button
               type="button"
@@ -288,10 +297,6 @@ export function Workbench() {
             <span className="spinner tiny" aria-hidden="true" />
             {state.connection === "connecting" ? "Connecting to eikasiad…" : "Connection lost — reconnecting and filling missed events…"}
           </div>
-        ) : null}
-
-        {state.activeCwd ? (
-          <WorkspaceBar sessions={openSessions} focused={focusedSession} />
         ) : null}
 
         {state.error || state.status ? (
