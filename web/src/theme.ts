@@ -28,6 +28,7 @@ export function applyColorscheme(
     "--border",
     "--border-strong",
     "--border-input",
+    "--border-pane",
     "--accent",
   ];
   for (const key of reserved) root.style.removeProperty(key);
@@ -61,5 +62,6 @@ export function applyColorscheme(
   if (slots.panel) {
     const ink = slots.normal ?? "var(--text)";
     set("--border-input", `color-mix(in srgb, ${slots.border ?? slots.panel} 68%, ${ink})`);
+    set("--border-pane", `color-mix(in srgb, ${slots.border ?? slots.panel} 62%, ${ink})`);
   }
 }

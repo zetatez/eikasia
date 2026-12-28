@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
@@ -133,6 +135,44 @@ describe("shared bottom composer", () => {
     // The focused pane carries the accent state; the other pane does not.
     expect(container.querySelector('.pane-session[data-session-id="s1"]')).toHaveClass("focused");
     expect(container.querySelector('.pane-session[data-session-id="s2"]')).not.toHaveClass("focused");
+    expect(container.querySelector('.pane-session[data-session-id="s1"]')).toHaveAttribute("data-focused", "true");
+    expect(container.querySelector('.pane-session[data-session-id="s2"]')).toHaveAttribute("data-focused", "false");
+  });
+
+  it("marks focus with the pane border color instead of dimming unfocused panes", () => {
+    const readStyle = (name: string): string => {
+      for (const base of [process.cwd(), resolve(process.cwd(), "web")]) {
+        try {
+          return readFileSync(resolve(base, "src/styles", name), "utf8");
+        } catch {
+          // try the next candidate root
+        }
+      }
+      throw new Error(`cannot read ${name}`);
+    };
+    const layoutCss = readStyle("layout.css");
+    const tokensCss = readStyle("tokens.css");
+
+    // No non-focused pane rule may lower opacity, filter, or text/background contrast.
+    const unfocusedRules = [...layoutCss.matchAll(/\.pane-session:not\(\.focused\)[^{]*\{([^}]*)\}/g)];
+    expect(unfocusedRules.length).toBeGreaterThan(0);
+    for (const [, body] of unfocusedRules) {
+      expect(body).not.toMatch(/opacity|filter|grayscale|brightness|(^|[;\s])color\s*:/);
+      expect(body).not.toMatch(/background\s*:/);
+    }
+    expect(layoutCss).not.toMatch(/\.pane-session[^{]*\{[^}]*opacity\s*:/);
+    expect(layoutCss).not.toMatch(/\.pane-session[^{]*\{[^}]*filter\s*:/);
+
+    // Every pane has a resting border; only the focused pane switches it to the accent.
+    expect(layoutCss).toMatch(/\.pane-session\s*\{[^}]*border:\s*1px solid var\(--border-pane,\s*var\(--border\)\)/);
+    expect(layoutCss).toMatch(/\.pane-session\.focused\s*\{[^}]*border-color:\s*var\(--accent\)/);
+    expect(layoutCss).not.toMatch(/\.pane-session:not\(\.focused\)\s*\{[^}]*border-color:\s*var\(--accent\)/);
+
+    // The resting pane border is defined in both built-in themes and derived per colorscheme.
+    const dark = tokensCss.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
+    const light = tokensCss.match(/:root\[data-theme="light"\]\s*\{([^}]*)\}/);
+    expect(dark?.[1]).toMatch(/--border-pane:\s*#[0-9a-f]+/i);
+    expect(light?.[1]).toMatch(/--border-pane:\s*#[0-9a-f]+/i);
   });
 
   it("sends to the focused pane and switches target when another pane is clicked", async () => {

@@ -23,7 +23,7 @@ function configWith(slots: ThemeSlots): WebConfig {
 }
 
 afterEach(() => {
-  for (const key of ["--bg", "--fg", "--text", "--border", "--border-strong", "--border-input", "--bg-input", "--panel"]) {
+  for (const key of ["--bg", "--fg", "--text", "--border", "--border-strong", "--border-input", "--border-pane", "--bg-input", "--panel"]) {
     document.documentElement.style.removeProperty(key);
   }
 });
@@ -87,5 +87,18 @@ describe("applyColorscheme", () => {
     expect(style.getPropertyValue("--border-input")).toBe(
       "color-mix(in srgb, #1c2430 68%, var(--text))",
     );
+  });
+
+  it("keeps --border-pane distinct from the pane fill so every pane has a visible frame", () => {
+    const config = configWith({ background: "#000000", normal: "#d0d0d0", panel: "#141414" });
+    applyColorscheme(config, "test");
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--border-pane")).toBe(
+      "color-mix(in srgb, #141414 62%, #d0d0d0)",
+    );
+    expect(style.getPropertyValue("--border-pane")).not.toBe(style.getPropertyValue("--bg-elev"));
+    expect(style.getPropertyValue("--border-pane")).not.toBe(style.getPropertyValue("--bg"));
+    applyColorscheme(config, INHERIT_THEME);
+    expect(style.getPropertyValue("--border-pane")).toBe("");
   });
 });

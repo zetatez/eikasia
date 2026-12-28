@@ -32,6 +32,7 @@ export function SessionPane({
       onFocus={onFocus}
       tabIndex={-1}
       data-session-id={session.id}
+      data-focused={focused ? "true" : "false"}
     >
       <header className={`pane-head ${compactHeader ? "compact" : ""}`}>
         <div className="pane-title">
