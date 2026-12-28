@@ -68,6 +68,21 @@ type CoreHighlighter = {
 let highlighterPromise: Promise<CoreHighlighter> | null = null;
 const loadedLanguages = new Set<string>();
 const loadedThemes = new Set<string>();
+/** Highlighted HTML by theme/lang/code so re-renders and theme toggles reuse work. */
+const highlightCache = new Map<string, string>();
+const HIGHLIGHT_CACHE_LIMIT = 200;
+
+function cacheKey(theme: string, lang: string, code: string): string {
+  return `${theme}\u0000${lang}\u0000${code}`;
+}
+
+function rememberHighlight(key: string, html: string): void {
+  if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, html);
+}
 
 const LANGUAGE_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
   bash: () => import("shiki/dist/langs/bash.mjs"),
@@ -118,6 +133,9 @@ function loadHighlighter(): Promise<CoreHighlighter> {
 }
 
 async function highlightCode(code: string, lang: string, theme: string): Promise<string> {
+  const key = cacheKey(theme, lang, code);
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) return hit;
   const highlighter = await loadHighlighter();
   const canonical = normalizeLang(lang);
   const loader = CANONICAL_SUPPORTED.has(canonical) ? LANGUAGE_LOADERS[canonical] : undefined;
@@ -132,10 +150,12 @@ async function highlightCode(code: string, lang: string, theme: string): Promise
     await highlighter.loadTheme(module.default);
     loadedThemes.add(theme);
   }
-  return highlighter.codeToHtml(code, {
+  const html = highlighter.codeToHtml(code, {
     lang: loader ? canonical : "text",
     theme,
   });
+  rememberHighlight(key, html);
+  return html;
 }
 
 const CANONICAL_SUPPORTED = new Set(Object.keys(LANGUAGE_LOADERS));
@@ -154,14 +174,25 @@ function normalizeLang(lang: string): string {
 }
 
 export function CodeBlock({ code, lang = "" }: { code: string; lang?: string }) {
-  const [html, setHtml] = useState<string | null>(null);
   const normalized = normalizeLang(lang);
   const theme = useResolvedTheme();
+  const initial = normalized === "mermaid" ? undefined : highlightCache.get(cacheKey(theme, normalized, code));
+  const [html, setHtml] = useState<string | null>(() => initial ?? null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     if (normalized === "mermaid") return;
     let cancelled = false;
+    const hit = highlightCache.get(cacheKey(theme, normalized, code));
+    if (hit !== undefined) {
+      setHtml(hit);
+      return () => {
+        cancelled = true;
+        mounted.current = false;
+      };
+    }
+    // Miss: drop the previous snippet's HTML so a re-render with new code/theme
+    // never flashes the old highlight before the new one resolves.
     setHtml(null);
     highlightCode(code, normalized, theme)
       .then((result) => {
