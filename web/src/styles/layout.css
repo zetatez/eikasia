@@ -345,6 +345,11 @@
   outline: none;
 }
 .pane-session.focused { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.pane-session:not(.focused) { border-color: var(--border); }
+.pane-session:not(.focused) .pane-head { background: var(--bg-elev); }
+.pane-session:not(.focused) .pane-title h2 { color: var(--text-2); }
+.pane-session.focused .pane-head { border-bottom-color: var(--accent-border); }
+.pane-session:not(.focused):hover { border-color: var(--border-strong); }
 .pane-head {
   flex: none;
   display: flex;
@@ -440,7 +445,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  z-index: 12;
 }
+.main-shell > .composer { width: 100%; min-width: 0; }
 .composer.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .drop-overlay {
   position: absolute;
@@ -463,10 +470,14 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-input);
+  font-size: var(--font-sm);
   line-height: 1.45;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
-.composer-input:focus { border-color: var(--accent); outline: none; }
+.composer-input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-bg); }
 .composer-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .composer-tools, .composer-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
 .composer-chip {
@@ -801,7 +812,12 @@
   .tabby-body { padding: 0; }
   .tabby-body .pane-session { border-radius: 0; }
   .pane-head { min-height: 40px; }
-  .composer { padding: 6px 7px calc(6px + env(safe-area-inset-bottom)); }
+  .main-shell > .composer {
+    position: sticky;
+    bottom: 0;
+    padding: 6px 7px calc(6px + env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 14px rgb(0 0 0 / 0.14);
+  }
   .composer-input { font-size: 16px; min-height: 44px; }
   .composer-chip { max-width: 130px; min-height: 32px; }
   .mode-select { min-height: 32px; }
