@@ -1,4 +1,6 @@
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Workbench } from "../Workbench";
@@ -216,6 +218,46 @@ describe("entry points open the unified picker", () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Thread")).toBeNull();
+  });
+
+  it("SessionRail marks the selected row current with a paired, high-contrast fill", () => {
+    const readStyle = (name: string): string => {
+      for (const base of [process.cwd(), resolve(process.cwd(), "web")]) {
+        try {
+          return readFileSync(resolve(base, "src/styles", name), "utf8");
+        } catch {
+          // try the next candidate root
+        }
+      }
+      throw new Error(`cannot read ${name}`);
+    };
+    const runtime = makeRuntime({ state: railOpenState() });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    const selected = container.querySelector(".rail-session.active");
+    expect(selected).not.toBeNull();
+    const main = selected!.querySelector(".rail-session-main");
+    expect(main).toHaveAttribute("aria-current", "true");
+
+    const layout = readStyle("layout.css");
+    const selectedRule = layout.match(
+      /\.rail-session\.active,\s*\.rail-session\.selected\s*\{([^}]*)\}/,
+    );
+    expect(selectedRule?.[1]).toMatch(/background:\s*var\(--rail-selected-bg/);
+    expect(selectedRule?.[1]).toMatch(/color:\s*var\(--rail-selected-fg/);
+    // Selecting a row must never dim it; hover/focus keep a distinct, readable state.
+    const selectedRules = [...layout.matchAll(/\.rail-session\.active[^{]*\{([^}]*)\}/g)];
+    expect(selectedRules.length).toBeGreaterThan(0);
+    for (const [, body] of selectedRules) {
+      // Full opacity is fine; dimming/filtering a selected row is not.
+      expect(body).not.toMatch(/opacity\s*:\s*0?\.\d|filter|grayscale|brightness/);
+    }
+    expect(layout).toMatch(/\.rail-session\.active:hover[\s\S]*?color-mix\(in srgb, var\(--rail-selected-bg/);
+    expect(layout).toMatch(/\.rail-session-main:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
   });
 
   it("SessionRail fork menu opens the fork picker", () => {

@@ -18,6 +18,10 @@ export function applyColorscheme(
     "--bg",
     "--bg-elev",
     "--bg-elev-2",
+    "--bg-active",
+    "--rail-selected-bg",
+    "--rail-selected-fg",
+    "--rail-selected-muted",
     "--bg-input",
     "--bg-code",
     "--text",
@@ -41,6 +45,19 @@ export function applyColorscheme(
   if (slots.background) {
     set("--bg-elev", slots.panel ?? slots.background);
     set("--bg-elev-2", slots.panel ?? slots.background);
+  }
+  // The selected row must stay readable under any palette. Derive a paired
+  // fill and foreground from the same palette's panel/background and ink
+  // instead of inheriting a fixed fill from the built-in theme, which can
+  // leave dark-on-dark or light-on-light text.
+  if (slots.background || slots.panel) {
+    const surface = slots.panel ?? slots.background;
+    const ink = slots.normal ?? "var(--text)";
+    const fill = `color-mix(in srgb, ${ink} 16%, ${surface})`;
+    set("--bg-active", fill);
+    set("--rail-selected-bg", fill);
+    set("--rail-selected-fg", ink);
+    set("--rail-selected-muted", `color-mix(in srgb, ${ink} 78%, ${surface})`);
   }
   if (slots.panel) {
     set("--bg-input", slots.panel);

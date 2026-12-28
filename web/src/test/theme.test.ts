@@ -23,7 +23,21 @@ function configWith(slots: ThemeSlots): WebConfig {
 }
 
 afterEach(() => {
-  for (const key of ["--bg", "--fg", "--text", "--border", "--border-strong", "--border-input", "--border-pane", "--bg-input", "--panel"]) {
+  for (const key of [
+    "--bg",
+    "--fg",
+    "--text",
+    "--border",
+    "--border-strong",
+    "--border-input",
+    "--border-pane",
+    "--bg-input",
+    "--panel",
+    "--bg-active",
+    "--rail-selected-bg",
+    "--rail-selected-fg",
+    "--rail-selected-muted",
+  ]) {
     document.documentElement.style.removeProperty(key);
   }
 });
@@ -100,5 +114,46 @@ describe("applyColorscheme", () => {
     expect(style.getPropertyValue("--border-pane")).not.toBe(style.getPropertyValue("--bg"));
     applyColorscheme(config, INHERIT_THEME);
     expect(style.getPropertyValue("--border-pane")).toBe("");
+  });
+
+  it("derives a paired, readable rail selection from the palette instead of a fixed fill", () => {
+    const dark = configWith({
+      background: "#0b0f14",
+      normal: "#e6edf3",
+      panel: "#1c2430",
+      border: "#123456",
+    });
+    applyColorscheme(dark, "test");
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--bg-active")).toBe(
+      "color-mix(in srgb, #e6edf3 16%, #1c2430)",
+    );
+    expect(style.getPropertyValue("--rail-selected-bg")).toBe(
+      "color-mix(in srgb, #e6edf3 16%, #1c2430)",
+    );
+    expect(style.getPropertyValue("--rail-selected-fg")).toBe("#e6edf3");
+    expect(style.getPropertyValue("--rail-selected-muted")).toBe(
+      "color-mix(in srgb, #e6edf3 78%, #1c2430)",
+    );
+    expect(style.getPropertyValue("--rail-selected-bg")).not.toBe(
+      style.getPropertyValue("--bg-elev"),
+    );
+
+    const light = configWith({
+      background: "#ffffff",
+      normal: "#111111",
+      panel: "#f4f4f4",
+    });
+    applyColorscheme(light, "test");
+    expect(style.getPropertyValue("--rail-selected-bg")).toBe(
+      "color-mix(in srgb, #111111 16%, #f4f4f4)",
+    );
+    expect(style.getPropertyValue("--rail-selected-fg")).toBe("#111111");
+
+    applyColorscheme(light, INHERIT_THEME);
+    expect(style.getPropertyValue("--bg-active")).toBe("");
+    expect(style.getPropertyValue("--rail-selected-bg")).toBe("");
+    expect(style.getPropertyValue("--rail-selected-fg")).toBe("");
+    expect(style.getPropertyValue("--rail-selected-muted")).toBe("");
   });
 });

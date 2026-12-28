@@ -195,9 +195,36 @@ body.rail-resizing .session-rail { transition: none; }
   gap: 1px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
+  color: var(--text);
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .rail-session:hover { background: var(--bg-hover); }
-.rail-session.active { background: var(--bg-active); }
+.rail-session.active,
+.rail-session.selected {
+  background: var(--rail-selected-bg, var(--bg-active));
+  color: var(--rail-selected-fg, var(--text));
+}
+.rail-session.active .rail-session-name,
+.rail-session.selected .rail-session-name { color: var(--rail-selected-fg, var(--text)); }
+.rail-session.active .rail-session-main,
+.rail-session.selected .rail-session-main { color: var(--rail-selected-fg, var(--text)); }
+.rail-session.active:hover,
+.rail-session.selected:hover {
+  background: color-mix(in srgb, var(--rail-selected-bg, var(--bg-active)) 86%, var(--rail-selected-fg, var(--text)));
+}
+.rail-session.active .pane-mark,
+.rail-session.selected .pane-mark { color: var(--rail-selected-fg, var(--text)); }
+.rail-session.active .row-menu > summary,
+.rail-session.selected .row-menu > summary { color: var(--rail-selected-muted, var(--text-2)); opacity: 1; }
+.rail-session.active .status-dot,
+.rail-session.selected .status-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--rail-selected-fg, var(--text)) 55%, transparent); }
+.rail-session.active .badge,
+.rail-session.selected .badge { border-color: color-mix(in srgb, var(--rail-selected-fg, var(--text)) 35%, transparent); }
+.rail-session-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 1px var(--rail-selected-fg, var(--text));
+}
 .rail-session.archived { opacity: 0.62; }
 .rail-session-main {
   flex: 1 1 auto;

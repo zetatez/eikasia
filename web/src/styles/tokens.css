@@ -22,6 +22,9 @@
   --bg-elev-2: #1b2129;
   --bg-hover: #222a34;
   --bg-active: #27323f;
+  --rail-selected-bg: #27323f;
+  --rail-selected-fg: #f2f6fb;
+  --rail-selected-muted: #c3cdd9;
   --bg-input: #11151a;
   --bg-code: #0b0e12;
   --border: #2a333e;
@@ -60,7 +63,10 @@
   --bg-elev: #ffffff;
   --bg-elev-2: #f0f3f7;
   --bg-hover: #e9eef4;
-  --bg-active: #e2e9f3;
+  --bg-active: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+  --rail-selected-bg: color-mix(in srgb, var(--accent) 16%, var(--bg-elev));
+  --rail-selected-fg: #0f1720;
+  --rail-selected-muted: #3e4c5e;
   --bg-input: #ffffff;
   --bg-code: #f6f8fa;
   --border: #d7dee7;
@@ -95,4 +101,40 @@
   --shadow-2: 0 12px 30px rgb(15 23 42 / 0.16);
   --shadow-pop: 0 18px 48px rgb(15 23 42 / 0.22);
   color-scheme: light;
+}
+
+/* OLED: near-black surfaces with high-contrast paired selection colours. */
+:root[data-theme="oled"] {
+  --bg: #000000;
+  --bg-elev: #07090c;
+  --bg-elev-2: #0d1116;
+  --bg-hover: #141a22;
+  --bg-active: color-mix(in srgb, var(--accent) 24%, #07090c);
+  --rail-selected-bg: color-mix(in srgb, var(--accent) 24%, #07090c);
+  --rail-selected-fg: #f4f8ff;
+  --rail-selected-muted: #b8c4d4;
+  --bg-input: #080b0f;
+  --bg-code: #030507;
+  --border: #1c232d;
+  --border-strong: #2c3744;
+  --border-input: #3a485a;
+  --border-pane: #2f3b4b;
+  --text: #f0f4fa;
+  --text-2: #cad4e0;
+  --muted: #93a0b1;
+  --accent: #6aa8ff;
+  --accent-strong: #8dbcf7;
+  --accent-bg: rgb(106 168 255 / 0.18);
+  --accent-border: rgb(106 168 255 / 0.5);
+  --selection: rgb(106 168 255 / 0.34);
+  --scrim: rgb(0 0 0 / 0.72);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --rail-selected-bg: #27323f;
+    --rail-selected-fg: #f2f6fb;
+    --rail-selected-muted: #c3cdd9;
+  }
 }
