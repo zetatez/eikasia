@@ -51,7 +51,7 @@ import {
   type WorkspaceState,
 } from "./store";
 import { WorkspaceSaver } from "./workspace";
-import { appendStreaming, resetAllStreaming, resetStreaming } from "./streaming";
+import { appendStreaming, resetStreaming } from "./streaming";
 
 export interface SessionListPayload {
   sessions: Session[];
@@ -1404,7 +1404,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
       // Tokens received before the stream closed still belong to the turn.
       flushDeltas();
-      resetAllStreaming();
       dispatch({ type: "connection/set", connection: "closed" });
     };
   }, [
