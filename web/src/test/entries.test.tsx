@@ -126,6 +126,26 @@ describe("entry points open the unified picker", () => {
     ]);
   });
 
+  it("SessionRail starts with workspaces collapsed, then expands and collapses on toggle", () => {
+    const runtime = makeRuntime({ state: stateWithSession() });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    const toggle = screen.getByRole("button", { name: /^repo/ });
+    // Default: the workspace is collapsed, so no session rows are rendered.
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Thread")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Thread")).toBeInTheDocument();
+    // Clicking again collapses it back.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Thread")).toBeNull();
+  });
+
   it("SessionRail fork menu opens the fork picker", () => {
     const openPanel = vi.fn();
     const runtime = makeRuntime({ state: stateWithSession(), openPanel });
@@ -134,6 +154,8 @@ describe("entry points open the unified picker", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
+    // Workspaces default to collapsed; expand the group to reach its rows.
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const details = document.querySelector<HTMLDetailsElement>("details.row-menu");
     expect(details).not.toBeNull();
     details!.setAttribute("open", "");

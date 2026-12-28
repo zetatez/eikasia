@@ -55,10 +55,12 @@ export function SessionRail() {
   } = useRuntime();
   const { runCommand } = useCommandRunner();
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  // Workspaces start collapsed; expanding one is a per-view choice, not persisted.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const railOpen = state.ui.railOpen;
+  const searching = query.trim().length > 0;
 
   const activeWorkspace = state.workspaces[state.activeCwd];
   const openIds = new Set(activeWorkspace?.sessions ?? []);
@@ -124,13 +126,22 @@ export function SessionRail() {
   }, [railOpen]);
 
   const toggleGroup = (key: string) => {
-    setCollapsed((previous) => {
+    setExpanded((previous) => {
       const next = new Set(previous);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
   };
+
+  // A search must surface its matches, so expand the matching groups while
+  // filtering and return to the collapsed default when the query is cleared.
+  const wasSearching = useRef(false);
+  useEffect(() => {
+    if (searching === wasSearching.current) return;
+    wasSearching.current = searching;
+    setExpanded(searching ? new Set(groups.map((group) => group.key)) : new Set());
+  }, [searching, groups]);
 
   const newThreadIn = async (cwd: string) => {
     if (!cwd) {
@@ -279,7 +290,7 @@ export function SessionRail() {
             </p>
           ) : null}
           {groups.map((group) => {
-            const isCollapsed = collapsed.has(group.key);
+            const isCollapsed = !expanded.has(group.key);
             const activeGroup = group.key === state.activeCwd;
             return (
               <section key={group.key} className={`rail-group ${activeGroup ? "active" : ""}`}>
