@@ -328,29 +328,12 @@ const EventRow = memo(function EventRow({
       content = renderMetaEvent(event);
   }
   if (content === null || content === undefined) return null;
-  const isBlock =
-    event.kind === "user_message" ||
-    event.kind === "assistant_message" ||
-    event.kind === "tool_call" ||
-    event.kind === "tool_result" ||
-    event.kind === "patch_proposed" ||
-    event.kind === "error";
   return (
     <div
       id={`event-${event.seq}`}
-      className={`event-row ${isBlock ? "event-block" : "event-inline"}`}
+      className="event-row"
       data-kind={event.kind}
     >
-      {isBlock ? (
-        <div className="event-gutter">
-          <span
-            className="event-seq mono"
-            title={`Event #${event.seq} · ${new Date(event.ts).toLocaleString()}`}
-          >
-            #{event.seq}
-          </span>
-        </div>
-      ) : null}
       <div className="event-body">
         {content}
         {event.kind === "user_message" && p.origin !== "relay" ? (

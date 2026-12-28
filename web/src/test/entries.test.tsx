@@ -575,4 +575,64 @@ describe("Transcript icons", () => {
     const text = container.querySelector(".transcript")!.textContent ?? "";
     expect(text).not.toMatch(/[▸▶▾◂■□✓✔✕✗●○◐◦◆⑂❯↩⇄⚠▤▥▦▣⌕⌗⧉✎✚◈◌◔☰☑❖❏↵⇣↻ⓘ]/);
   });
+
+  it("does not show event sequence numbers or a gutter column in the transcript", () => {
+    const base = initialAppState();
+    const row = session();
+    const state = {
+      ...base,
+      sessions: [row],
+      transcripts: {
+        s1: {
+          session: row,
+          events: [
+            { seq: 7091, ts: 1, kind: "user_message", payload: { text: "hello there" } },
+            { seq: 7092, ts: 1, kind: "assistant_message", payload: { text: "general reply", phase: "commentary" } },
+            { seq: 7093, ts: 1, kind: "assistant_message", payload: { text: "reasoning answer", reasoning: "considering" } },
+            { seq: 7094, ts: 1, kind: "tool_call", payload: { call_id: "c1", tool: "exec_command", arguments: { command: "ls" } } },
+            { seq: 7095, ts: 1, kind: "tool_result", payload: { call_id: "c1", tool: "exec_command", ok: true, output: "ok" } },
+            { seq: 7096, ts: 1, kind: "process_started", payload: { process_id: "p1", command: "sleep 1" } },
+          ],
+          hasMore: false,
+          queued: [],
+          goal: null,
+          loaded: true,
+          loading: false,
+          streaming: { turnId: null, text: "", reasoning: "" },
+          toolStatus: {},
+          pendingApprovals: [],
+          pendingInputs: [],
+          btw: null,
+          memorySuggestion: null,
+          subagents: {},
+        },
+      },
+    };
+    const runtime = makeRuntime({ state: state as never });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    const transcript = container.querySelector(".transcript")!;
+    const text = transcript.textContent ?? "";
+    for (const seq of [7091, 7092, 7093, 7094, 7095, 7096]) {
+      expect(text).not.toContain(`#${seq}`);
+    }
+    expect(text).not.toMatch(/Event #\d+/);
+    expect(transcript.querySelector(".event-gutter")).toBeNull();
+    expect(transcript.querySelector(".event-seq")).toBeNull();
+    expect(transcript.querySelector(".event-block")).toBeNull();
+    expect(transcript.querySelector(".event-inline")).toBeNull();
+    // tool_result is folded into its tool_call card, so five rows render.
+    expect(transcript.querySelectorAll(".event-row")).toHaveLength(5);
+    // seq stays on the row id for history jumps; content, icons and actions remain.
+    expect(transcript.querySelector("#event-7091")).not.toBeNull();
+    expect(screen.getByText("hello there")).toBeInTheDocument();
+    expect(screen.getByText("reasoning answer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Message actions for #7091" })).toBeInTheDocument();
+    expect(transcript.querySelectorAll("svg.transcript-icon").length).toBeGreaterThan(0);
+    expect(transcript.textContent).toContain("commentary");
+    expect(transcript.textContent).toContain("Reasoning");
+  });
 });

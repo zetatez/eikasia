@@ -104,17 +104,7 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
 }
-.event-block {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 5px;
-  align-items: start;
-}
-.event-gutter { padding-top: 4px; text-align: right; }
-.event-seq { color: var(--muted); opacity: 0.5; font-size: 0.68rem; user-select: none; }
 .event-body { min-width: 0; }
-.event-inline { padding-left: 35px; }
-.event-inline .event-body { min-width: 0; }
 
 /* Messages */
 .msg { min-width: 0; }
@@ -481,9 +471,6 @@ details[open] > summary .summary-chevron,
 
 @media (max-width: 719px) {
   .transcript { padding: 10px 10px 18px; }
-  .event-block { grid-template-columns: 1fr; gap: 0; }
-  .event-gutter { display: none; }
-  .event-inline { padding-left: 0; }
   .msg-user { max-width: 94%; }
   .pending-dock { max-height: 48%; padding: 7px 8px; }
   .approval-actions button { min-height: 40px; flex: 1 1 auto; }
