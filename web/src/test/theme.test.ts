@@ -23,7 +23,7 @@ function configWith(slots: ThemeSlots): WebConfig {
 }
 
 afterEach(() => {
-  for (const key of ["--bg", "--fg", "--text", "--border", "--border-strong", "--panel"]) {
+  for (const key of ["--bg", "--fg", "--text", "--border", "--border-strong", "--border-input", "--bg-input", "--panel"]) {
     document.documentElement.style.removeProperty(key);
   }
 });
@@ -68,5 +68,24 @@ describe("applyColorscheme", () => {
     applyColorscheme(configWith(withBorder), "test");
     expect(style.getPropertyValue("--border")).toBe("#3c3c3c");
     expect(style.getPropertyValue("--border-strong")).toBe("#2a2a2a");
+  });
+
+  it("keeps --border-input distinct from --bg-input for a palette whose panel is the input fill", () => {
+    const config = configWith({ background: "#0b0f14", normal: "#e6edf3", panel: "#1c2430" });
+    applyColorscheme(config, "test");
+    const style = document.documentElement.style;
+    const inputBorder = style.getPropertyValue("--border-input");
+    expect(inputBorder).toMatch(/^color-mix\(in srgb, #1c2430 68%, #e6edf3\)$/);
+    expect(inputBorder).not.toBe(style.getPropertyValue("--bg-input"));
+    expect(style.getPropertyValue("--bg-input")).toBe("#1c2430");
+  });
+
+  it("falls back to the page text token when a palette has no normal slot", () => {
+    const config = configWith({ background: "#0b0f14", panel: "#1c2430" });
+    applyColorscheme(config, "test");
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--border-input")).toBe(
+      "color-mix(in srgb, #1c2430 68%, var(--text))",
+    );
   });
 });

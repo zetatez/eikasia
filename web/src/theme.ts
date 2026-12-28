@@ -27,6 +27,7 @@ export function applyColorscheme(
     "--error",
     "--border",
     "--border-strong",
+    "--border-input",
     "--accent",
   ];
   for (const key of reserved) root.style.removeProperty(key);
@@ -50,9 +51,15 @@ export function applyColorscheme(
   set("--ok", slots.diff_add);
   set("--error", slots.error);
   if (slots.function) set("--accent", slots.function);
-  if (slots.panel) set("--border-strong", slots.panel);
   // `--border` is the quiet tone: the palette's border slot when one is set,
   // otherwise its panel (border-strong also comes from panel).
   const border = slots.border ?? slots.panel;
   if (border) set("--border", border);
+  if (slots.panel) set("--border-strong", slots.panel);
+  // Input borders sit on the panel, so they cannot be the panel colour too;
+  // lift the quiet border toward the palette's text colour.
+  if (slots.panel) {
+    const ink = slots.normal ?? "var(--text)";
+    set("--border-input", `color-mix(in srgb, ${slots.border ?? slots.panel} 68%, ${ink})`);
+  }
 }
