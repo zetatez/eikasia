@@ -280,6 +280,8 @@ describe("PickerPanel fixes", () => {
           defaultLayout: null,
           math: true,
           editor: "vim",
+          railOpen: false,
+          railWidth: null,
         },
         setColorscheme,
         setStatus,

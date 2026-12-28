@@ -1,6 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner } from "../commandRunner";
+import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_MIN_WIDTH,
+  clampRailWidth,
+  railMaxWidth,
+} from "../state/prefs";
 import { useRuntime, workspaceKeyForSession } from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 import { sessionStatus } from "./status";
@@ -80,6 +93,8 @@ export function SessionRail() {
     rpc,
     prefs,
     setTheme,
+    setRailOpen,
+    setRailWidth,
     openSession,
     createSession,
     refreshSessions,
@@ -95,8 +110,92 @@ export function SessionRail() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    width: number;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const railOpen = state.ui.railOpen;
+  const railWidth = clampRailWidth(prefs.railWidth ?? RAIL_DEFAULT_WIDTH);
   const searching = query.trim().length > 0;
+
+  const closeRail = () => {
+    dispatch({ type: "ui/patch", patch: { railOpen: false } });
+    setRailOpen(false);
+  };
+
+  const applyRailWidth = (width: number) => {
+    const shell = asideRef.current?.closest(".app-shell") as HTMLElement | null;
+    shell?.style.setProperty("--rail-width", `${width}px`);
+  };
+
+  useEffect(() => {
+    if (!dragging) return;
+    document.body.classList.add("rail-resizing");
+    return () => document.body.classList.remove("rail-resizing");
+  }, [dragging]);
+
+  const onResizerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (typeof window !== "undefined" && window.innerWidth < 960) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    const box = asideRef.current?.getBoundingClientRect().width ?? 0;
+    const startWidth = box > 0 ? box : railWidth;
+    const clamped = clampRailWidth(startWidth);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth,
+      width: clamped,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragging(true);
+  };
+
+  const onResizerPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = clampRailWidth(drag.startWidth + (event.clientX - drag.startX));
+    if (next === drag.width) return;
+    drag.width = next;
+    applyRailWidth(next);
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // The capture may already be gone if the pointer was cancelled.
+    }
+    setDragging(false);
+    // Persist once per gesture rather than on every pointermove.
+    setRailWidth(drag.width);
+  };
+
+  const onResizerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 32 : 12;
+    let next: number;
+    if (event.key === "ArrowLeft") next = clampRailWidth(railWidth - step);
+    else if (event.key === "ArrowRight") next = clampRailWidth(railWidth + step);
+    else if (event.key === "Home") next = RAIL_MIN_WIDTH;
+    else if (event.key === "End") next = railMaxWidth();
+    else return;
+    event.preventDefault();
+    applyRailWidth(next);
+    setRailWidth(next);
+  };
+
+  const resetRailWidth = () => {
+    const shell = asideRef.current?.closest(".app-shell") as HTMLElement | null;
+    shell?.style.removeProperty("--rail-width");
+    setRailWidth(null);
+  };
 
   const activeWorkspace = state.workspaces[state.activeCwd];
   const openIds = new Set(activeWorkspace?.sessions ?? []);
@@ -246,7 +345,7 @@ export function SessionRail() {
   const openFromRail = async (session: Session) => {
     await openSession(session.id);
     if (typeof window !== "undefined" && window.innerWidth < 960) {
-      dispatch({ type: "ui/patch", patch: { railOpen: false } });
+      closeRail();
     }
   };
 
@@ -256,10 +355,15 @@ export function SessionRail() {
         <div
           className="rail-backdrop"
           aria-hidden="true"
-          onMouseDown={() => dispatch({ type: "ui/patch", patch: { railOpen: false } })}
+          onMouseDown={closeRail}
         />
       ) : null}
-      <aside className={`session-rail ${railOpen ? "open" : "closed"}`} aria-label="Threads and workspaces">
+      <aside
+        ref={asideRef}
+        className={`session-rail ${railOpen ? "open" : "closed"}`}
+        aria-label="Threads and workspaces"
+        aria-hidden={!railOpen}
+      >
         <header className="rail-header">
           <div className="brand">
             <span className="brand-mark small" aria-hidden="true">e</span>
@@ -275,7 +379,7 @@ export function SessionRail() {
               className="icon-button tiny"
               aria-label="Hide sidebar"
               title="Hide sidebar (Ctrl+B)"
-              onClick={() => dispatch({ type: "ui/patch", patch: { railOpen: false } })}
+              onClick={closeRail}
             >
               <Icon name="sidebar" size={14} />
             </button>
@@ -496,6 +600,25 @@ export function SessionRail() {
             </button>
           </div>
         </footer>
+        {railOpen ? (
+          <div
+            className={`rail-resizer ${dragging ? "dragging" : ""}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={RAIL_MIN_WIDTH}
+            aria-valuemax={railMaxWidth()}
+            aria-valuenow={Math.round(railWidth)}
+            tabIndex={0}
+            title="Drag to resize · double-click to reset"
+            onPointerDown={onResizerPointerDown}
+            onPointerMove={onResizerPointerMove}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onKeyDown={onResizerKeyDown}
+            onDoubleClick={resetRailWidth}
+          />
+        ) : null}
       </aside>
     </>
   );

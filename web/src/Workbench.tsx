@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type CSSProperties } from "react";
 import type { Session } from "../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "./commandRunner";
 import { CommandPalette } from "./components/CommandPalette";
@@ -10,6 +10,7 @@ import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
 import { WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
 import { useRuntime } from "./state/runtime";
+import { clampRailWidth } from "./state/prefs";
 import { TranscriptIcon } from "./transcript/icons";
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -29,6 +30,8 @@ export function Workbench() {
   const {
     state,
     dispatch,
+    prefs,
+    setRailOpen,
     cancelTurn,
     focusPane,
     rotatePane,
@@ -56,6 +59,15 @@ export function Workbench() {
   const { layout } = resolvedWorkspaceLayout(state);
   const narrow = useMediaQuery("(max-width: 959px)");
   const railOpen = state.ui.railOpen;
+  // Persist a manual toggle so the next visit restores it (first visit is closed).
+  const toggleRail = useCallback(
+    (open: boolean) => {
+      dispatch({ type: "ui/patch", patch: { railOpen: open } });
+      setRailOpen(open);
+    },
+    [dispatch, setRailOpen],
+  );
+  const railWidth = prefs.railWidth === null ? undefined : `${clampRailWidth(prefs.railWidth)}px`;
 
   useEffect(() => {
     // The top status row is gone; keep failures visible by surfacing them as
@@ -89,7 +101,7 @@ export function Workbench() {
           closePanel();
         } else if (current.ui.railOpen && (narrow || isTypingTarget(event.target))) {
           event.preventDefault();
-          dispatch({ type: "ui/patch", patch: { railOpen: false } });
+          toggleRail(false);
         }
         clearSpace();
         return;
@@ -121,11 +133,12 @@ export function Workbench() {
         if (lower === "b") {
           event.preventDefault();
           if (event.shiftKey) {
-            dispatch({ type: "ui/patch", patch: { railOpen: !current.ui.railOpen } });
+            toggleRail(!current.ui.railOpen);
           } else if (narrow) {
-            dispatch({ type: "ui/patch", patch: { railOpen: !current.ui.railOpen } });
+            toggleRail(!current.ui.railOpen);
           } else if (!current.ui.railOpen) {
-            dispatch({ type: "ui/patch", patch: { railOpen: true, paletteOpen: false } });
+            dispatch({ type: "ui/patch", patch: { paletteOpen: false } });
+            toggleRail(true);
             setTimeout(() => window.dispatchEvent(new Event("eikasia:focus-rail")), 40);
           } else {
             window.dispatchEvent(new Event("eikasia:focus-rail"));
@@ -226,10 +239,13 @@ export function Workbench() {
       window.removeEventListener("keydown", onKeyDown);
       clearSpace();
     };
-  }, [cancelTurn, closePanel, dispatch, focusPane, openPanel, rotatePane, narrow]);
+  }, [cancelTurn, closePanel, dispatch, focusPane, openPanel, rotatePane, narrow, toggleRail]);
 
   return (
-    <div className={`app-shell ${railOpen ? "rail-open" : "rail-closed"}`}>
+    <div
+      className={`app-shell ${railOpen ? "rail-open" : "rail-closed"}`}
+      style={railWidth ? ({ "--rail-width": railWidth } as CSSProperties) : undefined}
+    >
       <SessionRail />
       <div className="main-shell">
         <header className="topbar">
@@ -239,7 +255,7 @@ export function Workbench() {
               className="icon-button rail-toggle"
               aria-label={railOpen ? "Hide sidebar" : "Show sidebar"}
               title="Toggle sidebar (Ctrl+B)"
-              onClick={() => dispatch({ type: "ui/patch", patch: { railOpen: !railOpen } })}
+              onClick={() => toggleRail(!railOpen)}
             >
               <TranscriptIcon name="menu" size={15} />
             </button>

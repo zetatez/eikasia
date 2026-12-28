@@ -90,6 +90,8 @@ export interface RuntimeValue {
   setDefaultLayout: ReturnType<typeof usePrefs>["setDefaultLayout"];
   setMath: ReturnType<typeof usePrefs>["setMath"];
   setEditor: ReturnType<typeof usePrefs>["setEditor"];
+  setRailOpen: ReturnType<typeof usePrefs>["setRailOpen"];
+  setRailWidth: ReturnType<typeof usePrefs>["setRailWidth"];
   rpc: <T>(method: string, params?: unknown) => Promise<T>;
   call: <T>(method: string, params?: unknown, prefix?: string) => Promise<T | null>;
   notifyError: (error: unknown, prefix?: string) => void;
@@ -1481,6 +1483,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setDefaultLayout: prefsApi.setDefaultLayout,
       setMath: prefsApi.setMath,
       setEditor: prefsApi.setEditor,
+      setRailOpen: prefsApi.setRailOpen,
+      setRailWidth: prefsApi.setRailWidth,
       rpc,
       call,
       notifyError,
@@ -1524,6 +1528,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       prefsApi.setDefaultLayout,
       prefsApi.setMath,
       prefsApi.setEditor,
+      prefsApi.setRailOpen,
+      prefsApi.setRailWidth,
       rpc,
       call,
       notifyError,

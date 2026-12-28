@@ -50,6 +50,12 @@ function stateWithSession(overrides: Partial<ReturnType<typeof initialAppState>>
   };
 }
 
+/** Direct `<SessionRail />` renders need the sidebar visible; its default is closed. */
+function railOpenState(overrides: Partial<ReturnType<typeof initialAppState>> = {}) {
+  const state = stateWithSession(overrides);
+  return { ...state, ui: { ...state.ui, railOpen: true } };
+}
+
 function runner(openPanel = vi.fn(), overrides: Parameters<typeof makeRuntime>[0] = {}) {
   const runtime = makeRuntime({ state: stateWithSession(), openPanel, ...overrides });
   const { result, unmount } = renderHook(() => useCommandRunner(), {
@@ -193,7 +199,7 @@ describe("entry points open the unified picker", () => {
   });
 
   it("SessionRail starts with workspaces collapsed, then expands and collapses on toggle", () => {
-    const runtime = makeRuntime({ state: stateWithSession() });
+    const runtime = makeRuntime({ state: railOpenState() });
     render(
       <RuntimeTestProvider runtime={runtime}>
         <SessionRail />
@@ -214,7 +220,7 @@ describe("entry points open the unified picker", () => {
 
   it("SessionRail fork menu opens the fork picker", () => {
     const openPanel = vi.fn();
-    const runtime = makeRuntime({ state: stateWithSession(), openPanel });
+    const runtime = makeRuntime({ state: railOpenState(), openPanel });
     render(
       <RuntimeTestProvider runtime={runtime}>
         <SessionRail />
@@ -233,7 +239,7 @@ describe("entry points open the unified picker", () => {
     const withModel = session({ id: "s1", name: "With model", model: "deepseek/deepseek-v4.1" });
     const withoutModel = session({ id: "s2", name: "No model", model: null as unknown as string });
     const runtime = makeRuntime({
-      state: stateWithSession({ sessions: [withModel, withoutModel] }),
+      state: railOpenState({ sessions: [withModel, withoutModel] }),
     });
     const { container } = render(
       <RuntimeTestProvider runtime={runtime}>
@@ -262,7 +268,7 @@ describe("entry points open the unified picker", () => {
     const archived = session({ id: "s2", name: "Archived thread", archived: true });
     const renderRail = (includeArchived: boolean) => {
       const runtime = makeRuntime({
-        state: stateWithSession({ sessions: [active, archived], includeArchived }),
+        state: railOpenState({ sessions: [active, archived], includeArchived }),
       });
       return render(
         <RuntimeTestProvider runtime={runtime}>
@@ -294,7 +300,7 @@ describe("entry points open the unified picker", () => {
     const setTheme = vi.fn();
     const createSession = vi.fn(async () => null);
     const runtime = makeRuntime({
-      state: stateWithSession({
+      state: railOpenState({
         projects: [{ id: "p1", kind: "git", name: "repo", root: "/repo" }],
       }),
       openPanel,
@@ -344,7 +350,7 @@ describe("entry points open the unified picker", () => {
     const projectSession = session();
     const dirSession = session({ id: "s2", name: "Loose thread", cwd: "/plain", project_id: null });
     const runtime = makeRuntime({
-      state: stateWithSession({
+      state: railOpenState({
         sessions: [projectSession, dirSession],
         projects: [{ id: "p1", kind: "git", name: "repo", root: "/repo" }],
       }),

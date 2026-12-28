@@ -11,6 +11,7 @@ import type {
   SharedWorkspace,
   WebConfig,
 } from "../api/web";
+import { loadPrefs } from "./prefs";
 
 export type AuthState = "probing" | "unauthenticated" | "authenticated";
 export type ConnectionState = "connecting" | "open" | "reconnecting" | "closed";
@@ -206,10 +207,8 @@ export function initialAppState(): AppState {
       panel: null,
       panelContext: {},
       paletteOpen: false,
-      railOpen:
-        typeof window !== "undefined" && typeof window.innerWidth === "number"
-          ? window.innerWidth >= 960
-          : true,
+      // Closed on a first visit; the stored preference remembers a manual toggle.
+      railOpen: loadPrefs().railOpen,
       terminalOpen: false,
       search: "",
       pluginPanel: null,

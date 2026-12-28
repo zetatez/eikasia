@@ -18,6 +18,7 @@
 
 /* Session rail */
 .session-rail {
+  position: relative;
   flex: 0 0 var(--rail-width);
   width: var(--rail-width);
   min-height: 0;
@@ -29,6 +30,34 @@
   z-index: 40;
 }
 .app-shell.rail-closed .session-rail { margin-left: calc(-1 * var(--rail-width) - 2px); }
+
+/* Right-edge drag handle for resizing the sidebar on desktop widths. */
+.rail-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  z-index: 45;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+.rail-resizer:hover,
+.rail-resizer.dragging { background: var(--accent); opacity: 0.5; }
+.rail-resizer:focus-visible {
+  outline: none;
+  background: var(--accent);
+  opacity: 0.65;
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+body.rail-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body.rail-resizing .session-rail { transition: none; }
 
 .rail-header {
   flex: none;
@@ -782,6 +811,7 @@
     padding-top: env(safe-area-inset-top);
   }
   .app-shell.rail-open .session-rail { transform: translateX(0); }
+  .rail-resizer { display: none; }
   .rail-backdrop {
     display: block;
     position: fixed;

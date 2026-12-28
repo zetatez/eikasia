@@ -94,6 +94,7 @@ export function useCommandRunner() {
     dispatch,
     prefs,
     setTheme,
+    setRailOpen,
     setFontSize,
     setEditor,
     rpc,
@@ -1314,6 +1315,7 @@ export function useCommandRunner() {
           case "toggle-rail":
           case "sidebar":
             dispatch({ type: "ui/patch", patch: { railOpen: !state.ui.railOpen } });
+            setRailOpen(!state.ui.railOpen);
             return;
           case "terminal":
             if (state.ui.panel === "terminal") closePanel();
