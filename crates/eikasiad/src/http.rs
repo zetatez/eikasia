@@ -19,13 +19,18 @@
 //! preflight requires it. Responses carry permissive CORS headers so browser
 //! tools can use the API.
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use eikasia_core::{Notification, Request};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -75,6 +80,8 @@ struct RequestHeaders {
     content_type: Option<String>,
     filename: Option<String>,
     accept: Option<String>,
+    accept_encoding: Option<String>,
+    if_none_match: Option<String>,
 }
 
 /// Which credential authorized this request. A valid web cookie is an owner
@@ -306,6 +313,10 @@ async fn handle_one(
             "content-type" => headers.content_type = Some(value.to_ascii_lowercase()),
             "x-eikasia-filename" => headers.filename = Some(value.to_string()),
             "accept" => headers.accept = Some(value.to_ascii_lowercase()),
+            "accept-encoding" => {
+                headers.accept_encoding = Some(value.to_ascii_lowercase());
+            }
+            "if-none-match" => headers.if_none_match = Some(value.to_string()),
             "content-length" => {
                 has_content_length = true;
                 content_length = value.parse().unwrap_or(0);
@@ -1716,9 +1727,8 @@ async fn serve_static(
     let Some((file_path, served_relative)) = found else {
         return write_status(writer, 404, "not found").await;
     };
-    let data = match tokio::fs::read(&file_path).await {
-        Ok(data) => data,
-        Err(_) => return write_status(writer, 404, "not found").await,
+    let Some(cached) = load_static_cached(&file_path).await else {
+        return write_status(writer, 404, "not found").await;
     };
     let mime = static_mime(&file_path);
     let immutable =
@@ -1728,17 +1738,213 @@ async fn serve_static(
     } else {
         "Cache-Control: no-cache\r\n"
     };
+    let compressible = static_compressible(mime);
+    let mut wants_gzip = compressible && accepts_gzip(headers.accept_encoding.as_deref());
+    let gzip_body: Option<&[u8]> = if wants_gzip {
+        let compressed = cached.gzip_data();
+        if compressed.is_empty() {
+            // Never lie about Content-Encoding when compression produced nothing.
+            wants_gzip = false;
+            None
+        } else {
+            Some(compressed)
+        }
+    } else {
+        None
+    };
+    let etag = if wants_gzip {
+        format!("{}-gz\"", cached.etag.trim_end_matches('"'))
+    } else {
+        cached.etag.clone()
+    };
+    if headers
+        .if_none_match
+        .as_deref()
+        .is_some_and(|header| etag_matches(header, &etag))
+    {
+        let head = format!(
+            "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nVary: Accept-Encoding\r\n\
+             Connection: close\r\n{cache}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
+             Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\r\n"
+        );
+        return write_bytes(writer, head.as_bytes()).await;
+    }
+    let body: &[u8] = gzip_body.unwrap_or(cached.data.as_slice());
+    let encoding = if wants_gzip {
+        "Content-Encoding: gzip\r\n"
+    } else {
+        ""
+    };
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\
-             Connection: close\r\n{cache}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
+             Connection: close\r\n{cache}ETag: {etag}\r\nVary: Accept-Encoding\r\n\
+             {encoding}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
              Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\r\n",
-        data.len()
+        body.len()
     );
     let mut response = head.into_bytes();
     if method != "HEAD" {
-        response.extend_from_slice(&data);
+        response.extend_from_slice(body);
     }
     write_bytes(writer, &response).await
+}
+
+/// Compressible static MIME types worth a gzip variant. Fonts and images are
+/// already compressed, and `application/wasm` compresses well but the wasm
+/// bundles are large and staging a second copy is not worth the memory.
+fn static_compressible(mime: &str) -> bool {
+    let base = mime.split(';').next().unwrap_or(mime).trim();
+    base.starts_with("text/")
+        || matches!(
+            base,
+            "application/json" | "image/svg+xml" | "application/xml"
+        )
+}
+
+/// Whether the client named `gzip` in `Accept-Encoding` with a non-zero q.
+fn accepts_gzip(header: Option<&str>) -> bool {
+    let Some(header) = header else {
+        return false;
+    };
+    header.split(',').any(|part| {
+        let mut pieces = part.trim().split(';');
+        let coding = pieces.next().unwrap_or_default().trim();
+        if !(coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip")) {
+            return false;
+        }
+        !pieces.any(|param| {
+            let Some(q) = param.trim().strip_prefix("q=") else {
+                return false;
+            };
+            q.parse::<f32>().is_ok_and(|q| q <= 0.0)
+        })
+    })
+}
+
+/// Whether an `If-None-Match` header names `etag` (weak comparison).
+fn etag_matches(header: &str, etag: &str) -> bool {
+    let target = etag.trim();
+    header.split(',').any(|candidate| {
+        let candidate = candidate.trim().trim_start_matches("W/");
+        candidate == "*" || candidate == target
+    })
+}
+
+/// Kind of response body chosen for a cached file.
+struct CachedStatic {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    data: Arc<Vec<u8>>,
+    gzip: OnceLock<Vec<u8>>,
+    etag: String,
+}
+
+impl CachedStatic {
+    fn gzip_data(&self) -> &[u8] {
+        self.gzip.get_or_init(|| {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::new(6));
+            // Writing to a Vec cannot fail short of allocation, and a failed
+            // compression should still fall back to something valid.
+            if encoder.write_all(&self.data).is_err() {
+                return Vec::new();
+            }
+            encoder.finish().unwrap_or_default()
+        })
+    }
+}
+
+const STATIC_CACHE_MAX_ENTRIES: usize = 32;
+const STATIC_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
+const STATIC_CACHE_MAX_FILE: usize = 8 * 1024 * 1024;
+
+struct StaticCache {
+    entries: HashMap<PathBuf, Arc<CachedStatic>>,
+    order: Vec<PathBuf>,
+    bytes: usize,
+}
+
+fn static_cache() -> &'static Mutex<StaticCache> {
+    static CACHE: OnceLock<Mutex<StaticCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(StaticCache {
+            entries: HashMap::new(),
+            order: Vec::new(),
+            bytes: 0,
+        })
+    })
+}
+
+/// Read a static file once per (path, length, mtime) and keep it in memory so
+/// repeated requests for the shell and its hashed chunks skip the disk read.
+async fn load_static_cached(path: &Path) -> Option<Arc<CachedStatic>> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    if let Ok(cache) = static_cache().lock() {
+        if let Some(entry) = cache.entries.get(path) {
+            if entry.len == len && entry.modified == modified {
+                return Some(Arc::clone(entry));
+            }
+        }
+    }
+    let data = tokio::fs::read(path).await.ok()?;
+    if data.len() != len as usize {
+        // The file changed between metadata and read; serve what was read but
+        // do not cache a torn view.
+        let etag = static_etag(&data);
+        return Some(Arc::new(CachedStatic {
+            len: data.len() as u64,
+            modified,
+            data: Arc::new(data),
+            gzip: OnceLock::new(),
+            etag,
+        }));
+    }
+    let etag = static_etag(&data);
+    let entry = Arc::new(CachedStatic {
+        len: data.len() as u64,
+        modified,
+        data: Arc::new(data),
+        gzip: OnceLock::new(),
+        etag,
+    });
+    if entry.data.len() <= STATIC_CACHE_MAX_FILE {
+        if let Ok(mut cache) = static_cache().lock() {
+            if let Some(previous) = cache.entries.remove(path) {
+                cache.bytes = cache.bytes.saturating_sub(previous.data.len());
+                cache.order.retain(|key| key != path);
+            }
+            while !cache.entries.is_empty()
+                && (cache.entries.len() >= STATIC_CACHE_MAX_ENTRIES
+                    || cache.bytes + entry.data.len() > STATIC_CACHE_MAX_BYTES)
+            {
+                if cache.order.is_empty() {
+                    break;
+                }
+                let oldest = cache.order.remove(0);
+                if let Some(removed) = cache.entries.remove(&oldest) {
+                    cache.bytes = cache.bytes.saturating_sub(removed.data.len());
+                }
+            }
+            cache.bytes += entry.data.len();
+            cache.order.push(path.to_path_buf());
+            cache.entries.insert(path.to_path_buf(), Arc::clone(&entry));
+        }
+    }
+    Some(entry)
+}
+
+fn static_etag(data: &[u8]) -> String {
+    let digest = Sha256::digest(data);
+    let mut hex = String::with_capacity(24);
+    for byte in &digest[..12] {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    format!("\"{hex}\"")
 }
 
 fn static_mime(path: &std::path::Path) -> &'static str {
@@ -4213,6 +4419,65 @@ mod tests {
         (status, head, body)
     }
 
+    /// Byte-exact response reader: gzip bodies need raw bytes, not lossy text.
+    async fn read_http_response_bytes(
+        stream: &mut tokio::net::TcpStream,
+    ) -> (u16, String, Vec<u8>) {
+        read_http_response_bytes_inner(stream, true).await
+    }
+
+    /// Headers plus any bytes buffered with them; never waits for a body, so a
+    /// HEAD response can be asserted to carry no body bytes.
+    async fn read_http_response_head(stream: &mut tokio::net::TcpStream) -> (u16, String, Vec<u8>) {
+        read_http_response_bytes_inner(stream, false).await
+    }
+
+    async fn read_http_response_bytes_inner(
+        stream: &mut tokio::net::TcpStream,
+        expect_body: bool,
+    ) -> (u16, String, Vec<u8>) {
+        let mut buf = Vec::new();
+        let header_end = loop {
+            let mut chunk = [0u8; 1024];
+            let n = stream.read(&mut chunk).await.expect("read headers");
+            assert!(n > 0, "connection closed before the headers");
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(end) = header_end(&buf) {
+                break end;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+        let status: u16 = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse().ok())
+            .expect("status line");
+        let length: usize = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(0);
+        if !expect_body {
+            let mut extra = buf[header_end..].to_vec();
+            let mut probe = [0u8; 64];
+            if let Ok(Ok(n)) =
+                tokio::time::timeout(Duration::from_millis(100), stream.read(&mut probe)).await
+            {
+                extra.extend_from_slice(&probe[..n]);
+            }
+            return (status, head, extra);
+        }
+        while buf.len() < header_end + length {
+            let mut chunk = [0u8; 1024];
+            let n = stream.read(&mut chunk).await.expect("read body");
+            assert!(n > 0, "connection closed inside the body");
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        (status, head, buf[header_end..header_end + length].to_vec())
+    }
+
     #[tokio::test]
     async fn the_image_writer_still_closes_the_connection() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -5050,6 +5315,127 @@ mod tests {
             assert_eq!(status, 404, "{body}");
             assert!(!body.contains("top secret"), "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn web_static_supports_gzip_etag_304_and_head() {
+        let daemon = start_web_daemon("web-gzip").await;
+        let raw = |method: &str, path: &str, extra: &str| {
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: */*\r\n\
+                 Connection: close\r\n{extra}\r\n",
+                daemon.port
+            )
+        };
+
+        // Plain request: no Content-Encoding, ETag and Vary still present.
+        let (status, head, body) =
+            send_http(daemon.port, &raw("GET", "/assets/app-abc123.js", "")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("content-encoding"),
+            "{head}"
+        );
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+        assert!(body.contains("console.log"), "{body}");
+        let etag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("etag")
+            .trim()
+            .to_string();
+        assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+
+        // gzip request: compressed bytes, declared encoding, different tag.
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+            .await
+            .expect("connect");
+        let request = raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: gzip, br\r\n",
+        );
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("write request");
+        stream.flush().await.expect("flush");
+        let (status, head, body) = read_http_response_bytes(&mut stream).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: gzip"), "{head}");
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+        let gzip_tag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("gzip etag")
+            .trim()
+            .to_string();
+        assert_ne!(gzip_tag, etag, "gzip and identity must not share a tag");
+        let declared: usize = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse().ok())
+            .expect("declared length");
+        assert_eq!(declared, body.len(), "{head}");
+        {
+            use flate2::read::GzDecoder;
+            use std::io::Read as _;
+            let mut decoded = String::new();
+            GzDecoder::new(body.as_slice())
+                .read_to_string(&mut decoded)
+                .expect("gzip body decodes");
+            assert_eq!(decoded, "console.log('eikasia')");
+        }
+
+        // If-None-Match with the identity tag answers 304 and no body.
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+            .await
+            .expect("connect");
+        let conditional = raw(
+            "GET",
+            "/assets/app-abc123.js",
+            &format!("If-None-Match: {etag}\r\n"),
+        );
+        stream
+            .write_all(conditional.as_bytes())
+            .await
+            .expect("write conditional");
+        stream.flush().await.expect("flush");
+        let (status, head, body) = read_http_response_bytes(&mut stream).await;
+        assert_eq!(status, 304, "{head}");
+        assert!(body.is_empty(), "{body:?}");
+        assert!(head.contains("ETag:"), "{head}");
+
+        // A stale tag still yields the full body.
+        let (status, _, _) = send_http(
+            daemon.port,
+            &raw(
+                "GET",
+                "/assets/app-abc123.js",
+                "If-None-Match: \"stale\"\r\n",
+            ),
+        )
+        .await;
+        assert_eq!(status, 200);
+
+        // HEAD carries headers and a length but no body bytes.
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+            .await
+            .expect("connect");
+        let head_request = raw("HEAD", "/", "");
+        stream
+            .write_all(head_request.as_bytes())
+            .await
+            .expect("write head");
+        stream.flush().await.expect("flush");
+        let (status, head, body) = read_http_response_head(&mut stream).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(body.is_empty(), "{body:?}");
+        assert!(
+            head.to_ascii_lowercase().contains("content-length:"),
+            "{head}"
+        );
     }
 
     #[tokio::test]
