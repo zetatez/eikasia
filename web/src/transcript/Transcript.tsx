@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
+import type { ToolStatus } from "../state/store";
 import { useRuntime } from "../state/runtime";
 import { AssistantMessage, LiveAssistant, UserMessage } from "./Message";
 import { ToolCard, ToolResultCard } from "./ToolCard";
@@ -257,6 +258,97 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
 }
 
 const TRANSCRIPT_WINDOW = 320;
+
+/**
+ * One transcript row. Memoized on the event and the few derived flags so a
+ * streaming delta or a sidebar click does not re-render hundreds of earlier
+ * rows whose props are unchanged.
+ */
+const EventRow = memo(function EventRow({
+  event,
+  sessionId,
+  toolResult,
+  toolStatus,
+  pendingPatch,
+  matchedResult,
+  openPanel,
+}: {
+  event: SessionEvent;
+  sessionId: string;
+  toolResult?: Record<string, any>;
+  toolStatus?: ToolStatus;
+  pendingPatch: boolean;
+  matchedResult: boolean;
+  openPanel: (panel: string, context?: Record<string, unknown>) => void;
+}) {
+  const p = event.payload as Record<string, any>;
+  let content: ReactNode;
+  switch (event.kind) {
+    case "user_message":
+      content = <UserMessage payload={p} sessionId={sessionId} />;
+      break;
+    case "assistant_message":
+      content = <AssistantMessage payload={p} sessionId={sessionId} />;
+      break;
+    case "tool_call":
+      content = <ToolCard call={p} result={toolResult as any} status={toolStatus} />;
+      break;
+    case "tool_result":
+      content = matchedResult ? null : <ToolResultCard result={p as any} />;
+      break;
+    case "patch_proposed":
+      content = <PatchProposedCard payload={p} pending={pendingPatch} />;
+      break;
+    default:
+      content = renderMetaEvent(event);
+  }
+  if (content === null || content === undefined) return null;
+  const isBlock =
+    event.kind === "user_message" ||
+    event.kind === "assistant_message" ||
+    event.kind === "tool_call" ||
+    event.kind === "tool_result" ||
+    event.kind === "patch_proposed" ||
+    event.kind === "error";
+  return (
+    <div
+      id={`event-${event.seq}`}
+      className={`event-row ${isBlock ? "event-block" : "event-inline"}`}
+      data-kind={event.kind}
+    >
+      {isBlock ? (
+        <div className="event-gutter">
+          <span
+            className="event-seq mono"
+            title={`Event #${event.seq} · ${new Date(event.ts).toLocaleString()}`}
+          >
+            #{event.seq}
+          </span>
+        </div>
+      ) : null}
+      <div className="event-body">
+        {content}
+        {event.kind === "user_message" && p.origin !== "relay" ? (
+          <button
+            type="button"
+            className="ghost small-button message-actions"
+            title="Message actions: revert, rewind, fork or copy here"
+            aria-label={`Message actions for #${event.seq}`}
+            onClick={() =>
+              openPanel("picker", {
+                mode: "message-actions",
+                sessionId,
+                seq: event.seq,
+              })
+            }
+          >
+            ⋯
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+});
 
 export function Transcript({ sessionId }: { sessionId: string }) {
   const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, openPanel } = useRuntime();
@@ -519,87 +611,31 @@ export function Transcript({ sessionId }: { sessionId: string }) {
         <div className="event-list">
           {windowedEvents.map((event) => {
             const p = event.payload as Record<string, any>;
-            let content: ReactNode;
-            switch (event.kind) {
-              case "user_message":
-                content = <UserMessage payload={p} sessionId={sessionId} />;
-                break;
-              case "assistant_message":
-                content = <AssistantMessage payload={p} sessionId={sessionId} />;
-                break;
-              case "tool_call": {
-                const callId = String(p.call_id ?? "");
-                const result = toolResults.get(callId);
-                content = (
-                  <ToolCard
-                    call={p}
-                    result={result as any}
-                    status={transcript.toolStatus[callId]}
-                  />
-                );
-                break;
-              }
-              case "tool_result":
-                if (matchedResultSeq.has(event.seq)) {
-                  content = null;
-                } else {
-                  content = <ToolResultCard result={p as any} />;
-                }
-                break;
-              case "patch_proposed":
-                content = (
-                  <PatchProposedCard
-                    payload={p}
-                    pending={pendingPatchIds.has(String(p.patch_id ?? ""))}
-                  />
-                );
-                break;
-              default:
-                content = renderMetaEvent(event);
+            if (event.kind === "tool_result" && matchedResultSeq.has(event.seq)) {
+              return null;
             }
-            if (content === null || content === undefined) return null;
-            const isBlock =
-              event.kind === "user_message" ||
-              event.kind === "assistant_message" ||
-              event.kind === "tool_call" ||
-              event.kind === "tool_result" ||
-              event.kind === "patch_proposed" ||
-              event.kind === "error";
+            const isCall = event.kind === "tool_call";
+            const callId = isCall ? String(p.call_id ?? "") : "";
             return (
-              <div
+              <EventRow
                 key={event.seq}
-                id={`event-${event.seq}`}
-                className={`event-row ${isBlock ? "event-block" : "event-inline"}`}
-                data-kind={event.kind}
-              >
-                {isBlock ? (
-                  <div className="event-gutter">
-                    <span className="event-seq mono" title={`Event #${event.seq} · ${new Date(event.ts).toLocaleString()}`}>
-                      #{event.seq}
-                    </span>
-                  </div>
-                ) : null}
-                <div className="event-body">
-                  {content}
-                  {event.kind === "user_message" && p.origin !== "relay" ? (
-                    <button
-                      type="button"
-                      className="ghost small-button message-actions"
-                      title="Message actions: revert, rewind, fork or copy here"
-                      aria-label={`Message actions for #${event.seq}`}
-                      onClick={() =>
-                        openPanel("picker", {
-                          mode: "message-actions",
-                          sessionId,
-                          seq: event.seq,
-                        })
-                      }
-                    >
-                      ⋯
-                    </button>
-                  ) : null}
-                </div>
-              </div>
+                event={event}
+                sessionId={sessionId}
+                toolResult={
+                  isCall
+                    ? (toolResults.get(callId) as Record<string, any> | undefined)
+                    : undefined
+                }
+                toolStatus={isCall ? transcript.toolStatus[callId] : undefined}
+                pendingPatch={
+                  event.kind === "patch_proposed" &&
+                  pendingPatchIds.has(String(p.patch_id ?? ""))
+                }
+                matchedResult={
+                  event.kind === "tool_result" && matchedResultSeq.has(event.seq)
+                }
+                openPanel={openPanel}
+              />
             );
           })}
         </div>

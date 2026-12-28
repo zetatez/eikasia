@@ -152,6 +152,17 @@ export function useRuntime(): RuntimeValue {
   return value;
 }
 
+/**
+ * Narrow subscription for transcript renderers: they only care whether math
+ * rendering is on. Subscribing to the whole runtime context would re-render
+ * every mounted Markdown body on each SSE state change.
+ */
+export const MathPrefsContext = createContext<boolean>(true);
+
+export function useMathPrefs(): boolean {
+  return useContext(MathPrefsContext);
+}
+
 export function isUnauthorized(error: unknown): boolean {
   return (
     error instanceof EikasiaError &&
@@ -232,6 +243,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   narrowRef.current = narrow;
   const stateRef = useRef(state);
   stateRef.current = state;
+  // Per-session approval refresh coalescing: one in-flight call plus a single queued rerun.
+  const approvalsFlightRef = useRef(
+    new Map<string, { again: boolean; promise: Promise<void> }>(),
+  );
 
   const prefsApi = usePrefs();
   const prefRef = useRef(prefsApi.prefs);
@@ -332,7 +347,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     [notifyError, rpc],
   );
 
-  const refreshApprovals = useCallback(
+  const refreshApprovalsOnce = useCallback(
     async (sessionId: string): Promise<void> => {
       if (!stateRef.current.transcripts[sessionId]) return;
       const startedAt = Date.now() - 2000;
@@ -407,6 +422,34 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "approvals/set", sessionId, approvals: out });
     },
     [rpc],
+  );
+
+  const refreshApprovals = useCallback(
+    async (sessionId: string): Promise<void> => {
+      if (!stateRef.current.transcripts[sessionId]) return;
+      // SSE bursts (turn.completed, session.updated idle, several patch events)
+      // can request the same session's approvals several times in one frame.
+      // Coalesce them: share the in-flight call and run at most one follow-up.
+      const existing = approvalsFlightRef.current.get(sessionId);
+      if (existing) {
+        existing.again = true;
+        return existing.promise;
+      }
+      const flight = { again: false, promise: Promise.resolve() };
+      flight.promise = (async () => {
+        try {
+          do {
+            flight.again = false;
+            await refreshApprovalsOnce(sessionId);
+          } while (flight.again && stateRef.current.transcripts[sessionId]);
+        } finally {
+          approvalsFlightRef.current.delete(sessionId);
+        }
+      })();
+      approvalsFlightRef.current.set(sessionId, flight);
+      return flight.promise;
+    },
+    [refreshApprovalsOnce],
   );
 
   const ensureTranscript = useCallback(
@@ -1157,6 +1200,55 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    // Streaming deltas can arrive dozens of times a second. Coalesce text and
+    // reasoning per session and dispatch once per animation frame so React
+    // renders at display rate instead of per token.
+    const pendingDeltas = new Map<
+      string,
+      { turnId?: string; delta: string; reasoning: string }
+    >();
+    let deltaScheduled = false;
+    let deltaFrame: number | ReturnType<typeof setTimeout> | null = null;
+    const flushDeltas = () => {
+      deltaFrame = null;
+      deltaScheduled = false;
+      if (pendingDeltas.size === 0) return;
+      const batches = [...pendingDeltas.entries()];
+      pendingDeltas.clear();
+      for (const [id, pending] of batches) {
+        if (!stateRef.current.transcripts[id]) continue;
+        dispatch({
+          type: "transcript/delta",
+          sessionId: id,
+          turnId: pending.turnId,
+          delta: pending.delta || undefined,
+          reasoning: pending.reasoning || undefined,
+        });
+      }
+    };
+    const queueDelta = (
+      sessionId: string,
+      p: Record<string, any>,
+      reasoning: boolean,
+    ) => {
+      const entry = pendingDeltas.get(sessionId) ?? {
+        turnId: undefined,
+        delta: "",
+        reasoning: "",
+      };
+      if (typeof p.turn_id === "string") entry.turnId = p.turn_id;
+      if (reasoning) entry.reasoning += String(p.delta ?? p.reasoning ?? "");
+      else entry.delta += String(p.delta ?? "");
+      pendingDeltas.set(sessionId, entry);
+      if (deltaScheduled) return;
+      deltaScheduled = true;
+      if (typeof requestAnimationFrame === "function") {
+        deltaFrame = requestAnimationFrame(flushDeltas);
+      } else {
+        deltaFrame = setTimeout(flushDeltas, 16);
+      }
+    };
+
     const handleNotification = (notification: Notification) => {
       const sessionId = notificationSessionId(notification);
       if (
@@ -1166,6 +1258,17 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
+      if (
+        sessionId &&
+        (notification.method === "message.delta" ||
+          notification.method === "reasoning.delta")
+      ) {
+        queueDelta(sessionId, notification.params as Record<string, any>, notification.method === "reasoning.delta");
+        return;
+      }
+      // Apply any buffered tokens before ordering-sensitive events land so a
+      // turn.completed or assistant_message never arrives ahead of its deltas.
+      flushDeltas();
       for (const action of actionsForNotification(notification)) {
         dispatch(action);
       }
@@ -1261,6 +1364,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     return () => {
       stopped = true;
       abort.abort();
+      if (deltaFrame !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(deltaFrame as number);
+        } else {
+          clearTimeout(deltaFrame as ReturnType<typeof setTimeout>);
+        }
+        deltaFrame = null;
+      }
+      // Tokens received before the stream closed still belong to the turn.
+      flushDeltas();
       dispatch({ type: "connection/set", connection: "closed" });
     };
   }, [
@@ -1363,5 +1476,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>;
+  return (
+    <RuntimeContext.Provider value={value}>
+      <MathPrefsContext.Provider value={prefsApi.prefs.math}>
+        {children}
+      </MathPrefsContext.Provider>
+    </RuntimeContext.Provider>
+  );
 }

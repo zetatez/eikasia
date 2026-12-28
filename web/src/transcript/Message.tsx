@@ -123,7 +123,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
 });
 
-export function LiveAssistant({
+export const LiveAssistant = memo(function LiveAssistant({
   sessionId,
   text,
   reasoning,
@@ -162,4 +162,4 @@ export function LiveAssistant({
       ) : null}
     </article>
   );
-}
+});
