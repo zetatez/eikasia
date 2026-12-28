@@ -234,6 +234,22 @@ async fn reader_loop(
 mod tests {
     use super::*;
 
+    /// Poll `check` until it holds or `budget` elapses. Timing-based assertions
+    /// used to sleep a fixed 35 ms, which Windows' coarser timer granularity
+    /// can miss; polling keeps the assertion strict without the fixed window.
+    async fn wait_until(mut check: impl FnMut() -> bool, budget: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + budget;
+        loop {
+            if check() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
     #[tokio::test]
     async fn slow_flag_turns_on_after_the_threshold_and_clears() {
         let slow = Arc::new(AtomicBool::new(false));
@@ -249,11 +265,8 @@ mod tests {
             )
             .await
         });
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        assert!(
-            slow.load(Ordering::Relaxed),
-            "slow flag on after 20ms threshold"
-        );
+        let on = wait_until(|| slow.load(Ordering::Relaxed), Duration::from_millis(45)).await;
+        assert!(on, "slow flag on after 20ms threshold");
         assert!(matches!(task.await.unwrap(), WaitOutcome::Timeout));
         assert!(
             !slow.load(Ordering::Relaxed),
@@ -276,11 +289,8 @@ mod tests {
             )
             .await
         });
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        assert!(
-            slow.load(Ordering::Relaxed),
-            "slow flag on before the reply"
-        );
+        let on = wait_until(|| slow.load(Ordering::Relaxed), Duration::from_millis(45)).await;
+        assert!(on, "slow flag on before the reply");
         tx.send(Response {
             id: 1,
             result: Some(json!({"ok": true})),
