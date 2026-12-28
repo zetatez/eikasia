@@ -15,6 +15,13 @@ Install with the package for your distribution, the release binary, or
 config location (`~/.config/eikasia/config.toml`) and the data directory
 (`~/.local/share/eikasia`).
 
+Release assets are built against glibc 2.35 and cover Ubuntu 22.04/24.04,
+Debian 12/13, Fedora 36+ and Arch (`.deb`, `.rpm`, Arch package and portable
+tar per architecture). Debian 11, Ubuntu 20.04 and Rocky/AlmaLinux 9
+(glibc 2.31–2.34) use the `linux-glibc231` x86-64 fallback tar/deb, which the
+install script selects automatically; `make dist-glibc-legacy` builds and
+packages them locally.
+
 ## Windows (experimental)
 
 Windows support is functional but not yet at parity. Binaries are published as

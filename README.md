@@ -43,8 +43,10 @@ make install   # optimized build; installs eka and eikasiad to ~/.local/bin
 ```
 
 Local packaging: `make package-deb`, `make package-rpm`, or the `PKGBUILD`. Prebuilt binaries need
-glibc 2.35+ on Linux and macOS 11+. Optional runtime tools: `bwrap` (sandbox) and `git` (worktrees
-and the git changes window).
+glibc 2.35+ on Linux (Ubuntu 22.04/24.04, Debian 12/13, Fedora 36+, Arch) and macOS 11+; releases
+also ship `linux-glibc231` tar/deb assets (x86-64 only) for older hosts with glibc 2.31–2.34
+(Debian 11, Ubuntu 20.04, Rocky/AlmaLinux 9), which the install script picks automatically.
+Optional runtime tools: `bwrap` (sandbox) and `git` (worktrees and the git changes window).
 
 ## Quick start
 
