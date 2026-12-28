@@ -20,6 +20,40 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || trimmed || "/";
 }
 
+const ICONS = {
+  plus: "M8 3v10 M3 8h10",
+  folder: "M2 4.2h4l1.2 1.4H14v6.2H2z",
+  branch:
+    "M4.5 4.5v7 M4.5 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M4.5 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M11.5 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M11.5 6v1.5a3 3 0 0 1-3 3H4.5",
+  archive: "M2 3h12v2.5H2z M3 5.5v7.5h10V5.5 M6.3 8h3.4",
+  sun: "M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6 M8 1.5v1.5 M8 13v1.5 M1.5 8H3 M13 8h1.5 M3.4 3.4l1 1 M11.6 11.6l1 1 M12.6 3.4l-1 1 M4.4 11.6l-1 1",
+  moon: "M12.5 9.5A5 5 0 0 1 6.5 3.5A5 5 0 1 0 12.5 9.5Z",
+  gear: "M8 5.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5 M8 1.5v2 M8 12.5v2 M1.5 8h2 M12.5 8h2 M3.4 3.4l1.4 1.4 M11.2 11.2l1.4 1.4 M12.6 3.4l-1.4 1.4 M4.8 11.2l-1.4 1.4",
+  logout: "M6 2.5H3v11h3 M6.5 8h7 M10.5 5l3 3-3 3",
+} as const;
+
+type IconName = keyof typeof ICONS;
+
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg
+      className="rail-icon"
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
 function downloadSessionJson(name: string, text: string) {
   const blob = new Blob([text], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -246,26 +280,7 @@ export function SessionRail() {
           </div>
         </header>
 
-        <div className="rail-actions">
-          <button
-            type="button"
-            className="primary new-thread-button"
-            onClick={() => void runCommand("new")}
-            title="New thread (Ctrl+N)"
-          >
-            <span aria-hidden="true">＋</span> New thread
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            title="Browse folders and open a project"
-            aria-label="Browse folders"
-            onClick={() => openPanel("browse", { purpose: "new" })}
-          >
-            📁
-          </button>
-        </div>
-        <div className="rail-search">
+        <div className="rail-tools">
           <input
             ref={searchRef}
             id="rail-search"
@@ -281,6 +296,24 @@ export function SessionRail() {
             }}
             aria-label="Search threads"
           />
+          <button
+            type="button"
+            className="icon-button rail-tool-button"
+            aria-label="New thread"
+            title="New thread (Ctrl+N)"
+            onClick={() => void runCommand("new")}
+          >
+            <Icon name="plus" />
+          </button>
+          <button
+            type="button"
+            className="icon-button rail-tool-button"
+            aria-label="Browse folders"
+            title="Browse folders and open a project"
+            onClick={() => openPanel("browse", { purpose: "new" })}
+          >
+            <Icon name="folder" />
+          </button>
         </div>
 
         <div className="rail-scroll">
@@ -304,7 +337,14 @@ export function SessionRail() {
                   >
                     <span className="caret" aria-hidden="true">{isCollapsed ? "▸" : "▾"}</span>
                     <span className="rail-group-name">{group.name}</span>
-                    {group.isProject ? <span className="badge badge-neutral">{group.kind}</span> : null}
+                    <span
+                      className={`rail-kind ${group.isProject ? "kind-project" : "kind-dir"}`}
+                      role="img"
+                      aria-label={group.kind}
+                      title={group.kind}
+                    >
+                      <Icon name={group.isProject ? "branch" : "folder"} />
+                    </span>
                     <span className="rail-group-count muted tiny">{group.sessions.length}</span>
                   </button>
                   <button
@@ -315,7 +355,7 @@ export function SessionRail() {
                     disabled={busy !== null}
                     onClick={() => void newThreadIn(group.key)}
                   >
-                    ＋
+                    <Icon name="plus" />
                   </button>
                 </header>
                 {!isCollapsed ? (
@@ -400,38 +440,49 @@ export function SessionRail() {
         </div>
 
         <footer className="rail-footer">
-          <label className="checkbox-row tiny">
-            <input
-              type="checkbox"
-              checked={state.includeArchived}
-              onChange={(event) => dispatch({ type: "sessions/archived", include: event.target.checked })}
-            />
-            <span>Show archived ({archivedCount})</span>
-          </label>
           <div className="rail-footer-row">
             <button
               type="button"
-              className="ghost tiny-button"
+              className="icon-button"
+              aria-label="Toggle theme"
               onClick={() => setTheme(prefs.theme === "dark" ? "light" : "dark")}
               title="Toggle theme"
             >
-              {prefs.theme === "dark" ? "☀ Light" : "☾ Dark"}
+              <Icon name={prefs.theme === "dark" ? "sun" : "moon"} />
             </button>
             <button
               type="button"
-              className="ghost tiny-button"
+              className="icon-button"
+              aria-label="Show archived"
+              aria-pressed={state.includeArchived}
+              title={
+                state.includeArchived
+                  ? `Hide archived (${archivedCount})`
+                  : `Show archived (${archivedCount})`
+              }
+              onClick={() =>
+                dispatch({ type: "sessions/archived", include: !state.includeArchived })
+              }
+            >
+              <Icon name="archive" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Settings"
               onClick={() => openPanel("settings")}
               title="Settings (Ctrl+,)"
             >
-              Settings
+              <Icon name="gear" />
             </button>
             <button
               type="button"
-              className="ghost tiny-button"
+              className="icon-button"
+              aria-label="Sign out"
               onClick={() => void logout()}
               title="Sign out"
             >
-              Sign out
+              <Icon name="logout" />
             </button>
           </div>
         </footer>

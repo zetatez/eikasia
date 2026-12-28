@@ -208,6 +208,89 @@ describe("entry points open the unified picker", () => {
     expect(openPanel).toHaveBeenCalledWith("picker", { mode: "fork", sessionId: "s1" });
   });
 
+  it("SessionRail hides archived threads by default and reveals them via the archive toggle", () => {
+    const active = session();
+    const archived = session({ id: "s2", name: "Archived thread", archived: true });
+    const renderRail = (includeArchived: boolean) => {
+      const runtime = makeRuntime({
+        state: stateWithSession({ sessions: [active, archived], includeArchived }),
+      });
+      return render(
+        <RuntimeTestProvider runtime={runtime}>
+          <SessionRail />
+        </RuntimeTestProvider>,
+      );
+    };
+
+    // No checkbox row: the archive control is now an icon button (default off).
+    const first = renderRail(false);
+    expect(screen.queryByText(/Show archived/)).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Show archived" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    expect(screen.getByText("Thread")).toBeInTheDocument();
+    expect(screen.queryByText("Archived thread")).toBeNull();
+    first.unmount();
+
+    const second = renderRail(true);
+    expect(screen.getByRole("button", { name: "Show archived" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    expect(screen.getByText("Archived thread")).toBeInTheDocument();
+    second.unmount();
+  });
+
+  it("SessionRail merges New thread and Browse into the search row and keeps icon footer controls", () => {
+    const openPanel = vi.fn();
+    const logout = vi.fn(async () => undefined);
+    const setTheme = vi.fn();
+    const createSession = vi.fn(async () => null);
+    const runtime = makeRuntime({
+      state: stateWithSession({
+        projects: [{ id: "p1", kind: "git", name: "repo", root: "/repo" }],
+      }),
+      openPanel,
+      logout,
+      setTheme,
+      createSession,
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+
+    const newThread = screen.getByRole("button", { name: "New thread" });
+    expect(newThread).toHaveAttribute("title", "New thread (Ctrl+N)");
+    const tools = newThread.closest(".rail-tools");
+    expect(tools).not.toBeNull();
+    expect(tools!.querySelector('input[aria-label="Search threads"]')).not.toBeNull();
+    expect(tools!.querySelector('button[aria-label="Browse folders"]')).not.toBeNull();
+    expect(screen.queryByText("New thread")).toBeNull();
+
+    // Workspace project kind is an accessible glyph with a tooltip.
+    expect(screen.getByRole("img", { name: "git" })).toHaveAttribute("title", "git");
+
+    fireEvent.click(newThread);
+    expect(createSession).toHaveBeenCalledWith({ cwd: "/repo" });
+
+    const footer = document.querySelector(".rail-footer-row");
+    expect(footer).not.toBeNull();
+    for (const name of ["Toggle theme", "Settings", "Sign out"]) {
+      expect(footer!.querySelector(`button[aria-label="${name}"]`)).not.toBeNull();
+    }
+    // Buttons are icon-only; labels live in aria-label/title.
+    expect(footer!.textContent?.trim()).toBe("");
+    expect(screen.queryByText("web workbench")).toBeNull();
+    expect(screen.queryByText(/eikasiad/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle theme" }));
+    expect(setTheme).toHaveBeenCalledWith("dark");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(openPanel).toHaveBeenCalledWith("settings");
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(logout).toHaveBeenCalled();
+  });
+
   it("ProjectsPanel Tasks opens the tasks picker for a session in the project", async () => {
     const openPanel = vi.fn();
     const rpc = vi.fn(async (method: string) => {
