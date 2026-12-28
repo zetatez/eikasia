@@ -21,29 +21,30 @@ function baseName(path: string): string {
 }
 
 const ICONS = {
-  plus: "M8 3v10 M3 8h10",
-  folder: "M2 4.2h4l1.2 1.4H14v6.2H2z",
-  branch:
-    "M4.5 4.5v7 M4.5 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M4.5 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M11.5 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3 M11.5 6v1.5a3 3 0 0 1-3 3H4.5",
-  archive: "M2 3h12v2.5H2z M3 5.5v7.5h10V5.5 M6.3 8h3.4",
-  sun: "M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6 M8 1.5v1.5 M8 13v1.5 M1.5 8H3 M13 8h1.5 M3.4 3.4l1 1 M11.6 11.6l1 1 M12.6 3.4l-1 1 M4.4 11.6l-1 1",
-  moon: "M12.5 9.5A5 5 0 0 1 6.5 3.5A5 5 0 1 0 12.5 9.5Z",
-  gear: "M8 5.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5 M8 1.5v2 M8 12.5v2 M1.5 8h2 M12.5 8h2 M3.4 3.4l1.4 1.4 M11.2 11.2l1.4 1.4 M12.6 3.4l-1.4 1.4 M4.8 11.2l-1.4 1.4",
-  logout: "M6 2.5H3v11h3 M6.5 8h7 M10.5 5l3 3-3 3",
+  plus: "M12 5v14 M5 12h14",
+  search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l4.5 4.5",
+  sidebar: "M4 4h16v16H4z M9 4v16 M15 9l-3 3 3 3",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  branch: "M6 3v12 M18 3a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M6 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M18 9a9 9 0 0 1-9 9",
+  archive: "M3 4h18v4H3z M5 8v11h14V8 M10 12h4",
+  sun: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M19.1 4.9l-1.4 1.4 M6.3 17.7l-1.4 1.4",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+  gear: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9",
 } as const;
 
 type IconName = keyof typeof ICONS;
 
-function Icon({ name }: { name: IconName }) {
+function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
   return (
     <svg
       className="rail-icon"
-      viewBox="0 0 16 16"
-      width="14"
-      height="14"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -275,27 +276,32 @@ export function SessionRail() {
               title="Hide sidebar (Ctrl+B)"
               onClick={() => dispatch({ type: "ui/patch", patch: { railOpen: false } })}
             >
-              ⇤
+              <Icon name="sidebar" size={14} />
             </button>
           </div>
         </header>
 
         <div className="rail-tools">
-          <input
-            ref={searchRef}
-            id="rail-search"
-            className="search-input full"
-            placeholder="Search threads and workspaces…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setQuery("");
-                event.currentTarget.blur();
-              }
-            }}
-            aria-label="Search threads"
-          />
+          <div className="rail-search-field">
+            <span className="rail-search-icon" aria-hidden="true">
+              <Icon name="search" size={13} />
+            </span>
+            <input
+              ref={searchRef}
+              id="rail-search"
+              placeholder="Search…"
+              title="Search threads and workspaces…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setQuery("");
+                  event.currentTarget.blur();
+                }
+              }}
+              aria-label="Search threads"
+            />
+          </div>
           <button
             type="button"
             className="icon-button rail-tool-button"
@@ -349,7 +355,7 @@ export function SessionRail() {
                   </button>
                   <button
                     type="button"
-                    className="icon-button tiny"
+                    className="icon-button tiny rail-group-add"
                     title={`New thread in ${group.name}`}
                     aria-label={`New thread in ${group.name}`}
                     disabled={busy !== null}
@@ -448,7 +454,7 @@ export function SessionRail() {
               onClick={() => setTheme(prefs.theme === "dark" ? "light" : "dark")}
               title="Toggle theme"
             >
-              <Icon name={prefs.theme === "dark" ? "sun" : "moon"} />
+              <Icon name={prefs.theme === "dark" ? "sun" : "moon"} size={16} />
             </button>
             <button
               type="button"
@@ -464,7 +470,7 @@ export function SessionRail() {
                 dispatch({ type: "sessions/archived", include: !state.includeArchived })
               }
             >
-              <Icon name="archive" />
+              <Icon name="archive" size={16} />
             </button>
             <button
               type="button"
@@ -473,7 +479,7 @@ export function SessionRail() {
               onClick={() => openPanel("settings")}
               title="Settings (Ctrl+,)"
             >
-              <Icon name="gear" />
+              <Icon name="gear" size={16} />
             </button>
             <button
               type="button"
@@ -482,7 +488,7 @@ export function SessionRail() {
               onClick={() => void logout()}
               title="Sign out"
             >
-              <Icon name="logout" />
+              <Icon name="logout" size={16} />
             </button>
           </div>
         </footer>

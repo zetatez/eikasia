@@ -291,6 +291,47 @@ describe("entry points open the unified picker", () => {
     expect(logout).toHaveBeenCalled();
   });
 
+  it("SessionRail shows distinct git and directory glyphs, one theme button, and a grouped search field", () => {
+    const projectSession = session();
+    const dirSession = session({ id: "s2", name: "Loose thread", cwd: "/plain", project_id: null });
+    const runtime = makeRuntime({
+      state: stateWithSession({
+        sessions: [projectSession, dirSession],
+        projects: [{ id: "p1", kind: "git", name: "repo", root: "/repo" }],
+      }),
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+
+    // Both workspace kinds render their own accessible glyph with a tooltip.
+    const gitKind = screen.getByRole("img", { name: "git" });
+    const dirKind = screen.getByRole("img", { name: "directory" });
+    expect(gitKind).toHaveAttribute("title", "git");
+    expect(dirKind).toHaveAttribute("title", "directory");
+    expect(gitKind.querySelector("path")?.getAttribute("d")).not.toBe(
+      dirKind.querySelector("path")?.getAttribute("d"),
+    );
+    // Desaturated by default: both kinds resolve to the muted token.
+    expect(gitKind).toHaveClass("rail-kind");
+    expect(dirKind).toHaveClass("kind-dir");
+
+    // Search input lives inside a grouped field with a short placeholder and a full tooltip.
+    const search = screen.getByLabelText("Search threads") as HTMLInputElement;
+    expect(search).toHaveAttribute("placeholder", "Search…");
+    expect(search).toHaveAttribute("title", "Search threads and workspaces…");
+    const field = search.closest(".rail-search-field");
+    expect(field).not.toBeNull();
+    expect(field!.querySelector(".rail-search-icon")).not.toBeNull();
+
+    // Footer renders exactly one theme toggle button (plus archive, settings, sign out).
+    const footer = document.querySelector(".rail-footer-row")!;
+    expect(footer.querySelectorAll('button[aria-label="Toggle theme"]')).toHaveLength(1);
+    expect(footer.querySelectorAll("button")).toHaveLength(4);
+  });
+
   it("ProjectsPanel Tasks opens the tasks picker for a session in the project", async () => {
     const openPanel = vi.fn();
     const rpc = vi.fn(async (method: string) => {
