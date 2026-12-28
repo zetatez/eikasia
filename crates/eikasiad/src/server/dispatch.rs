@@ -1897,6 +1897,11 @@ impl Daemon {
                 let cancelled = self.cancel_turn(&params.session_id).await?;
                 Ok(serde_json::to_value(CancelResult { cancelled })?)
             }
+            "prompt.recall" => {
+                let params: RecallPromptParams = parse_params(request.params.clone())?;
+                let result = self.recall_queued(params).await?;
+                Ok(serde_json::to_value(result)?)
+            }
             "agent.message" => {
                 let params: AgentMessageParams = parse_params(request.params.clone())?;
                 let result = self.message_agent(params).await?;

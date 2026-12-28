@@ -1120,6 +1120,29 @@ pub struct DraftResult {
     pub updated_at: i64,
 }
 
+/// `prompt.recall`: pull one queued user prompt back out of the queue.
+/// `index` is the zero-based position in `session.attach`'s `queued` list;
+/// omitted or negative takes the last queued prompt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallPromptParams {
+    pub session_id: SessionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallPromptResult {
+    pub session_id: SessionId,
+    /// The recalled prompt's text, ready to put back into the composer.
+    pub text: String,
+    /// Image paths/blob ids attached to the recalled prompt.
+    #[serde(default)]
+    pub images: Vec<String>,
+    /// The remaining queue, oldest first.
+    #[serde(default)]
+    pub queued: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchApplyParams {
     pub session_id: SessionId,

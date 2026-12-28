@@ -202,6 +202,7 @@ impl Daemon {
             json!({
                 "session_id": session.id,
                 "position": position,
+                "text": text,
                 // The running turn folds this in at its next step instead of
                 // waiting for the turn to end.
                 "steering": true,
@@ -227,6 +228,54 @@ impl Daemon {
                 None
             }
         }
+    }
+
+    /// Pull one queued user prompt back out of the queue so the caller can
+    /// edit it in the composer. Runs under the same `queue_lock` as
+    /// `take_queued`, so the pump and a recall cannot both claim one row.
+    pub(super) async fn recall_queued(
+        self: &Arc<Self>,
+        params: RecallPromptParams,
+    ) -> Result<RecallPromptResult> {
+        let session = self.require_session(&params.session_id)?;
+        let outcome = self
+            .store
+            .recall_queued_async(&session.id, params.index)
+            .await?;
+        let (recalled, queued) = match outcome {
+            crate::store::RecallQueuedOutcome::Recalled { row, queued } => (row, queued),
+            crate::store::RecallQueuedOutcome::Empty => {
+                return Err(rpc(
+                    "invalid_params",
+                    "no queued prompt to recall: it may already be running",
+                ))
+            }
+            crate::store::RecallQueuedOutcome::OutOfRange => {
+                return Err(rpc(
+                    "invalid_params",
+                    "queued prompt index is out of range: the queue changed",
+                ))
+            }
+            crate::store::RecallQueuedOutcome::Synthetic => {
+                return Err(rpc(
+                    "invalid_params",
+                    "only user prompts can be recalled from the queue",
+                ))
+            }
+        };
+        self.emit_value(
+            "prompt.recalled",
+            json!({
+                "session_id": session.id,
+                "queued": queued,
+            }),
+        );
+        Ok(RecallPromptResult {
+            session_id: session.id,
+            text: recalled.text,
+            images: recalled.images,
+            queued,
+        })
     }
 
     /// Put a prompt back at the head of `session_id`'s queue after a lost race

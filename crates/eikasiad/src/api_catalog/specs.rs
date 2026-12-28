@@ -830,6 +830,30 @@ pub fn specs() -> Vec<MethodSpec> {
         )
         .rest("DELETE", "/api/v1/sessions/{session_id}/prompts", 200),
         d(
+            "prompt.recall",
+            "Recall one queued user prompt (the last one by default) back into the composer.",
+            obj(
+                &["session_id"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "index": {
+                        "type": "integer",
+                        "description": "Zero-based position in the queued list; omit or use -1 for the last queued prompt."
+                    }
+                }),
+            ),
+            obj(
+                &["session_id", "text", "queued"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "text": { "type": "string" },
+                    "images": { "type": "array", "items": { "type": "string" } },
+                    "queued": { "type": "array", "items": { "type": "string" } }
+                }),
+            ),
+            P,
+        ),
+        d(
             "approval.list",
             "Pending approvals, for one session or all of them.",
             obj(&[], json!({ "session_id": { "type": ["string", "null"] } })),

@@ -28,8 +28,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eikasia_core::{
     AgentRole, ApprovalResult, AttachResult, Config, DoctorReport, EventKind, EventsResult,
     FormatterConfig, HelloResult, ModelConfig, PermissionAction, PermissionRule, ProviderConfig,
-    Request, Response, ServerMessage, SessionMode, SessionResult, SubmitResult, UndoResult,
-    WorkspaceDiffResult, PROTOCOL_VERSION,
+    RecallPromptResult, Request, Response, ServerMessage, SessionMode, SessionResult, SubmitResult,
+    UndoResult, WorkspaceDiffResult, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};

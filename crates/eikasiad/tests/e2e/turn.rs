@@ -1988,3 +1988,165 @@ async fn daemon_retries_a_rejected_key_once_then_surfaces_it_body() -> anyhow::R
     let _ = tokio::fs::remove_dir_all(&dir).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn recalling_a_queued_prompt_removes_only_that_prompt_and_broadcasts() -> anyhow::Result<()> {
+    run_test(
+        "recalling_a_queued_prompt_removes_only_that_prompt_and_broadcasts",
+        recalling_a_queued_prompt_removes_only_that_prompt_and_broadcasts_body(),
+    )
+    .await
+}
+
+async fn recalling_a_queued_prompt_removes_only_that_prompt_and_broadcasts_body(
+) -> anyhow::Result<()> {
+    let dir = temp_dir("queue-recall");
+    std::fs::create_dir_all(&dir)?;
+
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    // Hold the running turn in the provider call so the pump cannot drain the
+    // queue while the test recalls prompts from it.
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mock = tokio::spawn(mock_provider_gated(
+        listener,
+        Arc::clone(&bodies),
+        Arc::clone(&release),
+    ));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request(
+            "session.create",
+            json!({"name": "queue-recall", "cwd": dir}),
+        )
+        .await?;
+    let session_id = created.session.id.clone();
+
+    let first: SubmitResult = client
+        .request(
+            "prompt.submit",
+            json!({"session_id": session_id, "text": "running first"}),
+        )
+        .await?;
+    assert!(!first.queued);
+
+    for text in ["queued one", "queued two"] {
+        let result: SubmitResult = client
+            .request(
+                "prompt.submit",
+                json!({"session_id": session_id, "text": text, "images": ["a.png"]}),
+            )
+            .await?;
+        assert!(result.queued, "{text} should be queued");
+        loop {
+            let notification = client.next_notification().await?;
+            if notification.method == "prompt.queued"
+                && notification.params["session_id"] == session_id.as_str()
+            {
+                assert_eq!(notification.params["text"], text);
+                break;
+            }
+        }
+    }
+
+    // Default recall takes the newest queued prompt and returns the remaining
+    // queue; other clients get `prompt.recalled` with the same list.
+    let recalled: RecallPromptResult = client
+        .request("prompt.recall", json!({"session_id": session_id}))
+        .await?;
+    assert_eq!(recalled.text, "queued two");
+    assert_eq!(recalled.queued, ["queued one"]);
+    loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "prompt.recalled" {
+            assert_eq!(notification.params["session_id"], session_id.as_str());
+            assert_eq!(notification.params["queued"], json!(["queued one"]));
+            break;
+        }
+    }
+
+    // An explicit index removes that row and leaves the rest in order.
+    let recalled: RecallPromptResult = client
+        .request(
+            "prompt.recall",
+            json!({"session_id": session_id, "index": 0}),
+        )
+        .await?;
+    assert_eq!(recalled.text, "queued one");
+    assert_eq!(recalled.images, ["a.png"]);
+    assert!(recalled.queued.is_empty());
+    loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "prompt.recalled" {
+            assert_eq!(notification.params["queued"], json!([]));
+            break;
+        }
+    }
+
+    // An emptied queue and a stale index are reported as invalid_params, and a
+    // missing session as not_found, rather than silently dropping text.
+    assert_eq!(
+        client
+            .request_error("prompt.recall", json!({"session_id": session_id}))
+            .await?,
+        "invalid_params"
+    );
+    assert_eq!(
+        client
+            .request_error(
+                "prompt.recall",
+                json!({"session_id": session_id, "index": 3})
+            )
+            .await?,
+        "invalid_params"
+    );
+    assert_eq!(
+        client
+            .request_error("prompt.recall", json!({"session_id": "missing"}))
+            .await?,
+        "not_found"
+    );
+
+    // The recalled prompts never ran; releasing the provider finishes only the
+    // first turn.
+    for _ in 0..100 {
+        if !bodies.lock().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    release.notify_waiters();
+    loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "turn.completed"
+            && notification.params["turn_id"] == first.turn_id.as_str()
+        {
+            break;
+        }
+    }
+    let attached: AttachResult = client
+        .request("session.attach", json!({"session_id": session_id}))
+        .await?;
+    assert_eq!(user_texts(&attached), ["running first"]);
+    assert!(attached.queued.is_empty());
+    assert_eq!(bodies.lock().await.len(), 1);
+
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}

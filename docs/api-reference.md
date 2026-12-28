@@ -1781,6 +1781,36 @@ curl -s -X DELETE "$EIKASIA/api/v1/sessions/$SESSION_ID/prompts" \
   -H "Authorization: Bearer $EIKASIA_TOKEN"
 ```
 
+### `prompt.recall`
+
+Recall one queued user prompt (the last one by default) back into the composer. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"prompt.recall","params":{"index":0,"session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `index` | integer | no | Zero-based position in the queued list; omit or use -1 for the last queued prompt. |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "queued": [
+    "string"
+  ],
+  "session_id": "string",
+  "text": "string"
+}
+```
+
 ### `approval.list`
 
 Pending approvals, for one session or all of them. Scope: `read`. Read-only.

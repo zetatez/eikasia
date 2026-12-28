@@ -2775,6 +2775,85 @@ impl Store {
         }))
     }
 
+    /// Remove and return one queued prompt by its zero-based index in the
+    /// queue. `None` or a negative index takes the last one. Every other row
+    /// keeps its stored position, so `take_queued` still sees FIFO order.
+    ///
+    /// Only a person's prompt can be recalled: synthetic rows (for example a
+    /// goal kickoff) answer `Synthetic` and stay queued.
+    pub fn recall_queued(
+        &self,
+        session_id: &str,
+        index: Option<i64>,
+    ) -> Result<RecallQueuedOutcome> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String, String, Option<String>)> = {
+            let mut statement = tx.prepare(
+                "SELECT position, text, images, origin FROM queued_prompts
+                 WHERE session_id = ?1 ORDER BY position",
+            )?;
+            let collected = statement
+                .query_map(params![session_id], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            collected
+        };
+        if rows.is_empty() {
+            return Ok(RecallQueuedOutcome::Empty);
+        }
+        let target = match index {
+            None => rows.len() - 1,
+            Some(value) if value < 0 => {
+                let from_end = rows.len() as i64 + value;
+                if from_end < 0 {
+                    return Ok(RecallQueuedOutcome::OutOfRange);
+                }
+                from_end as usize
+            }
+            Some(value) => {
+                if value as usize >= rows.len() {
+                    return Ok(RecallQueuedOutcome::OutOfRange);
+                }
+                value as usize
+            }
+        };
+        let (position, text, images, origin) = rows[target].clone();
+        if origin.is_some() {
+            return Ok(RecallQueuedOutcome::Synthetic);
+        }
+        tx.execute(
+            "DELETE FROM queued_prompts WHERE session_id = ?1 AND position = ?2",
+            params![session_id, position],
+        )?;
+        let mut remaining = Vec::new();
+        {
+            let mut statement = tx.prepare(
+                "SELECT text FROM queued_prompts WHERE session_id = ?1 ORDER BY position",
+            )?;
+            let rows = statement.query_map(params![session_id], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                remaining.push(row?);
+            }
+        }
+        tx.commit()?;
+        drop(conn);
+        Ok(RecallQueuedOutcome::Recalled {
+            row: QueuedPromptRow {
+                text,
+                images: decode_images(&images),
+                origin,
+            },
+            queued: remaining,
+        })
+    }
+
     /// Prompts still waiting in `session_id`, oldest first.
     pub fn list_queued(&self, session_id: &str) -> Result<Vec<QueuedPromptRow>> {
         let conn = self.read_conn();
@@ -3458,6 +3537,22 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             store.take_queued(&session_id)
+        })
+        .await
+        .context("queue task failed")?
+    }
+
+    pub async fn recall_queued_async(
+        self: &Arc<Self>,
+        session_id: &str,
+        index: Option<i64>,
+    ) -> Result<RecallQueuedOutcome> {
+        let store = Arc::clone(self);
+        let session_id = session_id.to_string();
+        let guard = Arc::clone(&self.queue_lock).lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            store.recall_queued(&session_id, index)
         })
         .await
         .context("queue task failed")?
@@ -4644,6 +4739,24 @@ pub struct QueuedPromptRow {
     pub origin: Option<String>,
 }
 
+/// Result of pulling one queued prompt back out of the queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecallQueuedOutcome {
+    /// The prompt was removed; the caller gets its text and images back plus
+    /// the remaining queue as seen inside the same transaction.
+    Recalled {
+        row: QueuedPromptRow,
+        queued: Vec<String>,
+    },
+    /// Nothing was queued for the session.
+    Empty,
+    /// The requested index does not address a queued prompt.
+    OutOfRange,
+    /// The addressed prompt was generated (for example a goal kickoff) and
+    /// cannot be recalled by a person.
+    Synthetic,
+}
+
 fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedPromptRow> {
     Ok(QueuedPromptRow {
         text: row.get(0)?,
@@ -5438,6 +5551,91 @@ mod tests {
         let renamed = store.rename_session("s1", "auth").unwrap().unwrap();
         assert_eq!(renamed.name, "auth");
         assert!(store.get_session("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn recall_queued_removes_one_user_prompt_and_keeps_fifo_order() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        store.push_queued("s1", "first", &[], false).unwrap();
+        store
+            .push_queued("s1", "second", &["a.png".into()], false)
+            .unwrap();
+        store.push_queued("s1", "third", &[], false).unwrap();
+
+        // Default (None) takes the newest prompt and returns the remaining queue.
+        let outcome = store.recall_queued("s1", None).unwrap();
+        let RecallQueuedOutcome::Recalled { row, queued } = outcome else {
+            panic!("expected a recalled prompt, got {outcome:?}");
+        };
+        assert_eq!(row.text, "third");
+        assert_eq!(queued, ["first", "second"]);
+        let texts: Vec<String> = store
+            .list_queued("s1")
+            .unwrap()
+            .into_iter()
+            .map(|prompt| prompt.text)
+            .collect();
+        assert_eq!(texts, ["first", "second"]);
+
+        // A middle index removes only that row and leaves the rest in place.
+        let outcome = store.recall_queued("s1", Some(0)).unwrap();
+        let RecallQueuedOutcome::Recalled { row, queued } = outcome else {
+            panic!("expected a recalled prompt, got {outcome:?}");
+        };
+        assert_eq!(row.text, "first");
+        assert_eq!(queued, ["second"]);
+        let head = store.take_queued("s1").unwrap().unwrap();
+        assert_eq!(head.text, "second");
+        assert_eq!(head.images, ["a.png"]);
+        assert!(store.list_queued("s1").unwrap().is_empty());
+
+        // Negative indexes count from the end; out-of-range and empty queues
+        // answer distinctly so the RPC can explain the failure.
+        store.push_queued("s1", "fourth", &[], false).unwrap();
+        store.push_queued("s1", "fifth", &[], false).unwrap();
+        let outcome = store.recall_queued("s1", Some(-2)).unwrap();
+        let RecallQueuedOutcome::Recalled { row, queued } = outcome else {
+            panic!("expected a recalled prompt, got {outcome:?}");
+        };
+        assert_eq!(row.text, "fourth");
+        assert_eq!(queued, ["fifth"]);
+        assert_eq!(
+            store.recall_queued("s1", Some(5)).unwrap(),
+            RecallQueuedOutcome::OutOfRange
+        );
+        assert_eq!(
+            store.recall_queued("s1", Some(-9)).unwrap(),
+            RecallQueuedOutcome::OutOfRange
+        );
+        store.clear_queued("s1").unwrap();
+        assert_eq!(
+            store.recall_queued("s1", None).unwrap(),
+            RecallQueuedOutcome::Empty
+        );
+    }
+
+    #[test]
+    fn recall_queued_refuses_goal_prompts_and_leaves_them_queued() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        store
+            .push_queued_with_origin("s1", "goal kickoff", &[], false, Some("goal"))
+            .unwrap();
+        store.push_queued("s1", "typed", &[], false).unwrap();
+
+        // The goal row is behind a user row here, so recall the last (user) one
+        // and then prove the goal row itself is refused and still queued.
+        let outcome = store.recall_queued("s1", None).unwrap();
+        assert!(matches!(outcome, RecallQueuedOutcome::Recalled { .. }));
+        assert_eq!(
+            store.recall_queued("s1", None).unwrap(),
+            RecallQueuedOutcome::Synthetic
+        );
+        let left = store.list_queued("s1").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text, "goal kickoff");
+        assert_eq!(left[0].origin.as_deref(), Some("goal"));
     }
 
     #[test]
