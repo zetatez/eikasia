@@ -398,9 +398,6 @@ export function SessionRail() {
                             <span className={`status-dot tone-${status.tone} ${status.busy ? "pulse" : ""}`} aria-hidden="true" />
                             <span className="rail-session-text">
                               <span className="rail-session-name">{session.name}</span>
-                              {session.model ? (
-                                <span className="rail-session-meta muted tiny mono">{session.model}</span>
-                              ) : null}
                             </span>
                             {waiting > 0 ? <span className="badge badge-warn">{waiting}</span> : null}
                             {session.archived ? <span className="badge badge-neutral">archived</span> : null}

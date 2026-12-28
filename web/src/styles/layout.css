@@ -180,7 +180,7 @@
   border-radius: var(--radius-sm);
 }
 .rail-session-main .status-dot { flex: none; }
-.rail-session-text { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
+.rail-session-text { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; }
 .rail-session-name {
   font-size: var(--font-sm);
   font-weight: 500;
@@ -188,7 +188,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rail-session-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-mark { color: var(--accent-strong); font-size: var(--font-xs); margin-top: 2px; }
 .rail-session .badge { flex: 0 0 auto; margin-top: 0; }
 .rail-session .row-menu > summary { color: var(--muted); opacity: 0.6; }

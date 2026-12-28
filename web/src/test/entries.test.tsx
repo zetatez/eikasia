@@ -208,6 +208,34 @@ describe("entry points open the unified picker", () => {
     expect(openPanel).toHaveBeenCalledWith("picker", { mode: "fork", sessionId: "s1" });
   });
 
+  it("SessionRail omits the model subtitle and renders each thread as one line", () => {
+    const withModel = session({ id: "s1", name: "With model", model: "deepseek/deepseek-v4.1" });
+    const withoutModel = session({ id: "s2", name: "No model", model: null as unknown as string });
+    const runtime = makeRuntime({
+      state: stateWithSession({ sessions: [withModel, withoutModel] }),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+
+    // The model name is no longer rendered in the rail, for either row shape.
+    expect(container.querySelector(".rail-session-meta")).toBeNull();
+    expect(screen.queryByText("deepseek/deepseek-v4.1")).toBeNull();
+    expect(screen.queryByText("test-model")).toBeNull();
+
+    // Every thread row carries just the name in a single text line.
+    const rows = container.querySelectorAll(".rail-session-main");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const text = row.querySelector(".rail-session-text");
+      expect(text).not.toBeNull();
+      expect(Array.from(text!.children).map((child) => child.className)).toEqual(["rail-session-name"]);
+    }
+  });
+
   it("SessionRail hides archived threads by default and reveals them via the archive toggle", () => {
     const active = session();
     const archived = session({ id: "s2", name: "Archived thread", archived: true });
