@@ -115,7 +115,6 @@ export function ProjectsPanel() {
   return (
     <Panel
       title="Projects"
-      subtitle="Project coordinators, inbox and workload"
       size="wide"
       onClose={closePanel}
       footer={

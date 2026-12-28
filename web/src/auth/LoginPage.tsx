@@ -75,7 +75,7 @@ export function LoginPage() {
           {busy ? "Signing in…" : cooldown > 0 ? `Wait ${cooldown}s` : "Sign in"}
         </button>
         <p className="muted small login-foot">
-          {state.probeVersion ? `eikasiad ${state.probeVersion}` : "eikasia web"} · cookie session, 30 day sliding expiry
+          {state.probeVersion ? `eikasiad ${state.probeVersion}` : "eikasia web"}
         </p>
       </form>
     </main>

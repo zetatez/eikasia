@@ -607,7 +607,6 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
   return (
     <Panel
       title="Plugins"
-      subtitle="Installed plugins, commands, logs, diagnostics and UI surfaces"
       size="wide"
       onClose={closePanel}
       footer={

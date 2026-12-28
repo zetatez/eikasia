@@ -105,7 +105,6 @@ export const AssistantMessage = memo(function AssistantMessage({
         <span className="msg-author">eikasia</span>
         {phase === "commentary" ? <span className="msg-phase muted tiny">commentary</span> : null}
         {cancelled ? <span className="badge badge-warn">partial</span> : null}
-        {payload.model ? <span className="msg-model mono tiny muted">{payload.model}</span> : null}
         <UsageLine usage={payload.usage} />
       </header>
       {reasoning ? (

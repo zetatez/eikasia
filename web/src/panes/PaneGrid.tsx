@@ -97,11 +97,7 @@ export function PaneGrid({
                     className="list-row recent-row"
                     onClick={() => void openSession(session.id)}
                   >
-                    <span>
-                      <strong>{session.name}</strong>
-                      <span className="muted small block">{session.cwd}</span>
-                    </span>
-                    <span className="badge badge-neutral">{session.status}</span>
+                    <strong>{session.name}</strong>
                   </button>
                 ))}
               </div>
@@ -115,14 +111,12 @@ export function PaneGrid({
             focusedId={activeId}
             onFocus={focusPane}
             onClose={removePane}
-            narrowFallback={fallback && layout !== "tabby"}
           />
           {activeTab ? (
             <div className="tabby-body">
               <SessionPane
                 session={activeTab}
                 focused
-                index={activeIndex}
                 onFocus={() => undefined}
                 compactHeader
               />
@@ -152,7 +146,6 @@ export function PaneGrid({
                   <SessionPane
                     session={session}
                     focused={focused}
-                    index={index}
                     onFocus={() => {
                       focusPane(session.id);
                     }}

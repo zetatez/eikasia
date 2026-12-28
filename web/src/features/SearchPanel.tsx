@@ -45,7 +45,6 @@ export function SearchPanel({ context }: { context: Record<string, unknown> }) {
   return (
     <Panel
       title="Search transcript"
-      subtitle={`${transcript?.events.length ?? 0} persisted events`}
       onClose={closePanel}
       footer={
         <div className="row gap-sm wrap">

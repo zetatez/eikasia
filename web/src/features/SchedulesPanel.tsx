@@ -73,7 +73,6 @@ export function SchedulesPanel({ context = {} }: { context?: Record<string, unkn
   return (
     <Panel
       title="Schedules"
-      subtitle="Looping and one-shot prompts for threads"
       size="wide"
       onClose={closePanel}
       footer={

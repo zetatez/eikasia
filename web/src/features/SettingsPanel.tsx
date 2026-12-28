@@ -26,7 +26,6 @@ export function SettingsPanel() {
   return (
     <Panel
       title="Settings"
-      subtitle="Local browser preferences and session"
       onClose={closePanel}
       footer={
         <div className="row gap-sm wrap">

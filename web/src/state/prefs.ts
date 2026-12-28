@@ -19,7 +19,7 @@ function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true, editor: "vim" };
+      return { theme: "system", colorscheme: null, fontSize: 13, defaultLayout: null, math: true, editor: "vim" };
     }
     const parsed = JSON.parse(raw) as Partial<Prefs>;
     const theme =
@@ -29,7 +29,7 @@ function loadPrefs(): Prefs {
     const fontSize =
       typeof parsed.fontSize === "number" && Number.isFinite(parsed.fontSize)
         ? Math.min(20, Math.max(11, Math.round(parsed.fontSize)))
-        : 14;
+        : 13;
     return {
       theme,
       colorscheme: typeof parsed.colorscheme === "string" ? parsed.colorscheme : null,
@@ -39,7 +39,7 @@ function loadPrefs(): Prefs {
       editor: parsed.editor === "plain" ? "plain" : "vim",
     };
   } catch {
-    return { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true, editor: "vim" };
+    return { theme: "system", colorscheme: null, fontSize: 13, defaultLayout: null, math: true, editor: "vim" };
   }
 }
 

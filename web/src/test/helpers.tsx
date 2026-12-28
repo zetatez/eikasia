@@ -13,7 +13,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): RuntimeValue {
   return {
     state,
     dispatch: vi.fn(),
-    prefs: { theme: "system", colorscheme: null, fontSize: 14, defaultLayout: null, math: true, editor: "vim" },
+    prefs: { theme: "system", colorscheme: null, fontSize: 13, defaultLayout: null, math: true, editor: "vim" },
     setTheme: vi.fn(),
     setColorscheme: vi.fn(),
     setFontSize: vi.fn(),

@@ -8,14 +8,12 @@ import { sessionStatus } from "./status";
 export function SessionPane({
   session,
   focused,
-  index,
   onFocus,
   closable = true,
   compactHeader = false,
 }: {
   session: Session;
   focused: boolean;
-  index: number;
   onFocus: () => void;
   closable?: boolean;
   compactHeader?: boolean;
@@ -38,9 +36,10 @@ export function SessionPane({
       <header className={`pane-head ${compactHeader ? "compact" : ""}`}>
         <div className="pane-title">
           <span className={`status-dot tone-${status.tone}`} aria-hidden="true" />
-          <span className="pane-index mono" aria-hidden="true">{index + 1}</span>
           <h2 title={`${session.name}\n${session.cwd}`}>{session.name}</h2>
-          <span className={`status-pill tone-${status.tone}`}>{status.label}</span>
+          {status.tone !== "neutral" ? (
+            <span className={`status-pill tone-${status.tone}`}>{status.label}</span>
+          ) : null}
           {pendingCount > 1 ? <span className="badge badge-warn">{pendingCount} waiting</span> : null}
           {session.worktree ? <span className="badge badge-accent" title={session.worktree}>worktree</span> : null}
           {session.archived ? <span className="badge badge-neutral">archived</span> : null}

@@ -87,7 +87,6 @@ export function ToolCard({
           {running ? <span className="badge badge-accent">running</span> : null}
           {denied ? <span className="badge badge-warn">denied</span> : null}
           {ok === false && !denied ? <span className="badge badge-error">failed</span> : null}
-          {hasResult && ok && !denied ? <span className="badge badge-ok">ok</span> : null}
           {typeof duration === "number" ? (
             <span className="muted tiny">{durationLabel(duration)}</span>
           ) : null}

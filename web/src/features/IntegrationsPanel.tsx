@@ -61,7 +61,6 @@ export function IntegrationsPanel({ context }: { context: Record<string, unknown
   return (
     <Panel
       title="Integrations"
-      subtitle="Ready queue and worktree merge lifecycle"
       size="wide"
       onClose={closePanel}
       footer={

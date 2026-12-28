@@ -81,7 +81,6 @@ export function PairingPanel() {
   return (
     <Panel
       title="Pairing"
-      subtitle="Pairing codes and paired client tokens (TUI / CLI)"
       size="wide"
       onClose={closePanel}
       footer={

@@ -823,9 +823,6 @@ export function Composer({ session }: { session: Session }) {
           </button>
         </div>
         <div className="composer-actions">
-          {text.length > 0 ? (
-            <span className="muted tiny char-count">{text.length}</span>
-          ) : null}
           {running ? (
             <button
               type="button"

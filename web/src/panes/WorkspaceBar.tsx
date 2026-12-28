@@ -50,15 +50,9 @@ export function WorkspaceBar({
   return (
     <div className="workspace-bar">
       <div className="workspace-title">
-        <span className="workspace-label">workspace</span>
         <strong title={cwd}>{title}</strong>
         {cwd ? <code className="workspace-path mono" title={cwd}>{cwd}</code> : null}
         {project ? <span className="badge badge-accent">{project.kind}</span> : null}
-        {focused ? (
-          <span className="muted small workspace-focused">
-            · {focused.name} <span className="status-inline">{focused.status}</span>
-          </span>
-        ) : null}
       </div>
       <div className="workspace-actions">
         {sessions.length > 1 ? (

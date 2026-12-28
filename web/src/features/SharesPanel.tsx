@@ -121,7 +121,6 @@ export function SharesPanel({ context }: { context: Record<string, unknown> }) {
   return (
     <Panel
       title="Shares"
-      subtitle="Read-only guest links for one conversation"
       size="wide"
       onClose={closePanel}
       footer={

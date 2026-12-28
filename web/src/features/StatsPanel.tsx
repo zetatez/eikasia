@@ -67,7 +67,6 @@ export function StatsPanel() {
   return (
     <Panel
       title="Stats & daemon"
-      subtitle="Health, storage and runtime controls"
       size="wide"
       onClose={closePanel}
       footer={

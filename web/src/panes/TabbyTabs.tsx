@@ -7,19 +7,16 @@ export function TabbyTabs({
   focusedId,
   onFocus,
   onClose,
-  narrowFallback,
 }: {
   sessions: Session[];
   focusedId: string | null;
   onFocus: (id: string) => void;
   onClose: (id: string) => void;
-  narrowFallback?: boolean;
 }) {
   const { state } = useRuntime();
   if (sessions.length === 0) return null;
   return (
     <div className="tabby-tabs" role="tablist" aria-label="Open threads">
-      {narrowFallback ? <span className="tabby-note muted tiny">tabs</span> : null}
       {sessions.map((session) => {
         const transcript = state.transcripts[session.id];
         const status = sessionStatus(session, transcript);

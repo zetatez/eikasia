@@ -216,10 +216,7 @@ export function SessionRail() {
         <header className="rail-header">
           <div className="brand">
             <span className="brand-mark small" aria-hidden="true">e</span>
-            <div>
-              <strong>eikasia</strong>
-              <span className="brand-sub muted tiny">web workbench</span>
-            </div>
+            <strong>eikasia</strong>
           </div>
           <div className="row gap-sm align-center">
             <span
@@ -344,12 +341,9 @@ export function SessionRail() {
                             <span className={`status-dot tone-${status.tone} ${status.busy ? "pulse" : ""}`} aria-hidden="true" />
                             <span className="rail-session-text">
                               <span className="rail-session-name">{session.name}</span>
-                              <span className="rail-session-meta muted tiny">
-                                {session.model ? <span className="mono">{session.model}</span> : null}
-                                {session.model ? " · " : ""}
-                                {session.status || "idle"}
-                                {session.worktree ? " · worktree" : ""}
-                              </span>
+                              {session.model ? (
+                                <span className="rail-session-meta muted tiny mono">{session.model}</span>
+                              ) : null}
                             </span>
                             {waiting > 0 ? <span className="badge badge-warn">{waiting}</span> : null}
                             {session.archived ? <span className="badge badge-neutral">archived</span> : null}
@@ -429,9 +423,6 @@ export function SessionRail() {
               Sign out
             </button>
           </div>
-          <span className="muted tiny mono">
-            {state.probeVersion ? `eikasiad ${state.probeVersion}` : "eikasia web"} · {state.connection}
-          </span>
         </footer>
       </aside>
     </>
