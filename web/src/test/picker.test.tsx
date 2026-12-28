@@ -247,6 +247,85 @@ describe("PickerPanel fixes", () => {
       patch: { pendingMessageSeq: 9, pendingRewind: null },
     });
   });
+
+  it("applies a colorscheme without writing a colorscheme status line", async () => {
+    const state = stateWith([session("s1")]);
+    state.config = {
+      version: "0.9",
+      themes: {
+        current: "dark-desert",
+        presets: [
+          {
+            name: "dark-desert",
+            description: "Vim Desert",
+            slots: { background: "#101010", normal: "#eeeeee", panel: "#1c2430" },
+          },
+        ],
+        custom: [],
+      },
+      layouts: { enabled: ["single"], default: "single" },
+      images: { max_prompt_images: 4, max_image_bytes: 1024 },
+      features: {},
+    };
+    const setColorscheme = vi.fn();
+    const setStatus = vi.fn();
+    renderPicker(
+      { mode: "themes" },
+      makeRuntime({
+        state,
+        prefs: {
+          theme: "system",
+          colorscheme: "dark-desert",
+          fontSize: 13,
+          defaultLayout: null,
+          math: true,
+          editor: "vim",
+        },
+        setColorscheme,
+        setStatus,
+      }),
+    );
+    await screen.findByRole("option", { name: /dark-desert/ });
+    // Opening the picker must not write the preview hint into the top status.
+    expect(setStatus).not.toHaveBeenCalledWith(expect.stringMatching(/colorscheme/));
+    fireEvent.keyDown(filterInput(), { key: "Enter" });
+    await waitFor(() => expect(setColorscheme).toHaveBeenCalledWith("dark-desert"));
+    // The palette is applied live, but nothing mentions colorscheme in the status line.
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#101010");
+    expect(
+      setStatus.mock.calls.some(([message]) => /colorscheme/i.test(String(message))),
+    ).toBe(false);
+    expect(screen.queryByText(/colorscheme →/)).toBeNull();
+  });
+
+  it("adds no colorscheme status when a palette preview is cancelled", async () => {
+    const state = stateWith([session("s1")]);
+    state.config = {
+      version: "0.9",
+      themes: {
+        current: "dark-desert",
+        presets: [
+          {
+            name: "dark-desert",
+            description: "Vim Desert",
+            slots: { background: "#101010", normal: "#eeeeee", panel: "#1c2430" },
+          },
+        ],
+        custom: [],
+      },
+      layouts: { enabled: ["single"], default: "single" },
+      images: { max_prompt_images: 4, max_image_bytes: 1024 },
+      features: {},
+    };
+    const setStatus = vi.fn();
+    renderPicker({ mode: "themes" }, makeRuntime({ state, setStatus }));
+    await screen.findByRole("option", { name: /dark-desert/ });
+    fireEvent.keyDown(filterInput(), { key: "Escape" });
+    expect(
+      setStatus.mock.calls.some(([message]) => /colorscheme/i.test(String(message))),
+    ).toBe(false);
+    expect(document.documentElement.style.getPropertyValue("--bg")).toBe("");
+  });
 });
 
 describe("diffPreviewTail", () => {

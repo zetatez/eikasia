@@ -3,7 +3,7 @@ import type { Event as SessionEvent, Session } from "../../../clients/ts/src/ind
 import { useCommandRunner } from "../commandRunner";
 import { Panel } from "../components/Panel";
 import { errorMessage, useRuntime } from "../state/runtime";
-import { applyColorscheme, INHERIT_THEME, themePalettes } from "../theme";
+import { applyColorscheme, INHERIT_THEME } from "../theme";
 import {
   agentItems,
   commandItems,
@@ -939,7 +939,6 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
         const match = rows.findIndex((item) => item.value === current);
         setSelected(match >= 0 ? match : 0);
         themeBackupRef.current = { colorscheme: prefsRef.current.colorscheme };
-        setStatus("colorscheme preview · Enter apply · Esc cancel");
         return;
       }
       case "projects": {
@@ -1124,7 +1123,6 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     themeBackupRef.current = null;
     if (backup) {
       applyColorscheme(stateRef.current.config, backup.colorscheme);
-      setStatus("colorscheme unchanged");
     }
     closePicker();
     setPendingRewind(null);
@@ -1139,17 +1137,6 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     const persisted = value === INHERIT_THEME ? null : value;
     setColorscheme(persisted);
     applyColorscheme(stateRef.current.config, persisted);
-    if (value === INHERIT_THEME) {
-      setStatus(`colorscheme → ${INHERIT_THEME}`);
-    } else {
-      const palette = themePalettes(stateRef.current.config).find((item) => item.name === value);
-      if (palette) {
-        const description = palette.description || "custom palette";
-        setStatus(`colorscheme → ${palette.name} (${description})`);
-      } else {
-        setStatus(`colorscheme → ${value}`);
-      }
-    }
     closePicker();
     closePanel();
   };
