@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 import type { ToolStatus } from "../state/store";
 import { useRuntime } from "../state/runtime";
+import { useStreaming } from "../state/streaming";
 import { AssistantMessage, LiveAssistant, UserMessage } from "./Message";
 import { ToolCard, ToolResultCard } from "./ToolCard";
 import { ApprovalCard } from "./ApprovalCard";
@@ -350,6 +351,53 @@ const EventRow = memo(function EventRow({
   );
 });
 
+/**
+ * Live tokens are stored outside the app reducer (see state/streaming.ts), so
+ * only these two small subscribers re-render on each streamed frame; the
+ * historical EventRow list and the rest of the workbench stay untouched.
+ */
+const LiveTranscript = memo(function LiveTranscript({
+  sessionId,
+  running,
+  onGrow,
+}: {
+  sessionId: string;
+  running: boolean;
+  onGrow: () => void;
+}) {
+  const streaming = useStreaming(sessionId);
+  useEffect(() => {
+    onGrow();
+  }, [streaming.text, streaming.reasoning, onGrow]);
+  return (
+    <LiveAssistant
+      sessionId={sessionId}
+      text={streaming.text}
+      reasoning={streaming.reasoning}
+      running={running}
+    />
+  );
+});
+
+const EmptyTranscriptHint = memo(function EmptyTranscriptHint({
+  sessionId,
+  show,
+}: {
+  sessionId: string;
+  show: boolean;
+}) {
+  const streaming = useStreaming(sessionId);
+  if (!show || streaming.text || streaming.reasoning) return null;
+  return (
+    <div className="empty-transcript">
+      <h3>Start the conversation</h3>
+      <p className="muted">
+        Type a prompt below, attach images, or use slash commands like <code>/mode</code>, <code>/model</code>, <code>/context</code>.
+      </p>
+    </div>
+  );
+});
+
 export function Transcript({ sessionId }: { sessionId: string }) {
   const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, openPanel } = useRuntime();
   const transcript = state.transcripts[sessionId];
@@ -409,9 +457,9 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     });
   }, [events, filter, matchedResultSeq, toolResults]);
 
-  const streaming = transcript?.streaming ?? { turnId: null, text: "", reasoning: "" };
+  const streamingTurnId = transcript?.streaming.turnId ?? null;
   const session = transcript?.session ?? state.sessions.find((item) => item.id === sessionId);
-  const running = session?.status === "running" || Boolean(streaming.turnId);
+  const running = session?.status === "running" || Boolean(streamingTurnId);
   const pendingApprovals = transcript?.pendingApprovals ?? [];
   const pendingInputs = transcript?.pendingInputs ?? [];
   const queued = transcript?.queued ?? [];
@@ -429,6 +477,11 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     () => new Set(pendingApprovals.map((item) => item.patch_id ?? item.approval_id)),
     [pendingApprovals],
   );
+
+  const keepStick = useCallback(() => {
+    const element = scrollRef.current;
+    if (element && stickRef.current) element.scrollTop = element.scrollHeight;
+  }, []);
 
   useEffect(() => {
     stickRef.current = true;
@@ -462,8 +515,6 @@ export function Transcript({ sessionId }: { sessionId: string }) {
     element.scrollTop = element.scrollHeight;
   }, [
     events.length,
-    streaming.text,
-    streaming.reasoning,
     queued.length,
     pendingApprovals.length,
     pendingInputs.length,
@@ -587,13 +638,8 @@ export function Transcript({ sessionId }: { sessionId: string }) {
           </div>
         ) : null}
 
-        {!loadingInitial && events.length === 0 && !streaming.text && !streaming.reasoning ? (
-          <div className="empty-transcript">
-            <h3>Start the conversation</h3>
-            <p className="muted">
-              Type a prompt below, attach images, or use slash commands like <code>/mode</code>, <code>/model</code>, <code>/context</code>.
-            </p>
-          </div>
+        {!loadingInitial && events.length === 0 ? (
+          <EmptyTranscriptHint sessionId={sessionId} show />
         ) : null}
 
         {hiddenEvents > 0 ? (
@@ -650,11 +696,10 @@ export function Transcript({ sessionId }: { sessionId: string }) {
           </div>
         ))}
 
-        <LiveAssistant
+        <LiveTranscript
           sessionId={sessionId}
-          text={streaming.text}
-          reasoning={streaming.reasoning}
-          running={running && Boolean(streaming.turnId)}
+          running={running && Boolean(streamingTurnId)}
+          onGrow={keepStick}
         />
 
         {memorySuggestion ? (

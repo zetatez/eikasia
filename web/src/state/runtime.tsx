@@ -51,6 +51,7 @@ import {
   type WorkspaceState,
 } from "./store";
 import { WorkspaceSaver } from "./workspace";
+import { appendStreaming, resetAllStreaming, resetStreaming } from "./streaming";
 
 export interface SessionListPayload {
   sessions: Session[];
@@ -490,6 +491,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const reloadTranscript = useCallback(
     async (sessionId: string): Promise<void> => {
       dispatch({ type: "session/reset", sessionId });
+      resetStreaming(sessionId);
       dispatch({ type: "transcript/loading", sessionId, loading: true });
       // Let the reset land before the fresh attach merges into an empty set.
       await Promise.resolve();
@@ -1166,6 +1168,15 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           goal: result.goal ?? current.goal,
           since: true,
         });
+        const attached = result.events ?? [];
+        if (
+          attached.some(
+            (event) =>
+              event.kind === "assistant_message" || event.kind === "context_cleared",
+          )
+        ) {
+          resetStreaming(sessionId);
+        }
         await refreshApprovals(sessionId);
       } catch (error) {
         if (isUnauthorized(error)) throw error;
@@ -1217,13 +1228,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       pendingDeltas.clear();
       for (const [id, pending] of batches) {
         if (!stateRef.current.transcripts[id]) continue;
-        dispatch({
-          type: "transcript/delta",
-          sessionId: id,
-          turnId: pending.turnId,
-          delta: pending.delta || undefined,
-          reasoning: pending.reasoning || undefined,
-        });
+        // The token text lives in the small streaming store (subscribed only by
+        // the live region), so a frame does not replace the app state and
+        // re-render the whole tree. Only a turn id change touches the reducer.
+        if (
+          pending.turnId &&
+          stateRef.current.transcripts[id]?.streaming.turnId !== pending.turnId
+        ) {
+          dispatch({ type: "transcript/delta", sessionId: id, turnId: pending.turnId });
+        }
+        appendStreaming(id, pending.delta || undefined, pending.reasoning || undefined);
       }
     };
     const queueDelta = (
@@ -1269,6 +1283,22 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       // Apply any buffered tokens before ordering-sensitive events land so a
       // turn.completed or assistant_message never arrives ahead of its deltas.
       flushDeltas();
+      if (
+        sessionId &&
+        (notification.method === "turn.started" ||
+          notification.method === "turn.completed" ||
+          notification.method === "message.reset" ||
+          notification.method === "session.reset" ||
+          notification.method === "session.deleted")
+      ) {
+        resetStreaming(sessionId);
+      }
+      if (notification.method === "session.event" && sessionId) {
+        const event = notification.params as Record<string, any>;
+        if (event?.kind === "assistant_message" || event?.kind === "context_cleared") {
+          resetStreaming(sessionId);
+        }
+      }
       for (const action of actionsForNotification(notification)) {
         dispatch(action);
       }
@@ -1374,6 +1404,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       }
       // Tokens received before the stream closed still belong to the turn.
       flushDeltas();
+      resetAllStreaming();
       dispatch({ type: "connection/set", connection: "closed" });
     };
   }, [
