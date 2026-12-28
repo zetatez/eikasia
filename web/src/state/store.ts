@@ -421,7 +421,19 @@ function upsertSessionList(sessions: Session[], session: Session): Session[] {
 }
 
 function handleEventAdded(transcript: TranscriptState, event: SessionEvent): TranscriptState {
-  const events = mergeEvents(transcript.events, [event]);
+  // Fast path: a single event newer than the tail is append-only; skip the
+  // O(n) map + sort that mergeEvents needs for out-of-order batches.
+  const events =
+    transcript.events.length === 0
+      ? [event]
+      : (() => {
+          const lastSeq = transcript.events[transcript.events.length - 1].seq;
+          if (event.seq > lastSeq) return [...transcript.events, event];
+          const existingIndex = transcript.events.findIndex((item) => item.seq === event.seq);
+          // mergeEvents keeps the existing event when a seq collides.
+          if (existingIndex >= 0) return transcript.events;
+          return mergeEvents(transcript.events, [event]);
+        })();
   const p = event.payload as Record<string, any>;
   let { pendingApprovals, pendingInputs, streaming, toolStatus } = transcript;
   if (event.kind === "approval_resolved" && typeof p.approval_id === "string") {

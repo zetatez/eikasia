@@ -14,7 +14,9 @@
   overflow-x: hidden;
   padding: 8px 10px 14px;
   font-size: var(--transcript-font-size);
-  scroll-behavior: smooth;
+  /* Streaming pins the scroll position every frame; smooth scrolling there
+     queues an animation per frame and lets the view lag behind the text. */
+  scroll-behavior: auto;
 }
 .transcript:focus { outline: none; }
 
@@ -95,7 +97,13 @@
 .jump-latest:hover { border-color: var(--accent-border); color: var(--accent-strong); }
 
 .event-list { display: flex; flex-direction: column; gap: 7px; }
-.event-row { min-width: 0; }
+.event-row {
+  min-width: 0;
+  /* Skip layout/paint for rows outside the viewport; intrinsic size keeps the
+     scrollbar stable until a row is rendered. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
 .event-block {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
