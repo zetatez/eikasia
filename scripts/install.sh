@@ -69,6 +69,25 @@ main() {
 	client=eka$suffix
 	daemon=eikasiad$suffix
 
+	# Release assets are built against glibc 2.35. On older hosts (Debian 11,
+	# Ubuntu 20.04: glibc 2.31) prefer the `linux-glibc231` asset and fall
+	# back to the normal one when the release does not ship it.
+	host_glibc=''
+	if [ "$platform" = linux ]; then
+		host_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')
+		if [ -z "$host_glibc" ]; then
+			host_glibc=$(ldd --version 2>/dev/null | head -n 1 | awk '{print $NF}')
+		fi
+	fi
+	legacy=no
+	if [ -n "$host_glibc" ]; then
+		case $(printf '%s\n%s\n' "$host_glibc" 2.35 | sort -V | head -n 1) in
+		"$host_glibc")
+			[ "$host_glibc" != 2.35 ] && legacy=yes
+			;;
+		esac
+	fi
+
 	release=$(download -o /dev/null -w '%{url_effective}' "$repo/releases/latest") ||
 		fail 'could not find the latest GitHub release; check https://github.com/zetatez/eikasia/releases'
 	tag=${release##*/}
@@ -94,12 +113,19 @@ main() {
 		source_dir=$tmp/target/release
 	else
 		asset=eikasia-$version-$platform-$arch.tar.gz
+		legacy_asset=eikasia-$version-linux-glibc231-$arch.tar.gz
 		if [ "$platform" = windows ]; then
 			asset=eikasia-$version-x86_64-pc-windows-msvc.zip
 		fi
 		base=$repo/releases/download/$tag
 		printf 'Downloading eikasia %s for %s/%s…\n' "$version" "$platform" "$arch"
 		download -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+		if [ "$legacy" = yes ]; then
+			expected=$(awk -v asset="$legacy_asset" '$2 == asset { print $1 }' "$tmp/SHA256SUMS")
+			if [ "${#expected}" -eq 64 ]; then
+				asset=$legacy_asset
+			fi
+		fi
 		expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$tmp/SHA256SUMS")
 		[ "${#expected}" -eq 64 ] || fail "missing checksum for $asset"
 		download -o "$tmp/$asset" "$base/$asset"

@@ -9,7 +9,12 @@
 set -eu
 
 BINDIR=${1:-target/release}
-IMAGES=${EIKASIA_COMPAT_IMAGES:-"ubuntu:22.04 ubuntu:26.04 debian:13 fedora:44 gentoo/stage3:latest"}
+IMAGES=${EIKASIA_COMPAT_IMAGES:-"ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:40 fedora:44 archlinux:base-devel gentoo/stage3:latest"}
+# Legacy-glibc binaries need an older floor; when EIKASIA_COMPAT_GLIBC is
+# below 2.35, only distributions that still ship that glibc can run them
+# (Ubuntu 20.04 and Debian 11 both ship glibc 2.31; the 2.35 binaries need
+# the newer images).
+LEGACY_IMAGES=${EIKASIA_COMPAT_LEGACY_IMAGES:-"ubuntu:20.04 debian:11 rockylinux:9"}
 
 ENGINE=
 for candidate in docker podman; do
@@ -33,6 +38,9 @@ BINDIR=$(cd "$BINDIR" && pwd)
 # older distributions we claim to support. `sort -V` is GNU/POSIX-ish and is
 # only reached when objdump produced a version list, i.e. on ELF targets.
 CEILING=${EIKASIA_COMPAT_GLIBC:-2.35}
+if [ "$CEILING" != 2.35 ]; then
+	IMAGES=$LEGACY_IMAGES
+fi
 if command -v objdump >/dev/null 2>&1; then
 	for bin in eka eikasiad; do
 		ver=$(objdump -T "$BINDIR/$bin" 2>/dev/null |
@@ -41,7 +49,7 @@ if command -v objdump >/dev/null 2>&1; then
 		if [ "$ver" != "$(printf '%s\n%s\n' "$ver" "$CEILING" | sort -Vu | head -n 1)" ]; then
 			printf '%s needs glibc %s, above the supported floor %s\n' \
 				"$bin" "$ver" "$CEILING" >&2
-			printf 'build on an older glibc (ubuntu-22.04) instead\n' >&2
+			printf 'build on an older glibc (ubuntu-22.04 or `make build-glibc-legacy`) instead\n' >&2
 			exit 1
 		fi
 		printf 'glibc floor: %s needs %s (<= %s)\n' "$bin" "$ver" "$CEILING"

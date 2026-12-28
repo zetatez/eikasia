@@ -89,8 +89,14 @@ BREW_CLASS := $(or $(brew_$(PKG_ARCH)),Eikasia)
 OS_NAME    := $(or $(os_$(UNAME_S)),$(shell printf '%s' '$(UNAME_S)' | tr '[:upper:]' '[:lower:]'))
 
 ARCHIVE      = $(DIST_DIR)/eikasia-$(VERSION)-$(OS_NAME)-$(PKG_ARCH).tar.gz
-DEB_FILE     = $(DIST_DIR)/eikasia_$(VERSION)_$(PKG_ARCH).deb
-BREW_FORMULA = $(DIST_DIR)/eikasia-$(PKG_ARCH).rb
+DEB_FILE     = $(DIST_DIR)/eikasia_$(VERSION)_$(DEB_ARCH).deb
+DEB_VERSION  ?= $(VERSION)
+BREW_FORMULA = $(DIST_DIR)/eikasia-$(VERSION)-$(PKG_ARCH).rb
+# Legacy-glibc assets: same binaries built in GLIBC_LEGACY_IMAGE with a lower
+# floor, named so install.sh and SHA256SUMS can tell them apart.
+LEGACY_ARCHIVE = $(DIST_DIR)/eikasia-$(VERSION)-linux-$(GLIBC_LEGACY_SUFFIX)-$(PKG_ARCH).tar.gz
+LEGACY_DEB     = $(DIST_DIR)/eikasia_$(VERSION)+$(GLIBC_LEGACY_SUFFIX)_$(DEB_ARCH).deb
+LEGACY_DEB_VERSION = $(VERSION)+$(GLIBC_LEGACY_SUFFIX)
 
 ifeq ($(UNAME_S),Darwin)
 MACOSX_DEPLOYMENT_TARGET ?= 11.0
@@ -117,9 +123,18 @@ DIST_FORMATS ?=
 # floor in sync with README.md and packaging/rpm/eikasia.spec.in.
 LIBC_VERSION := $(shell getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $$2}')
 GLIBC_FLOOR ?= 2.35
+DEB_FLOOR ?= $(GLIBC_FLOOR)
 GLIBC_IMAGE ?= ubuntu:22.04
 GLIBC_TARGET_DIR ?= $(abspath $(CARGO_TARGET_DIR))/glibc
 GLIBC_CACHE ?= eikasia-glibc-build
+# Portable fallback for distributions older than GLIBC_FLOOR (Debian 11,
+# Ubuntu 20.04: glibc 2.31). Built in the same container recipe with a lower
+# floor, packaged as `*-linux-glibc231-*.tar.gz`/`.deb` alongside the normal
+# assets; install.sh picks it when the host glibc is older.
+GLIBC_LEGACY_FLOOR ?= 2.31
+GLIBC_LEGACY_IMAGE ?= ubuntu:20.04
+GLIBC_LEGACY_SUFFIX ?= glibc231
+GLIBC_LEGACY_TARGET_DIR ?= $(abspath $(CARGO_TARGET_DIR))/glibc-legacy
 
 # Used only when `rpmbuild` is missing on the host.
 RPM_IMAGE ?= fedora:latest
@@ -143,7 +158,7 @@ unstage = rm -rf '$(1)'; rmdir '$(STAGE_DIR)' 2>/dev/null || true
 	deps install release package \
 	package-arch package-deb package-rpm package-darwin package-tar \
 	eval eval-selftest eval-offline eval-real eval-doctor eval-verify \
-	compat compat-glibc dist dist-linux dist-glibc clean
+	compat compat-glibc dist dist-linux dist-glibc dist-glibc-legacy clean
 # eval entry: selftest (no network) -> offline smoke -> real (RUN_EVAL=1) -> doctor.
 PYTHON ?= python3
 RUN_EVAL ?=
@@ -317,7 +332,7 @@ package-deb: $(BUILD_DEPS) ## Build a Debian/Ubuntu .deb for this arch
 		rmdir '$(STAGE_DIR)/deb/usr/share/eikasia/web' '$(STAGE_DIR)/deb/usr/share/eikasia' 2>/dev/null || true; \
 	fi
 	@printf 'Package: eikasia\nVersion: %s\nArchitecture: %s\nMaintainer: eikasia contributors <noreply@github.com>\nDepends: libc6 (>= %s), libgcc-s1\nSection: devel\nPriority: optional\nDescription: Coding agent with a multi-session TUI\n eikasia is a daemon-backed coding agent with a native multi-session TUI\n and a Neovim frontend.\n' \
-		'$(VERSION)' '$(DEB_ARCH)' '$(GLIBC_FLOOR)' > '$(STAGE_DIR)/deb/DEBIAN/control'
+		'$(DEB_VERSION)' '$(DEB_ARCH)' '$(DEB_FLOOR)' > '$(STAGE_DIR)/deb/DEBIAN/control'
 	@chmod 0644 '$(STAGE_DIR)/deb/DEBIAN/control'
 	dpkg-deb --root-owner-group --build '$(STAGE_DIR)/deb' '$(DEB_FILE)'
 	@$(call unstage,$(STAGE_DIR)/deb)
@@ -434,6 +449,43 @@ dist-glibc: build-glibc ## Build Linux packages from the GLIBC_FLOOR binaries
 	@$(MAKE) --no-print-directory dist-linux SKIP_BUILD=1 \
 		CARGO_TARGET_DIR='$(GLIBC_TARGET_DIR)' \
 		DIST_FORMATS='$(or $(DIST_FORMATS),deb rpm tar)'
+
+build-glibc-legacy: ## Build release binaries against GLIBC_LEGACY_FLOOR (docker/podman)
+	@engine=$$(command -v docker || command -v podman); \
+	if [ -z "$$engine" ]; then \
+		printf 'docker or podman is required for `make build-glibc-legacy`\n' >&2; exit 1; \
+	fi; \
+	mkdir -p '$(GLIBC_LEGACY_TARGET_DIR)'; \
+	"$$engine" run --rm \
+		-e HOST_UID=$$(id -u) -e HOST_GID=$$(id -g) -e CARGO_TARGET_DIR=/out \
+		-v '$(CURDIR):/src:ro' -v '$(GLIBC_LEGACY_TARGET_DIR):/out' \
+		-v '$(GLIBC_CACHE)-legacy-cargo:/root/.cargo' -v '$(GLIBC_CACHE)-legacy-rustup:/root/.rustup' \
+		-w /src '$(GLIBC_LEGACY_IMAGE)' bash -c 'set -e; \
+			export PATH=/root/.cargo/bin:$$PATH; \
+			if ! command -v cc >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then \
+				apt-get update -qq >/dev/null; \
+				apt-get install -y -qq curl build-essential git ca-certificates >/dev/null; \
+			fi; \
+			if ! command -v cargo >/dev/null 2>&1; then \
+				curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal >/dev/null; \
+			fi; \
+			set +e; cargo build --release --workspace --locked; s=$$?; set -e; \
+			chown -Rh $$HOST_UID:$$HOST_GID /out 2>/dev/null || true; \
+			exit $$s'
+
+# Packages the legacy-glibc binaries as `*-linux-<suffix>-<arch>.tar.gz` and
+# `eikasia_<ver>+<suffix>_<arch>.deb`; the distinct names keep the normal
+# `dist-linux` assets from being overwritten.
+dist-glibc-legacy: $(if $(SKIP_BUILD),,build-glibc-legacy) ## Build legacy-glibc Linux packages (tar + deb)
+	@$(MAKE) --no-print-directory \
+		CARGO_TARGET_DIR='$(GLIBC_LEGACY_TARGET_DIR)' \
+		ARCHIVE='$(LEGACY_ARCHIVE)' DEB_FILE='$(LEGACY_DEB)' \
+		DEB_VERSION='$(LEGACY_DEB_VERSION)' DEB_FLOOR='$(GLIBC_LEGACY_FLOOR)' \
+		SKIP_BUILD=1 DIST_FORMATS='$(or $(DIST_FORMATS),tar deb)' dist-linux
+
+compat-glibc-legacy: build-glibc-legacy ## Smoke-test the legacy-glibc binaries on old distributions
+	@EIKASIA_COMPAT_GLIBC='$(GLIBC_LEGACY_FLOOR)' \
+		scripts/compat.sh '$(GLIBC_LEGACY_TARGET_DIR)/release'
 
 compat: build-release ## Smoke-test the release binaries on supported distributions
 	@scripts/compat.sh '$(CARGO_TARGET_DIR)/release'
