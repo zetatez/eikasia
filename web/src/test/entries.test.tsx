@@ -143,7 +143,7 @@ describe("entry points open the unified picker", () => {
     expect(screen.getByRole("button", { name: "+ thread" })).toBeInTheDocument();
   });
 
-  it("Composer chips open models, plan-models, agents and interrupt pickers", () => {
+  it("Composer keeps defaults quiet and opens pickers from the model chip and overflow menu", () => {
     const openPanel = vi.fn();
     const runtime = makeRuntime({ state: stateWithSession(), openPanel });
     render(
@@ -151,15 +151,23 @@ describe("entry points open the unified picker", () => {
         <Composer session={session()} />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByTitle("Choose model for Plan-mode turns"));
-    fireEvent.click(screen.getByTitle("Choose agent"));
-    fireEvent.click(screen.getByTitle("Interrupt policy"));
-    fireEvent.click(screen.getByTitle("Choose model"));
+    // Defaults (no plan model, no agent override, default interrupt) stay hidden.
+    expect(screen.queryByText(/plan: default/)).toBeNull();
+    expect(screen.queryByText("default agent")).toBeNull();
+    expect(screen.queryByText(/interrupt:/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Model test-model" }));
+    const more = document.querySelector<HTMLDetailsElement>("details.composer-more");
+    expect(more).not.toBeNull();
+    more!.setAttribute("open", "");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Plan model…" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Agent…" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Interrupt policy…" }));
     expect(openPanel.mock.calls).toEqual([
+      ["picker", { mode: "models", sessionId: "s1" }],
       ["picker", { mode: "plan-models", sessionId: "s1" }],
       ["picker", { mode: "agents", sessionId: "s1" }],
       ["picker", { mode: "interrupt", sessionId: "s1" }],
-      ["picker", { mode: "models", sessionId: "s1" }],
     ]);
   });
 

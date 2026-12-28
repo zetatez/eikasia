@@ -114,3 +114,71 @@ describe("Composer image attachments", () => {
     expect(sendPrompt).not.toHaveBeenCalled();
   });
 });
+
+describe("Composer toolbar", () => {
+  function withModel(overrides: Partial<Session>): Session {
+    return { ...session(), ...overrides } as Session;
+  }
+
+  it("hides default model, plan, agent and interrupt labels and keeps primary controls", () => {
+    const runtime = makeRuntime({ state: initialAppState() });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer session={withModel({ model: null, plan_model: null, agent: null, interrupt: "focused" })} />
+      </RuntimeTestProvider>,
+    );
+    expect(screen.getByLabelText("Message input")).toHaveAttribute(
+      "placeholder",
+      "Message… (/ for commands)",
+    );
+    expect(screen.getByRole("button", { name: "Attach images" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Permission mode" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+
+    expect(screen.queryByText("default model")).toBeNull();
+    expect(screen.queryByText(/plan: default/)).toBeNull();
+    expect(screen.queryByText("default agent")).toBeNull();
+    expect(screen.queryByText(/interrupt:/)).toBeNull();
+    // The model chip falls back to a plain label; pickers remain reachable via the overflow menu.
+    expect(screen.getByRole("button", { name: "Choose model" })).toHaveTextContent("model");
+    expect(screen.getByTitle("More model options")).toBeInTheDocument();
+  });
+
+  it("shows non-default overrides as compact chips with full ids in tooltips", () => {
+    const openPanel = vi.fn();
+    const runtime = makeRuntime({ state: initialAppState(), openPanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer
+          session={withModel({
+            model: "deepseek/deepseek-v4.1",
+            plan_model: "deepseek/deepseek-v4.1-plan",
+            agent: "reviewer",
+          })}
+        />
+      </RuntimeTestProvider>,
+    );
+    const modelChip = screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" });
+    expect(modelChip).toHaveTextContent("v4.1");
+    expect(modelChip).toHaveAttribute(
+      "title",
+      "Model: deepseek/deepseek-v4.1 (click to choose)",
+    );
+    const planChip = screen.getByRole("button", { name: "plan: v4.1-plan" });
+    expect(planChip).toHaveAttribute(
+      "title",
+      "Plan-mode model: deepseek/deepseek-v4.1-plan (click to change)",
+    );
+    const agentChip = screen.getByRole("button", { name: "reviewer" });
+    expect(agentChip).toHaveAttribute("title", "Agent: reviewer (click to change)");
+
+    fireEvent.click(planChip);
+    fireEvent.click(agentChip);
+    expect(openPanel.mock.calls).toEqual([
+      ["picker", { mode: "plan-models", sessionId: "s1" }],
+      ["picker", { mode: "agents", sessionId: "s1" }],
+    ]);
+    // Interrupt policy is not an inline chip.
+    expect(screen.queryByText(/interrupt:/)).toBeNull();
+  });
+});

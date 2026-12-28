@@ -407,6 +407,8 @@
 .composer-chip:hover { border-color: var(--accent-border); color: var(--accent-strong); }
 .mode-select { min-height: 24px; padding: 1px 5px; font-size: var(--font-xs); border-radius: var(--radius-sm); }
 .composer-actions { margin-left: auto; }
+.composer-more { flex: none; }
+.composer-more .row-menu-pop { top: auto; bottom: calc(100% + 2px); right: auto; left: 0; }
 .send-button, .abort-button { min-height: 28px; }
 .composer-error {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

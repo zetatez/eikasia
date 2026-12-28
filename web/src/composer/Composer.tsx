@@ -36,6 +36,27 @@ interface PickerItem {
 const MODES: SessionMode[] = ["chat", "plan", "build", "auto", "full"];
 const MAX_TEXTAREA_HEIGHT = 220;
 
+/**
+ * Short label for a model id, used on composer chips. Strips the provider prefix
+ * and a provider name repeated at the start of the tail:
+ * "deepseek/deepseek-v4.1" -> "v4.1", "openai/gpt-5" -> "gpt-5", "local" -> "local".
+ */
+function shortModelName(model: string): string {
+  const trimmed = model.trim();
+  const slash = trimmed.lastIndexOf("/");
+  if (slash < 0) return trimmed;
+  const provider = trimmed.slice(0, slash).split("/").pop() ?? "";
+  const tail = trimmed.slice(slash + 1);
+  const prefix = provider ? `${provider}-` : "";
+  const short = prefix && tail.startsWith(prefix) ? tail.slice(prefix.length) : tail;
+  return short || tail || trimmed;
+}
+
+function closeDetails(target: EventTarget | null) {
+  const element = target instanceof Element ? target.closest("details") : null;
+  element?.removeAttribute("open");
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -654,6 +675,10 @@ export function Composer({ session }: { session: Session }) {
 
   const uploading = images.some((item) => item.status === "uploading");
   const canSend = !sending && !uploading && (text.trim().length > 0 || images.some((item) => item.status === "ready"));
+  // Defaults are quiet: only non-default overrides surface as compact chips.
+  const planModel = session.plan_model ?? null;
+  const agent = session.agent ?? null;
+  const model = session.model ?? null;
 
   return (
     <div
@@ -750,7 +775,7 @@ export function Composer({ session }: { session: Session }) {
         className="composer-input"
         rows={1}
         value={text}
-        placeholder={`Message ${session.name}… (/ for commands)`}
+        placeholder="Message… (/ for commands)"
         aria-label="Message input"
         onChange={(event) => updateText(event.target.value)}
         onKeyDown={onKeyDown}
@@ -792,35 +817,79 @@ export function Composer({ session }: { session: Session }) {
           <button
             type="button"
             className="composer-chip mono"
-            title="Choose model"
+            title={model ? `Model: ${model} (click to choose)` : "Choose model (daemon default)"}
+            aria-label={model ? `Model ${model}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
-            {session.model || "default model"}
+            {model ? shortModelName(model) : "model"}
           </button>
-          <button
-            type="button"
-            className="composer-chip"
-            title="Choose model for Plan-mode turns"
-            onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
-          >
-            plan: {session.plan_model || "default"}
-          </button>
-          <button
-            type="button"
-            className="composer-chip"
-            title="Choose agent"
-            onClick={() => openPanel("picker", { mode: "agents", sessionId })}
-          >
-            {session.agent || "default agent"}
-          </button>
-          <button
-            type="button"
-            className="composer-chip"
-            title="Interrupt policy"
-            onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
-          >
-            interrupt: {session.interrupt || "always"}
-          </button>
+          {planModel ? (
+            <button
+              type="button"
+              className="composer-chip"
+              title={`Plan-mode model: ${planModel} (click to change)`}
+              onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
+            >
+              plan: {shortModelName(planModel)}
+            </button>
+          ) : null}
+          {agent ? (
+            <button
+              type="button"
+              className="composer-chip"
+              title={`Agent: ${agent} (click to change)`}
+              onClick={() => openPanel("picker", { mode: "agents", sessionId })}
+            >
+              {agent}
+            </button>
+          ) : null}
+          <details className="row-menu composer-more">
+            <summary className="icon-button tiny" aria-label="More model options" title="More model options">
+              ⋯
+            </summary>
+            <div className="row-menu-pop" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(event) => {
+                  closeDetails(event.currentTarget);
+                  openPanel("picker", { mode: "models", sessionId });
+                }}
+              >
+                Model…
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(event) => {
+                  closeDetails(event.currentTarget);
+                  openPanel("picker", { mode: "plan-models", sessionId });
+                }}
+              >
+                Plan model{planModel ? `: ${shortModelName(planModel)}` : "…"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(event) => {
+                  closeDetails(event.currentTarget);
+                  openPanel("picker", { mode: "agents", sessionId });
+                }}
+              >
+                Agent{agent ? `: ${agent}` : "…"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(event) => {
+                  closeDetails(event.currentTarget);
+                  openPanel("picker", { mode: "interrupt", sessionId });
+                }}
+              >
+                Interrupt policy…
+              </button>
+            </div>
+          </details>
         </div>
         <div className="composer-actions">
           {running ? (
