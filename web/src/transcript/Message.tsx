@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from "react";
+import { SummaryContent } from "./icons";
 import { Markdown } from "./Markdown";
 import { attachmentUrl, type ImageAttachmentInfo } from "./utils";
 
@@ -109,7 +110,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       </header>
       {reasoning ? (
         <details className="reasoning">
-          <summary>Reasoning</summary>
+          <summary><SummaryContent>Reasoning</SummaryContent></summary>
           <div className="reasoning-body">
             <Markdown text={reasoning} sessionId={sessionId} />
           </div>
@@ -144,7 +145,7 @@ export const LiveAssistant = memo(function LiveAssistant({
       </header>
       {reasoning ? (
         <details className="reasoning" open>
-          <summary>Reasoning</summary>
+          <summary><SummaryContent>Reasoning</SummaryContent></summary>
           <div className="reasoning-body">
             <Markdown text={reasoning} sessionId={sessionId} />
           </div>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ToolStatus } from "../state/store";
+import { TranscriptIcon } from "./icons";
 import { compactJson, prettyJson, summarizeArguments } from "./utils";
 
 export interface ToolCallData {
@@ -56,6 +57,7 @@ export function ToolCard({
   );
   const output = typeof result?.output === "string" ? result.output : "";
   const argsText = prettyJson(args);
+  const iconTone = running ? "running" : denied ? "denied" : ok === false ? "failed" : hasResult ? "ok" : "pending";
 
   return (
     <div
@@ -68,17 +70,17 @@ export function ToolCard({
         onClick={() => setExpanded((value) => !value)}
         aria-expanded={expanded}
       >
-        <span className="tool-icon" aria-hidden="true">
+        <span className={`tool-icon tone-${iconTone}`} aria-hidden="true">
           {running ? (
             <span className="spinner tiny" />
           ) : denied ? (
-            "⊘"
+            <TranscriptIcon name="ban" />
           ) : ok === false ? (
-            "✕"
+            <TranscriptIcon name="x" />
           ) : hasResult ? (
-            "✓"
+            <TranscriptIcon name="check" />
           ) : (
-            "•"
+            <TranscriptIcon name="circle" />
           )}
         </span>
         <span className="tool-name">{humanTool(tool)}</span>
@@ -90,8 +92,8 @@ export function ToolCard({
           {typeof duration === "number" ? (
             <span className="muted tiny">{durationLabel(duration)}</span>
           ) : null}
-          <span className="disclosure-arrow" aria-hidden="true">
-            {expanded ? "▾" : "▸"}
+          <span className={`disclosure-arrow ${expanded ? "open" : ""}`} aria-hidden="true">
+            <TranscriptIcon name="chevron-right" />
           </span>
         </span>
       </button>

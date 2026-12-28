@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { PendingApproval } from "../api/web";
 import { useRuntime } from "../state/runtime";
 import { HunkPreview, DiffView } from "./DiffView";
+import { TranscriptIcon } from "./icons";
 import { prettyJson } from "./utils";
 
 type ApprovalDecision = "approve" | "deny" | "always";
@@ -211,7 +212,7 @@ export function ApprovalCard({
     <section className={`approval-card ${patch ? "approval-patch" : "approval-tool"}`} aria-label="Pending approval">
       <header className="approval-head">
         <div className="row gap-sm wrap align-center">
-          <span className="approval-icon" aria-hidden="true">!</span>
+          <span className="approval-icon" aria-hidden="true"><TranscriptIcon name="shield" /></span>
           <strong>{patch ? "Patch approval" : "Tool approval"}</strong>
           <span className="badge badge-neutral mono">{approval.tool || (patch ? "patch" : "tool")}</span>
           {approval.risk ? (

@@ -448,3 +448,71 @@ describe("Transcript message actions", () => {
     });
   });
 });
+
+describe("Transcript icons", () => {
+  it("renders inline SVG icons instead of Unicode glyphs for tools, reasoning and meta rows", () => {
+    const base = initialAppState();
+    const row = session();
+    const state = {
+      ...base,
+      sessions: [row],
+      transcripts: {
+        s1: {
+          session: row,
+          events: [
+            { seq: 1, ts: 1, kind: "tool_call", payload: { call_id: "c1", tool: "exec_command", arguments: { command: "ls" } } },
+            { seq: 2, ts: 1, kind: "tool_result", payload: { call_id: "c1", tool: "exec_command", ok: true, output: "ok" } },
+            { seq: 3, ts: 1, kind: "assistant_message", payload: { text: "done", reasoning: "thought" } },
+            { seq: 4, ts: 1, kind: "process_started", payload: { process_id: "p1", command: "sleep 1" } },
+            { seq: 5, ts: 1, kind: "process_exited", payload: { process_id: "p1", status: "exited", exit_code: 0 } },
+          ],
+          hasMore: false,
+          queued: [],
+          goal: null,
+          loaded: true,
+          loading: false,
+          streaming: { turnId: null, text: "", reasoning: "" },
+          toolStatus: {},
+          pendingApprovals: [],
+          pendingInputs: [],
+          btw: null,
+          memorySuggestion: null,
+          subagents: {},
+        },
+      },
+    };
+    const runtime = makeRuntime({ state: state as never });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+
+    const toolHead = container.querySelector("button.tool-head");
+    expect(toolHead).not.toBeNull();
+    expect(toolHead!.querySelector("svg.transcript-icon")).not.toBeNull();
+    expect(toolHead!.querySelector(".disclosure-arrow svg.transcript-icon")).not.toBeNull();
+    expect(toolHead!.textContent).not.toMatch(/[▸▶▾■✓✕⊘•]/);
+
+    const reasoning = container.querySelector("details.reasoning > summary");
+    expect(reasoning).not.toBeNull();
+    expect(reasoning).toHaveTextContent("Reasoning");
+    expect(reasoning!.querySelector("svg.transcript-icon.summary-chevron")).not.toBeNull();
+
+    const metaIcons = container.querySelectorAll(".meta-icon svg.transcript-icon");
+    expect(metaIcons.length).toBeGreaterThanOrEqual(2);
+    for (const icon of Array.from(metaIcons)) {
+      expect(icon.getAttribute("viewBox")).toBe("0 0 24 24");
+      expect(icon.getAttribute("fill")).toBe("none");
+      expect(icon.getAttribute("stroke-width")).toBe("1.7");
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+    }
+    expect(container.querySelector(".transcript")!.textContent).not.toMatch(/[▸▶▾■✓✕⊘•◈▤⌫⚠⇄↩]/);
+
+    const button = toolHead as HTMLButtonElement;
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelector(".disclosure-arrow")!.classList.contains("open")).toBe(true);
+  });
+});

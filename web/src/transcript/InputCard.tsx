@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PendingInput } from "../api/web";
 import { useRuntime } from "../state/runtime";
+import { TranscriptIcon } from "./icons";
 
 interface AnswerState {
   selected: string;
@@ -64,7 +65,7 @@ export function InputCard({ input, sessionId }: { input: PendingInput; sessionId
     <section className="input-card" aria-label="Question awaiting answer">
       <header className="approval-head">
         <div className="row gap-sm wrap align-center">
-          <span className="approval-icon question" aria-hidden="true">?</span>
+          <span className="approval-icon question" aria-hidden="true"><TranscriptIcon name="question" /></span>
           <strong>Question from eikasia</strong>
           <span className="badge badge-accent">{input.questions.length} {input.questions.length === 1 ? "question" : "questions"}</span>
         </div>

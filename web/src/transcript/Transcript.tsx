@@ -8,6 +8,7 @@ import { ToolCard, ToolResultCard } from "./ToolCard";
 import { ApprovalCard } from "./ApprovalCard";
 import { InputCard } from "./InputCard";
 import { DiffView, HunkPreview } from "./DiffView";
+import { SummaryContent, TranscriptIcon, type TranscriptIconName } from "./icons";
 import { Markdown } from "./Markdown";
 import { compactJson } from "./utils";
 
@@ -38,12 +39,16 @@ function MetaRow({
   children,
 }: {
   tone?: "neutral" | "accent" | "warn" | "error" | "ok";
-  icon?: string;
+  icon?: TranscriptIconName;
   children: ReactNode;
 }) {
   return (
     <div className={`meta-row meta-${tone}`}>
-      {icon ? <span className="meta-icon" aria-hidden="true">{icon}</span> : null}
+      {icon ? (
+        <span className="meta-icon" aria-hidden="true">
+          <TranscriptIcon name={icon} />
+        </span>
+      ) : null}
       <div className="meta-content">{children}</div>
     </div>
   );
@@ -52,7 +57,9 @@ function MetaRow({
 function AuditDetails({ title, payload }: { title: string; payload: unknown }) {
   return (
     <details className="audit-details">
-      <summary>{title}</summary>
+      <summary>
+        <SummaryContent>{title}</SummaryContent>
+      </summary>
       <pre className="tool-pre">{JSON.stringify(payload, null, 2)}</pre>
     </details>
   );
@@ -77,7 +84,9 @@ function PatchProposedCard({
       {!pending ? (
         hunks.length > 0 ? (
           <details className="patch-details">
-            <summary>{hunks.length} hunks</summary>
+            <summary>
+              <SummaryContent>{hunks.length} hunks</SummaryContent>
+            </summary>
             <div className="hunk-list">
               {hunks.map((hunk: any) => (
                 <HunkPreview
@@ -92,7 +101,9 @@ function PatchProposedCard({
           </details>
         ) : payload.diff ? (
           <details className="patch-details">
-            <summary>Show diff</summary>
+            <summary>
+              <SummaryContent>Show diff</SummaryContent>
+            </summary>
             <DiffView diff={payload.diff} />
           </details>
         ) : null
@@ -108,7 +119,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       return null;
     case "mode":
       return (
-        <MetaRow icon="◈">
+        <MetaRow icon="swap">
           Mode changed{ p.from ? `: ${p.from} → ` : " to "}
           <strong>{p.to ?? "unknown"}</strong>
           {p.temporary ? <span className="badge badge-warn">temporary</span> : null}
@@ -118,10 +129,12 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       return (
         <details className="meta-expand">
           <summary>
-            <span className="meta-icon" aria-hidden="true">▤</span> Context compacted
-            {typeof p.messages === "number" ? ` · ${p.messages} messages` : ""}
-            {typeof p.tokens === "number" ? ` · ${p.tokens.toLocaleString()} tokens` : ""}
-            {p.rolling ? " · automatic" : ""}
+            <SummaryContent icon="stack">
+              Context compacted
+              {typeof p.messages === "number" ? ` · ${p.messages} messages` : ""}
+              {typeof p.tokens === "number" ? ` · ${p.tokens.toLocaleString()} tokens` : ""}
+              {p.rolling ? " · automatic" : ""}
+            </SummaryContent>
           </summary>
           {p.summary ? (
             <div className="compaction-summary">
@@ -131,36 +144,36 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
         </details>
       );
     case "context_cleared":
-      return <MetaRow icon="⌫" tone="warn">Context cleared; older events remain in the transcript.</MetaRow>;
+      return <MetaRow icon="erase" tone="warn">Context cleared; older events remain in the transcript.</MetaRow>;
     case "context_pinned":
       return (
-        <MetaRow icon="📌" tone={p.pinned ? "accent" : "neutral"}>
+        <MetaRow icon="pin" tone={p.pinned ? "accent" : "neutral"}>
           {p.pinned ? "Pinned" : "Unpinned"} context entry <span className="mono">{p.entry ?? "entry"}</span>
         </MetaRow>
       );
     case "context_dropped":
       return (
-        <MetaRow icon="⊘" tone={p.dropped === false ? "neutral" : "warn"}>
+        <MetaRow icon="ban" tone={p.dropped === false ? "neutral" : "warn"}>
           {p.dropped === false ? "Restored" : "Dropped"} context entry <span className="mono">{p.entry ?? "entry"}</span>
         </MetaRow>
       );
     case "approval_required":
       return (
-        <MetaRow icon="!" tone="warn">
+        <MetaRow icon="alert" tone="warn">
           Approval requested for <span className="mono">{p.tool || "tool"}</span>
           {p.summary ? ` — ${p.summary}` : ""}
         </MetaRow>
       );
     case "approval_resolved":
       return (
-        <MetaRow icon="✓">
+        <MetaRow icon="check">
           Approval {p.decision ?? "resolved"} for <span className="mono">{p.call_id || p.approval_id}</span>
         </MetaRow>
       );
     case "input_required": {
       const questions = Array.isArray(p.questions) ? p.questions : [];
       return (
-        <MetaRow icon="?" tone="accent">
+        <MetaRow icon="question" tone="accent">
           Asked {questions.length === 1 ? "a question" : `${questions.length} questions`}
           {questions[0]?.question ? `: ${questions[0].question}` : ""}
         </MetaRow>
@@ -168,7 +181,7 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
     }
     case "input_answered":
       return (
-        <MetaRow icon="✓">
+        <MetaRow icon="check">
           Answered question
           {p.answers && typeof p.answers === "object"
             ? `: ${Object.values(p.answers as Record<string, string[]>)
@@ -179,33 +192,33 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       );
     case "patch_applied":
       return (
-        <MetaRow icon="✓" tone="ok">
+        <MetaRow icon="check" tone="ok">
           Patch applied to <span className="mono">{p.path || p.patch_id}</span>
           {typeof p.hunks?.length === "number" && p.hunks.length > 0 ? ` · ${p.hunks.length} hunks` : ""}
         </MetaRow>
       );
     case "patch_rejected":
       return (
-        <MetaRow icon="✕" tone="warn">
+        <MetaRow icon="x" tone="warn">
           Patch rejected{p.path ? ` for ${p.path}` : ""}{p.message ? ` — ${p.message}` : p.reason ? ` — ${p.reason}` : ""}
         </MetaRow>
       );
     case "patch_conflict":
       return (
-        <MetaRow icon="⚠" tone="error">
+        <MetaRow icon="alert" tone="error">
           Patch conflict{p.path ? ` on ${p.path}` : ""}{p.message ? `: ${p.message}` : ""}
         </MetaRow>
       );
     case "integration":
       return (
-        <MetaRow icon="⇄">
+        <MetaRow icon="swap">
           Integration{p.status ? `: ${p.status}` : ""}{p.stage ? ` · ${p.stage}` : ""}
           {p.message ? ` — ${p.message}` : p.error ? ` — ${p.error}` : ""}
         </MetaRow>
       );
     case "revert":
       return (
-        <MetaRow icon="↩" tone="warn">
+        <MetaRow icon="undo" tone="warn">
           {p.text || "Reverted file changes"}
           {typeof p.files_reverted === "number" ? ` · ${p.files_reverted} files reverted` : ""}
           {p.files_skipped ? ` · ${p.files_skipped} skipped` : ""}
@@ -213,14 +226,14 @@ function renderMetaEvent(event: SessionEvent): ReactNode {
       );
     case "process_started":
       return (
-        <MetaRow icon="▶">
+        <MetaRow icon="play">
           Background process {p.process_id ? `#${p.process_id}` : ""} started
           {p.command ? <code className="inline-code">{p.command}</code> : null}
         </MetaRow>
       );
     case "process_exited":
       return (
-        <MetaRow icon="■">
+        <MetaRow icon="square">
           Background process {p.process_id ? `#${p.process_id}` : ""} {p.status || "exited"}
           {p.exit_code !== undefined && p.exit_code !== null ? ` · code ${p.exit_code}` : ""}
         </MetaRow>
