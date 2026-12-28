@@ -2,7 +2,7 @@
 
 > 状态：v0.4（2026-11-06）
 > 定位：面向 vim / dwm / Arch 工作流的 coding agent；本文件是交互与技术契约，随实现修订。
-> 名字：`eka`（旧名 `e` 保留为兼容别名），取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
+> 名字：`eka`（原名），取自欧拉公式 `e^{ix} = cos x + i·sin x`；加泰罗尼亚语中意为「轴」。
 > v0.2 变更：命名统一为 `eka`（`g:eikasia_prompt` / `:Eikasia` / `eka pick`）；补充实测的 redraw/linegrid 契约；修正 `<leader>ac` 键位冲突；加入实现状态快照。
 > v0.3 变更：README 收敛为项目级介绍；TUI 完整键位、工具/沙箱参考、扩展系统、HTTP/远程 attach 与实现清单合并为 §19–§20。
 > v0.4 变更：键位、键位文案与配置模板统一到 §7 / §19.1 的单一来源；§16 的四个实现快照压缩为阶段结论表加设计转向；
@@ -586,7 +586,7 @@ Ctrl-J/K or j/k select · Enter confirm · 1-9 jump · y/n · x abort
 - `r`：输入拒绝理由，随 `approval.respond` 记录并回传给模型。
 - 风险级别：`exec_command` → `[shell]`，`apply_patch` → `[workspace-write]`，
   `spawn_agent` → `[agent]`，只读工具 → `[read]`。
-- `Space a` 打开跨 session 审批 inbox；`e approvals [--json]` 是无头等价物。
+- `Space a` 打开跨 session 审批 inbox；`eka approvals [--json]` 是无头等价物。
 
 全量 diff 视图（`d`）：
 
@@ -1004,12 +1004,12 @@ TCP/HTTP 端点不会自动拉起本地 daemon。
 
 **已知识别冲突**
 
-- 若系统里已有同名工具，通常领域不相干；二进制用 `eka`（TUI + CLI，`e` 兼容别名）和 `eikasiad`（daemon）区分。
+- 若系统里已有同名工具，通常领域不相干；二进制用 `eka`（TUI + CLI）和 `eikasiad`（daemon）区分。
 
 **命名约定**
 
 - 仓库 / crate 前缀：`eikasia-*` → `eikasia-core`、`eikasiad`、`eikasia-tui`。
-- 二进制：`eka`（TUI + CLI，`e` 为兼容别名）、`eikasiad`（daemon，通常由 `eka` 自动拉起）。
+- 二进制：`eka`（TUI + CLI）、`eikasiad`（daemon，通常由 `eka` 自动拉起）。
 - 路径：配置统一 `~/.config/eikasia/`（macOS 同样；含 `skills/`、`commands/`、`agents/`）；数据在平台
   data-local 目录下的 `eikasia/`（Linux 通常 `~/.local/share/eikasia/`，macOS
   `~/Library/Application Support/eikasia/`）；socket 优先 `$XDG_RUNTIME_DIR/eikasia.sock`，没有 runtime

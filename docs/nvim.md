@@ -36,7 +36,7 @@ does not duplicate those pickers; it tells you that something is waiting.
 ## 2. Requirements
 
 - Neovim 0.11 or newer.
-- `eka` on `PATH` (or the `e` compatibility alias), or `eikasia_cmd` configured.
+- `eka` on `PATH`, or `eikasia_cmd` configured.
 - A daemon. With `auto_start` (default) the plugin runs `eka status --json`, which starts the daemon
   when it is not already running.
 - A terminal emulator (`st`, `kitty`, `ghostty`, `wezterm`, `alacritty`, `foot`, `konsole`,
@@ -163,7 +163,7 @@ require("eikasia").setup({
 The spawned command carries the daemon flags the plugin resolved, then the session:
 
 ```sh
-st -T 'e · project' -e sh -c "cd /path/to/project && printf '\033]2;e · project\007' && exec e --socket /run/user/1000/eikasia.sock tui --session <id>"
+st -T 'eka · project' -e sh -c "cd /path/to/project && printf '\033]2;eka · project\007' && exec eka --socket /run/user/1000/eikasia.sock tui --session <id>"
 ```
 
 Consequences worth knowing:

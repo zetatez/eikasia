@@ -21,7 +21,7 @@ Windows support is functional but not yet at parity. Binaries are published as
 a zip; an Inno Setup installer is produced when `iscc` is available.
 
 - **Run from the zip.** Unzip anywhere and start `eka.exe` for the terminal
-  UI (`e.exe` is shipped as a compatibility alias). No installation step is required.
+  UI. No installation step is required.
 - **Installer (optional).** When the release includes
   `eikasia-<version>-setup-x86_64.exe`, run it; it installs to
   `%LOCALAPPDATA%\Programs\eikasia` per-user (`PrivilegesRequired=lowest`) and adds a
@@ -36,7 +36,7 @@ a zip; an Inno Setup installer is produced when `iscc` is available.
   `EIKASIA_CONFIG` override those, exactly as on Unix.
 - **Local build.** From a checkout, run
   `pwsh -File scripts/build-windows.ps1` (add `-Test` to run the test suite);
-  it writes `eka.exe`, `e.exe` (alias) and `eikasiad.exe` to `target\release`.
+  it writes `eka.exe` and `eikasiad.exe` to `target\release`.
 
 ### Known limits on Windows
 

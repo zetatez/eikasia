@@ -30,8 +30,7 @@ cargo build --release
 ./target/release/eka doctor
 ```
 
-Or run `make install` to build incrementally and install `eka` (with `e` kept as a compatibility
-alias) and `eikasiad` to `~/.local/bin`.
+Or run `make install` to build incrementally and install `eka` and `eikasiad` to `~/.local/bin`.
 
 The build produces three binaries:
 
@@ -121,7 +120,7 @@ refreshes while a turn runs.
 ## 4. TUI
 
 ```sh
-e [--session ID]
+eka [--session ID]
 ```
 
 ### Keys
@@ -253,7 +252,7 @@ curl -s -X PATCH "$EIKASIA/api/v1/sessions/$SESSION_ID" \
 ```
 
 ```sh
-e approvals            # list every pending approval
+eka approvals          # list every pending approval
 eka approve --hunks 0,2   # approve only hunks 0 and 2
 eka deny --reason "try another approach"
 eka answer 1         # answer a question from the agent

@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/zetatez/eikasia/master/scripts/inst
 
 The script picks the build for Linux or macOS (x86-64 or ARM64), or Windows (x86-64; run it from
 Git Bash). On Termux it builds the tagged source after `pkg install git rust clang`. It installs
-`eka`, its `e` compatibility alias and `eikasiad` into `~/.local/bin` (`$PREFIX/bin` on Termux);
+`eka` and `eikasiad` into `~/.local/bin` (`$PREFIX/bin` on Termux);
 add that directory to `PATH` if needed. Set `EIKASIA_INSTALL_DIR` for a different directory. Run the same command to update; a
 running daemon keeps serving until it is restarted. If a package manager installed eikasia, update
 it through that manager.
@@ -39,7 +39,7 @@ it through that manager.
 To build from a local checkout (requires Rust 1.90+):
 
 ```sh
-make install   # optimized build; installs eka (and e alias) and eikasiad to ~/.local/bin
+make install   # optimized build; installs eka and eikasiad to ~/.local/bin
 ```
 
 Local packaging: `make package-deb`, `make package-rpm`, or the `PKGBUILD`. Prebuilt binaries need
@@ -73,7 +73,7 @@ provider configured, eikasia falls back to the OpenAI-compatible `https://api.op
 | `eka doctor`                        | exits non-zero when a check needs attention              |
 
 `eka help` lists every subcommand (auth, provider, model, plugin, worktree, approvals, pairing and
-more). `e` is still installed as a compatibility alias for `eka`. In the TUI, `Ctrl-p` opens the
+more). In the TUI, `Ctrl-p` opens the
 command palette and `F1` the searchable help.
 
 ## Configuration
@@ -131,7 +131,7 @@ OpenCode, Codex CLI, Gemini CLI or Pi load only when compatibility is switched o
 ## Build and test
 
 ```sh
-make build                     # e, eikasiad
+make build                     # eka, eikasiad
 make web                       # browser client into web/dist (Node 20+)
 cargo test --offline           # no network once dependencies are cached
 cargo fmt --check && cargo clippy --workspace --all-targets
