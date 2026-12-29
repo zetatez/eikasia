@@ -3,11 +3,10 @@ export const DEFAULT_LAYOUTS = [
   "fibonacci",
   "fibonacci-diagonal",
   "grid",
-  "stack-hori",
+  "rows",
   "stack-vert",
   "hacker",
   "tabby",
-  "horizontal",
   "columns",
 ] as const;
 
@@ -16,11 +15,10 @@ export const LAYOUT_LABELS: Record<string, string> = {
   fibonacci: "Fibonacci",
   "fibonacci-diagonal": "Fibonacci diagonal",
   grid: "Grid",
-  "stack-hori": "Stack horizontal",
+  rows: "Rows",
   "stack-vert": "Stack vertical",
   hacker: "Hacker",
   tabby: "Tabby",
-  horizontal: "Horizontal",
   columns: "Columns",
 };
 

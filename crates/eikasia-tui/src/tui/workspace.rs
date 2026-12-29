@@ -20,7 +20,6 @@ const SCHEMA_VERSION: u64 = 1;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkspaceLayout {
-    Horizontal,
     Tabby,
     /// dwm-style cascade of equally sized cards.
     Hacker,
@@ -29,8 +28,12 @@ pub enum WorkspaceLayout {
     /// Fibonacci tiling where each pane takes the top-left half.
     #[serde(alias = "dwindle")]
     FibonacciDiagonal,
-    /// One master pane above rows of the remaining panes.
-    StackHori,
+    /// Rows stacked vertically: one pane fills the height, two split it
+    /// evenly, and three or more give the first row half the height while
+    /// the rest shrink geometrically. Legacy names `horizontal`, `stack-hori`
+    /// and `stack-horizontal` are read as this layout.
+    #[serde(alias = "horizontal", alias = "stack-hori", alias = "stack-horizontal")]
+    Rows,
     /// One master pane above columns of the remaining panes.
     StackVert,
     /// One master pane below a row of the remaining panes.
@@ -408,7 +411,7 @@ mod tests {
         for (layout, name) in [
             (WorkspaceLayout::FibonacciDiagonal, "fibonacci-diagonal"),
             (WorkspaceLayout::Grid, "grid"),
-            (WorkspaceLayout::StackHori, "stack-hori"),
+            (WorkspaceLayout::Rows, "rows"),
             (WorkspaceLayout::StackVert, "stack-vert"),
             (WorkspaceLayout::Buttom, "buttom"),
             (WorkspaceLayout::Columns, "columns"),
@@ -438,7 +441,7 @@ mod tests {
         let second = ActiveWorkspace {
             sessions: vec!["s2".into()],
             focused: None,
-            layout: Some(WorkspaceLayout::Horizontal),
+            layout: Some(WorkspaceLayout::Rows),
         };
         save(&data, Path::new("/tmp/eikasia-workspace-a"), &first).unwrap();
         save(&data, Path::new("/tmp/eikasia-workspace-b"), &second).unwrap();

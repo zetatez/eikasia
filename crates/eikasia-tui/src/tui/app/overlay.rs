@@ -2128,12 +2128,13 @@ impl App {
             "pane-next" => self.cycle_pane(1),
             "workers-prev" => self.slide_worker_strip(-1),
             "workers-next" => self.slide_worker_strip(1),
-            "layout-horizontal" => self.set_layout(PaneLayout::Horizontal),
+            "layout-rows" | "layout-horizontal" | "layout-stack-hori" => {
+                self.set_layout(PaneLayout::Rows)
+            }
             "layout-tabby" => self.set_layout(PaneLayout::Tabby),
             "layout-fibonacci" | "fibonacci" => self.set_layout(PaneLayout::Fibonacci),
             "layout-fibonacci-diagonal" => self.set_layout(PaneLayout::FibonacciDiagonal),
             "layout-grid" => self.set_layout(PaneLayout::Grid),
-            "layout-stack-hori" => self.set_layout(PaneLayout::StackHori),
             "layout-stack-vert" => self.set_layout(PaneLayout::StackVert),
             "layout-buttom" | "layout-main-bottom" => self.set_layout(PaneLayout::Buttom),
             "layout-hacker" => self.set_layout(PaneLayout::Hacker),

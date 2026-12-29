@@ -42,11 +42,12 @@ export function PaneGrid({
   const rects = useMemo(() => {
     if (size.width === 0 || size.height === 0 || count === 0) return [];
     const minColumnWidth = layout === "columns" ? 300 : undefined;
+    const minRowHeight = layout === "rows" ? 200 : undefined;
     return layoutPaneRects(
       layout,
       { x: 0, y: 0, w: size.width, h: size.height },
       count,
-      { minColumnWidth },
+      { minColumnWidth, minRowHeight },
     );
   }, [count, layout, size.height, size.width]);
 
@@ -68,7 +69,9 @@ export function PaneGrid({
   const activeTab = tabby ? sessions.find((item) => item.id === activeId) : null;
   const boundsWidth = Math.max(size.width, ...rects.map((item) => item.x + item.w));
   const boundsHeight = Math.max(size.height, ...rects.map((item) => item.y + item.h));
-  const scrollable = layout === "columns" && boundsWidth > size.width;
+  const scrollable =
+    (layout === "columns" && boundsWidth > size.width) ||
+    (layout === "rows" && boundsHeight > size.height);
 
   return (
     // The measuring root stays mounted across empty/tabby/pane-grid states so

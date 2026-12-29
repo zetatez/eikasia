@@ -226,9 +226,9 @@ fn focused_pane_border_uses_the_accent_color() {
 }
 
 #[test]
-fn horizontal_layout_gives_the_first_pane_most_height() {
+fn rows_layout_gives_the_first_pane_most_height() {
     let area = Rect::new(0, 0, 100, 40);
-    let rects = layout_pane_rects(PaneLayout::Horizontal, area, 5);
+    let rects = layout_pane_rects(PaneLayout::Rows, area, 5);
     assert_eq!(rects.len(), 5);
     assert!(rects[0].height > rects[1].height);
     for rect in &rects {
@@ -242,29 +242,29 @@ fn horizontal_layout_gives_the_first_pane_most_height() {
 }
 
 #[test]
-fn horizontal_layout_never_falls_back_to_tabs() {
+fn rows_layout_never_falls_back_to_tabs() {
     let mut app = app_with_panes(&["a", "b", "c", "d", "e"]);
-    app.layout = PaneLayout::Horizontal;
+    app.layout = PaneLayout::Rows;
     assert_eq!(
         app.effective_layout(Rect::new(0, 0, 80, 16)),
-        PaneLayout::Horizontal
+        PaneLayout::Rows
     );
     assert_eq!(
         app.effective_layout(Rect::new(0, 0, 80, 40)),
-        PaneLayout::Horizontal
+        PaneLayout::Rows
     );
 }
 
 #[test]
-fn horizontal_layout_keeps_every_pane_visible_when_short() {
+fn rows_layout_keeps_every_pane_visible_when_short() {
     for height in [12, 16, 20, 24] {
         let mut app = app_with_panes(&["a", "b", "c", "d", "e"]);
-        app.layout = PaneLayout::Horizontal;
+        app.layout = PaneLayout::Rows;
         app.focused = 0;
         let rendered = render_text(&mut app, 80, height);
         assert!(
             !rendered.contains("□ 1 session a"),
-            "horizontal layout fell back to tabs at height {height}:\n{rendered}"
+            "rows layout fell back to tabs at height {height}:\n{rendered}"
         );
         for id in ["a", "b", "c", "d", "e"] {
             assert!(
@@ -276,9 +276,9 @@ fn horizontal_layout_keeps_every_pane_visible_when_short() {
 }
 
 #[test]
-fn horizontal_layout_shows_head_plus_four_following_panes() {
+fn rows_layout_shows_head_plus_four_following_panes() {
     let mut app = app_with_panes(&["a", "b", "c", "d", "e", "f", "g", "h"]);
-    app.layout = PaneLayout::Horizontal;
+    app.layout = PaneLayout::Rows;
     let rendered = render_text(&mut app, 80, 30);
     assert!(!rendered.contains("□ 1 session a"), "{rendered}");
     for id in ["a", "b", "c", "d", "e"] {
@@ -300,15 +300,15 @@ fn horizontal_layout_shows_head_plus_four_following_panes() {
 
     // The first pane keeps the same height as with only five panes.
     let mut five = app_with_panes(&["a", "b", "c", "d", "e"]);
-    five.layout = PaneLayout::Horizontal;
+    five.layout = PaneLayout::Rows;
     render_text(&mut five, 80, 30);
     assert_eq!(app.pane_areas[0], five.pane_areas[0]);
 }
 
 #[test]
-fn horizontal_layout_slides_to_a_focused_hidden_pane() {
+fn rows_layout_slides_to_a_focused_hidden_pane() {
     let mut app = app_with_panes(&["a", "b", "c", "d", "e", "f", "g", "h"]);
-    app.layout = PaneLayout::Horizontal;
+    app.layout = PaneLayout::Rows;
     app.focused = 7;
     let rendered = render_text(&mut app, 80, 30);
 
@@ -386,21 +386,47 @@ fn fibonacci_diagonal_layout_takes_the_top_left_half_each_cut() {
 }
 
 #[test]
-fn stack_hori_layout_puts_a_master_above_rows() {
+fn rows_layout_uses_columns_weights_transposed() {
     let area = Rect::new(0, 0, 100, 40);
+    assert_eq!(layout_pane_rects(PaneLayout::Rows, area, 0), vec![]);
+    assert_eq!(layout_pane_rects(PaneLayout::Rows, area, 1), vec![area]);
+    // Two panes split the height evenly, odd rows to the first pane.
+    let two = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 41), 2);
     assert_eq!(
-        layout_pane_rects(PaneLayout::StackHori, area, 1),
-        vec![area]
+        two,
+        vec![Rect::new(0, 0, 100, 21), Rect::new(0, 21, 100, 20)]
     );
-    let rects = layout_pane_rects(PaneLayout::StackHori, area, 4);
-    assert_eq!(rects.len(), 4);
-    // One master owns the top half of the body.
-    assert_eq!(rects[0], Rect::new(0, 0, 100, 20));
-    // The remaining three split the lower half into full-width rows; the last
-    // row takes the rounding remainder.
-    assert_eq!(rects[1], Rect::new(0, 20, 100, 6));
-    assert_eq!(rects[2], Rect::new(0, 26, 100, 7));
-    assert_eq!(rects[3], Rect::new(0, 33, 100, 7));
+    // Three panes get 1/2, 1/3, 1/6 of the height.
+    let three = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 60), 3);
+    assert_eq!(
+        three,
+        vec![
+            Rect::new(0, 0, 100, 30),
+            Rect::new(0, 30, 100, 20),
+            Rect::new(0, 50, 100, 10),
+        ]
+    );
+    // Four panes follow the same rounding as columns: [15, 9, 4, 2].
+    let four = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 30), 4);
+    assert_eq!(
+        four.iter().map(|rect| rect.height).collect::<Vec<_>>(),
+        vec![15, 9, 4, 2]
+    );
+    // Short terminals still give every pane at least one row.
+    let tiny = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 10), 5);
+    assert_eq!(tiny.len(), 5);
+    assert!(tiny.iter().all(|rect| rect.width == 100));
+    assert_eq!(tiny.iter().map(|rect| rect.height).sum::<u16>(), 10);
+    assert!(tiny.iter().all(|rect| rect.height >= 1));
+    // rows is the transpose of columns: widths == heights for the same dims.
+    // Width/height 400 keeps the columns tail above its 16-cell minimum so
+    // both layouts run the same geometric weights.
+    let columns = layout_pane_rects(PaneLayout::Columns, Rect::new(0, 0, 400, 40), 4);
+    let rows = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 40, 400), 4);
+    assert_eq!(
+        columns.iter().map(|rect| rect.width).collect::<Vec<_>>(),
+        rows.iter().map(|rect| rect.height).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -464,11 +490,7 @@ fn grid_layout_centres_rows_of_cells() {
 #[test]
 fn stack_layout_survives_a_zero_height_body() {
     let area = Rect::new(0, 0, 100, 0);
-    for layout in [
-        PaneLayout::StackHori,
-        PaneLayout::StackVert,
-        PaneLayout::Buttom,
-    ] {
+    for layout in [PaneLayout::Rows, PaneLayout::StackVert, PaneLayout::Buttom] {
         let rects = layout_pane_rects(layout, area, 4);
         assert_eq!(rects.len(), 4);
         for rect in &rects {
@@ -486,9 +508,13 @@ fn stack_layout_survives_a_zero_height_body() {
 
 #[test]
 fn layout_names_accept_void_spellings() {
+    assert_eq!(PaneLayout::from_name("stack_hori"), Some(PaneLayout::Rows));
+    assert_eq!(PaneLayout::from_name("horizontal"), Some(PaneLayout::Rows));
+    assert_eq!(PaneLayout::from_name("rows"), Some(PaneLayout::Rows));
+    assert_eq!(PaneLayout::from_name("stack-hori"), Some(PaneLayout::Rows));
     assert_eq!(
-        PaneLayout::from_name("stack_hori"),
-        Some(PaneLayout::StackHori)
+        PaneLayout::from_name("stack-horizontal"),
+        Some(PaneLayout::Rows)
     );
     assert_eq!(
         PaneLayout::from_name("stack-vertical"),
@@ -642,8 +668,13 @@ fn layout_columns_command_switches_layout() {
     app.run_action("layout-columns", &tx);
     assert_eq!(app.layout, PaneLayout::Columns);
     assert_eq!(app.status, "layout: columns");
-    // The alternate spelling works too.
+    // The alternate spelling works too; the legacy name selects rows.
+    app.run_action("layout-rows", &tx);
+    assert_eq!(app.layout, PaneLayout::Rows);
     app.run_action("layout-horizontal", &tx);
+    assert_eq!(app.layout, PaneLayout::Rows);
+    app.run_action("layout-stack-hori", &tx);
+    assert_eq!(app.layout, PaneLayout::Rows);
     app.run_action("layout-column", &tx);
     assert_eq!(app.layout, PaneLayout::Columns);
 }
@@ -651,7 +682,14 @@ fn layout_columns_command_switches_layout() {
 #[test]
 fn columns_is_last_in_default_order_and_buttom_stays_startup_default() {
     let order = PaneLayout::default_order();
-    assert_eq!(order.len(), 10);
+    assert_eq!(order.len(), 9);
+    assert_eq!(
+        order
+            .iter()
+            .filter(|layout| **layout == PaneLayout::Rows)
+            .count(),
+        1
+    );
     assert_eq!(order[0], PaneLayout::Buttom);
     assert_eq!(order.last(), Some(&PaneLayout::Columns));
     assert_eq!(App::new(None).layout, PaneLayout::Buttom);
@@ -802,7 +840,7 @@ fn ctrl_digits_switch_tabby_tabs_in_insert_mode() {
 #[test]
 fn layout_cycle_walks_the_configured_order() {
     let mut app = App::new(None);
-    app.set_layout_order(&["tabby".into(), "horizontal".into()]);
+    app.set_layout_order(&["tabby".into(), "rows".into()]);
 
     // Fibonacci is not enabled, so applying the list starts at its first entry.
     assert_eq!(app.layout, PaneLayout::Tabby);
@@ -811,7 +849,7 @@ fn layout_cycle_walks_the_configured_order() {
         app.cycle_layout();
         seen.push(app.layout);
     }
-    assert_eq!(seen, vec![PaneLayout::Horizontal, PaneLayout::Tabby]);
+    assert_eq!(seen, vec![PaneLayout::Rows, PaneLayout::Tabby]);
 }
 
 #[test]
@@ -841,7 +879,7 @@ fn disabled_layouts_are_not_selected_by_leader_keys() {
     app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), &tx);
 
     assert_eq!(app.layout, PaneLayout::Tabby);
-    assert_eq!(app.status, "layout horizontal is disabled");
+    assert_eq!(app.status, "layout rows is disabled");
     assert_eq!(app.toasts.len(), toasts);
 }
 
@@ -873,7 +911,7 @@ fn layout_order_ignores_unknown_names_and_empty_lists() {
 #[test]
 fn restoring_a_disabled_layout_keeps_the_first_enabled_one() {
     let mut app = App::new(None);
-    app.set_layout_order(&["tabby".into(), "horizontal".into()]);
+    app.set_layout_order(&["tabby".into(), "rows".into()]);
     app.restore_workspace(ActiveWorkspace {
         sessions: Vec::new(),
         focused: None,
@@ -884,9 +922,9 @@ fn restoring_a_disabled_layout_keeps_the_first_enabled_one() {
     app.restore_workspace(ActiveWorkspace {
         sessions: Vec::new(),
         focused: None,
-        layout: Some(WorkspaceLayout::Horizontal),
+        layout: Some(WorkspaceLayout::Rows),
     });
-    assert_eq!(app.layout, PaneLayout::Horizontal);
+    assert_eq!(app.layout, PaneLayout::Rows);
 }
 
 #[test]
@@ -946,7 +984,7 @@ fn ctrl_digits_and_leader_letters_switch_panes_and_layouts() {
     assert_eq!(app.focused, 1);
 
     for (leader, expected) in [
-        ('v', PaneLayout::Horizontal),
+        ('v', PaneLayout::Rows),
         ('t', PaneLayout::Tabby),
         ('r', PaneLayout::Fibonacci),
         ('d', PaneLayout::Hacker),
@@ -976,12 +1014,11 @@ fn ctrl_digits_and_leader_letters_switch_panes_and_layouts() {
 #[test]
 fn every_layout_renders_a_three_pane_session_set() {
     for layout in [
-        PaneLayout::Horizontal,
+        PaneLayout::Rows,
         PaneLayout::Tabby,
         PaneLayout::Fibonacci,
         PaneLayout::FibonacciDiagonal,
         PaneLayout::Grid,
-        PaneLayout::StackHori,
         PaneLayout::StackVert,
         PaneLayout::Buttom,
         PaneLayout::Hacker,
@@ -1591,7 +1628,7 @@ fn transcript_pane_requires_leader_for_pane_actions_except_q() {
     app.picker = None;
     app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), &tx);
     app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), &tx);
-    assert_eq!(app.layout, PaneLayout::Horizontal);
+    assert_eq!(app.layout, PaneLayout::Rows);
     assert!(matches!(app.focus, Focus::Transcript));
 
     // Shift+Z quits from normal mode; leader+Q no longer does.

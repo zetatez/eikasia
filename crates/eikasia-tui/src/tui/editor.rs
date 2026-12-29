@@ -2565,7 +2565,7 @@ pub(super) fn leader_action(ch: char) -> Option<&'static str> {
         'a' => "approvals",
         'n' => "new-session",
         'W' => "new-worktree",
-        'v' => "layout-horizontal",
+        'v' => "layout-rows",
         't' => "layout-tabby",
         'r' => "layout-fibonacci",
         'd' => "layout-hacker",
@@ -3338,7 +3338,7 @@ mod tests {
     fn leader_letters_select_layouts() {
         let mut editor = editor_with("");
         for (letter, action) in [
-            ('v', "layout-horizontal"),
+            ('v', "layout-rows"),
             ('t', "layout-tabby"),
             ('r', "layout-fibonacci"),
             ('d', "layout-hacker"),

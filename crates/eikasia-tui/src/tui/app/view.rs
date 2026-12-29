@@ -360,9 +360,8 @@ impl App {
         );
     }
 
-    /// Resolve the layout for this frame. Horizontal layout always stays
-    /// horizontal: panes get compact title/content rows instead of silently
-    /// collapsing into tabby when the terminal is short.
+    /// Resolve the layout for this frame. Rows layout never collapses into
+    /// tabby when the terminal is short; panes compact to title/content rows.
     pub(super) fn effective_layout(&self, _area: Rect) -> PaneLayout {
         self.layout
     }
@@ -405,7 +404,7 @@ impl App {
             return;
         }
         let capacity = match layout {
-            PaneLayout::Horizontal => HORIZONTAL_TAIL_PANES + 1,
+            PaneLayout::Rows => ROWS_TAIL_PANES + 1,
             PaneLayout::Columns => columns_capacity(area),
             _ => self.views.len(),
         };
@@ -444,7 +443,7 @@ impl App {
     }
 
     pub(super) fn draw_pane(&mut self, frame: &mut Frame, area: Rect, index: usize) {
-        // Horizontal/Grid layouts may squeeze a pane below four columns. Draw
+        // Rows/Grid/Columns layouts may squeeze a pane below four columns. Draw
         // what fits rather than leaving a blank gap; only an empty slot is
         // skipped. Narrow panes still get their frame, just no title/content.
         if area.width == 0 || area.height == 0 {

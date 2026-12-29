@@ -1459,7 +1459,7 @@ fn help_key_descriptions_align() {
         glyphs::width(&line[..index])
     };
     assert_eq!(
-        column(long, "horizontal"),
+        column(long, "rows /"),
         column(short, "cycle the enabled"),
         "{text}"
     );
@@ -1867,7 +1867,7 @@ fn leader_hint_disappears_on_the_next_key() {
     app.status = "previous status".into();
     app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE), &tx);
     app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE), &tx);
-    assert_eq!(app.layout, PaneLayout::Horizontal);
+    assert_eq!(app.layout, PaneLayout::Rows);
     let text = render_text(&mut app, 80, 20);
     assert!(!text.contains("leader:"), "{text}");
 }

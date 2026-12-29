@@ -20,7 +20,6 @@ const SCHEMA_VERSION: u64 = 1;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkspaceLayout {
-    Horizontal,
     Tabby,
     /// dwm-style cascade of equally sized cards.
     Hacker,
@@ -29,8 +28,12 @@ pub enum WorkspaceLayout {
     /// Fibonacci tiling where each pane takes the top-left half.
     #[serde(alias = "dwindle")]
     FibonacciDiagonal,
-    /// One master pane above rows of the remaining panes.
-    StackHori,
+    /// Rows stacked vertically: one pane fills the height, two split it
+    /// evenly, and three or more give the first row half the height while
+    /// the rest shrink geometrically. Legacy names `horizontal`, `stack-hori`
+    /// and `stack-horizontal` are read as this layout.
+    #[serde(alias = "horizontal", alias = "stack-hori", alias = "stack-horizontal")]
+    Rows,
     /// One master pane above columns of the remaining panes.
     StackVert,
     /// One master pane below a row of the remaining panes.
@@ -48,12 +51,11 @@ impl WorkspaceLayout {
     /// Canonical kebab-case name used in JSON and `[layout] enabled`.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Horizontal => "horizontal",
             Self::Tabby => "tabby",
             Self::Hacker => "hacker",
             Self::Grid => "grid",
             Self::FibonacciDiagonal => "fibonacci-diagonal",
-            Self::StackHori => "stack-hori",
+            Self::Rows => "rows",
             Self::StackVert => "stack-vert",
             Self::Buttom => "buttom",
             Self::Columns => "columns",
@@ -66,12 +68,11 @@ impl WorkspaceLayout {
     pub fn parse_name(raw: &str) -> Option<Self> {
         let normalized = raw.trim().to_ascii_lowercase().replace('_', "-");
         match normalized.as_str() {
-            "horizontal" => Some(Self::Horizontal),
             "tabby" => Some(Self::Tabby),
             "hacker" => Some(Self::Hacker),
             "grid" => Some(Self::Grid),
             "fibonacci-diagonal" | "fibonacci-dwindle" | "dwindle" => Some(Self::FibonacciDiagonal),
-            "stack-hori" | "stack-horizontal" => Some(Self::StackHori),
+            "rows" | "horizontal" | "stack-hori" | "stack-horizontal" => Some(Self::Rows),
             "stack-vert" | "stack-vertical" => Some(Self::StackVert),
             "buttom" | "bottom" | "main-bottom" | "bottom-master" => Some(Self::Buttom),
             "columns" | "column" | "columns-only" | "col" => Some(Self::Columns),
@@ -304,7 +305,11 @@ mod tests {
             ("fibonacci-dwindle", WorkspaceLayout::FibonacciDiagonal),
             ("main-bottom", WorkspaceLayout::Buttom),
             ("bottom-master", WorkspaceLayout::Buttom),
-            ("stack-horizontal", WorkspaceLayout::StackHori),
+            ("stack-horizontal", WorkspaceLayout::Rows),
+            ("rows", WorkspaceLayout::Rows),
+            ("horizontal", WorkspaceLayout::Rows),
+            ("stack-hori", WorkspaceLayout::Rows),
+            ("stack_hori", WorkspaceLayout::Rows),
             ("stack_vertical", WorkspaceLayout::StackVert),
             ("column", WorkspaceLayout::Columns),
             ("COL", WorkspaceLayout::Columns),
@@ -319,6 +324,31 @@ mod tests {
             );
         }
         assert!(WorkspaceLayout::parse_name("nope").is_none());
+    }
+
+    #[test]
+    fn rows_is_canonical_and_legacy_names_deserialize_as_rows() {
+        assert_eq!(WorkspaceLayout::Rows.as_str(), "rows");
+        assert_eq!(
+            serde_json::to_string(&WorkspaceLayout::Rows).unwrap(),
+            "\"rows\""
+        );
+        for legacy in ["horizontal", "stack-hori", "stack-horizontal"] {
+            let parsed: WorkspaceLayout =
+                serde_json::from_str(&format!("\"{legacy}\"")).expect(legacy);
+            assert_eq!(parsed, WorkspaceLayout::Rows, "{legacy}");
+            assert_eq!(
+                WorkspaceLayout::parse_name(legacy),
+                Some(WorkspaceLayout::Rows)
+            );
+            // Write-back always uses the canonical name.
+            assert_eq!(
+                serde_json::to_string(&parsed).unwrap(),
+                "\"rows\"",
+                "{legacy}"
+            );
+        }
+        assert!(WorkspaceLayout::parse_name("horizontal-split").is_none());
     }
 
     #[test]

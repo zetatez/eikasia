@@ -292,7 +292,7 @@ fn explicit_session_ignores_saved_restore_state() {
     app.restore_workspace(ActiveWorkspace {
         sessions: vec!["saved".into()],
         focused: Some("saved".into()),
-        layout: Some(WorkspaceLayout::Horizontal),
+        layout: Some(WorkspaceLayout::Rows),
     });
     // An explicit session skips the restore, so the startup default stands.
     assert_eq!(app.layout, PaneLayout::default_order()[0]);

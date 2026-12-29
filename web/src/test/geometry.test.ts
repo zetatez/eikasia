@@ -3,7 +3,7 @@ import {
   columnsPaneRects,
   gridPaneRects,
   hackerPaneRects,
-  horizontalPaneRects,
+  rowsPaneRects,
   layoutPaneRects,
   normalizeLayoutName,
   paneDrawOrder,
@@ -13,12 +13,46 @@ import {
 const AREA = { x: 0, y: 0, w: 800, h: 600 };
 
 describe("TUI layout geometry", () => {
-  it("horizontal matches the 55% master split with remainder sharing", () => {
-    expect(horizontalPaneRects(AREA, 3)).toEqual([
-      { x: 0, y: 0, w: 800, h: 330 },
-      { x: 0, y: 330, w: 800, h: 135 },
-      { x: 0, y: 465, w: 800, h: 135 },
+  it("rows splits 2 panes evenly and 3+ with columns-style geometric weights", () => {
+    expect(rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 2)).toEqual([
+      { x: 0, y: 0, w: 800, h: 300 },
+      { x: 0, y: 300, w: 800, h: 300 },
     ]);
+    // 600h, 3 panes: weights 3/6, 2/6, 1/6 => 300, 200, 100.
+    expect(rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 3)).toEqual([
+      { x: 0, y: 0, w: 800, h: 300 },
+      { x: 0, y: 300, w: 800, h: 200 },
+      { x: 0, y: 500, w: 800, h: 100 },
+    ]);
+    // n=4 uses the same rounding as columns on 30px: [15, 9, 4, 2].
+    expect(rowsPaneRects({ x: 0, y: 0, w: 100, h: 30 }, 4).map((rect) => rect.h)).toEqual([
+      15, 9, 4, 2,
+    ]);
+    expect(rowsPaneRects(AREA, 0)).toEqual([]);
+    expect(rowsPaneRects(AREA, 1)).toEqual([AREA]);
+  });
+
+  it("rows is the transpose of columns and accepts a minimum row height", () => {
+    // Transpose: columns widths for 600x800 equal rows heights for 800x600.
+    const columns = columnsPaneRects({ x: 0, y: 0, w: 600, h: 800 }, 4);
+    const rows = rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 4);
+    expect(rows.map((rect) => rect.h)).toEqual(columns.map((rect) => rect.w));
+    expect(rows.map((rect) => rect.y)).toEqual([
+      0,
+      rows[0].h,
+      rows[0].h + rows[1].h,
+      rows[0].h + rows[1].h + rows[2].h,
+    ]);
+    const readable = rowsPaneRects(AREA, 4, { minRowHeight: 200 });
+    expect(readable.map((rect) => rect.h)).toEqual([300, 200, 200, 200]);
+  });
+
+  it("horizontal, stack-hori and stack-horizontal normalise to rows", () => {
+    expect(normalizeLayoutName("horizontal")).toBe("rows");
+    expect(normalizeLayoutName("stack-hori")).toBe("rows");
+    expect(normalizeLayoutName("stack-horizontal")).toBe("rows");
+    expect(layoutPaneRects("horizontal", AREA, 3)).toEqual(rowsPaneRects(AREA, 3));
+    expect(layoutPaneRects("rows", AREA, 3)).toEqual(rowsPaneRects(AREA, 3));
   });
 
   it("fibonacci and fibonacci-diagonal spiral identically for the first panes", () => {
@@ -55,12 +89,7 @@ describe("TUI layout geometry", () => {
     ]);
   });
 
-  it("stack-hori, stack-vert and buttom place the master correctly", () => {
-    expect(layoutPaneRects("stack-hori", AREA, 3)).toEqual([
-      { x: 0, y: 0, w: 800, h: 300 },
-      { x: 0, y: 300, w: 800, h: 150 },
-      { x: 0, y: 450, w: 800, h: 150 },
-    ]);
+  it("stack-vert and buttom place the master correctly", () => {
     expect(layoutPaneRects("stack-vert", AREA, 3)).toEqual([
       { x: 0, y: 0, w: 800, h: 300 },
       { x: 0, y: 300, w: 400, h: 300 },

@@ -498,9 +498,9 @@ preset = "inherit"
 # panel = "#e9e6dc"
 # stripe = "#efece2"   # optional: tints alternate rows of the pane area
 
-# --- Layout: Space l cycle order (case-insensitive, _ = -; defaults all ten, first starts fresh); columns: 16 cells minimum when multiple panes fit, scrolls with focus ---
+# --- Layout: Space l cycle order (case-insensitive, _ = -; defaults all nine, first starts fresh); rows: columns-style decreasing heights; columns: 16 cells minimum when multiple panes fit, scrolls with focus ---
 [layout]
-enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "stack-hori", "stack-vert", "hacker", "tabby", "horizontal", "columns"]
+enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-vert", "hacker", "tabby", "columns"]
 
 # --- Keys: overrides replace action defaults (comma-separated binds several); leader chords use "leader X" ---
 [keys]
@@ -545,7 +545,7 @@ processes = "leader b"
 inbox = "leader a"
 abort = "leader x"
 colorscheme = "leader c"
-layout_horizontal = "leader v"
+layout_rows = "leader v"
 layout_tabby = "leader t"
 layout_fibonacci = "leader r"
 layout_hacker = "leader d"

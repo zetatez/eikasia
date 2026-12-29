@@ -3001,7 +3001,7 @@ impl App {
             KeyAction::ClosePane => self.run_action("close-pane", tx),
             KeyAction::ModePicker => self.run_action("mode", tx),
             KeyAction::Colorscheme => self.run_action("colorscheme", tx),
-            KeyAction::LayoutHorizontal => self.run_action("layout-horizontal", tx),
+            KeyAction::LayoutRows => self.run_action("layout-rows", tx),
             KeyAction::LayoutTabby => self.run_action("layout-tabby", tx),
             KeyAction::LayoutFibonacci => self.run_action("layout-fibonacci", tx),
             KeyAction::LayoutHacker => self.run_action("layout-hacker", tx),

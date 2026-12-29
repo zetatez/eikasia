@@ -2589,11 +2589,10 @@ impl Default for LayoutConfig {
                 "fibonacci".to_string(),
                 "fibonacci-diagonal".to_string(),
                 "grid".to_string(),
-                "stack-hori".to_string(),
+                "rows".to_string(),
                 "stack-vert".to_string(),
                 "hacker".to_string(),
                 "tabby".to_string(),
-                "horizontal".to_string(),
                 "columns".to_string(),
             ],
         }
@@ -8030,7 +8029,8 @@ snapshots = false
     }
 
     /// The startup layout is `[layout] enabled[0]`, so the shipped default must
-    /// put `buttom` first and keep the other eight in their previous order.
+    /// put `buttom` first and keep the merged `rows` layout in place of the old
+    /// horizontal/stack-hori pair.
     #[test]
     fn the_default_layout_order_starts_with_buttom() {
         let default = LayoutConfig::default();
@@ -8042,11 +8042,10 @@ snapshots = false
                 "fibonacci",
                 "fibonacci-diagonal",
                 "grid",
-                "stack-hori",
+                "rows",
                 "stack-vert",
                 "hacker",
                 "tabby",
-                "horizontal",
                 "columns",
             ]
         );
@@ -8068,6 +8067,40 @@ snapshots = false
             .map(|value| value.as_str().expect("a string"))
             .collect();
         assert_eq!(listed, default.enabled);
+
+        // The merged rows layout appears once and the legacy names are gone.
+        assert_eq!(
+            default
+                .enabled
+                .iter()
+                .filter(|name| name.as_str() == "rows")
+                .count(),
+            1
+        );
+        assert!(!default
+            .enabled
+            .iter()
+            .any(|name| name == "horizontal" || name == "stack-hori"));
+    }
+
+    #[test]
+    fn legacy_layout_enabled_names_still_parse_to_rows() {
+        let config: Config =
+            toml::from_str("[layout]\nenabled = [\"horizontal\", \"stack-hori\", \"tabby\"]\n")
+                .expect("legacy layout config parses");
+        let names: Vec<&str> = config
+            .layout
+            .enabled
+            .iter()
+            .map(|raw| raw.as_str())
+            .collect();
+        assert_eq!(names, ["horizontal", "stack-hori", "tabby"]);
+        for raw in &config.layout.enabled {
+            assert!(
+                crate::workspace::WorkspaceLayout::parse_name(raw).is_some(),
+                "legacy entry {raw} should still be accepted"
+            );
+        }
     }
 
     /// The retention keys default to the `eikasia-core` constants the capture path

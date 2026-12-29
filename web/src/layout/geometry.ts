@@ -8,6 +8,8 @@ export interface Rect {
 export interface GeometryOptions {
   /** Keep very narrow columns readable for web panes; 0 matches the TUI exactly. */
   minColumnWidth?: number;
+  /** Keep very short rows readable for web panes; 0 matches the TUI exactly. */
+  minRowHeight?: number;
 }
 
 const floor = Math.floor;
@@ -27,29 +29,6 @@ function splitShares(total: number, count: number): number[] {
     left -= size;
   }
   return out;
-}
-
-export function horizontalPaneRects(area: Rect, count: number): Rect[] {
-  if (count <= 0) return [];
-  if (count === 1) return [area];
-  const rest = count - 1;
-  const height = area.h;
-  let first: number;
-  if (height >= count * 2) {
-    first = Math.max(1, Math.min(height - rest, floor((height * 55) / 100)));
-  } else if (height >= count) {
-    first = floor(height / count) + (height % count);
-  } else {
-    first = height;
-  }
-  const shares = splitShares(Math.max(0, height - first), rest);
-  const rects: Rect[] = [rect(area.x, area.y, area.w, first)];
-  let y = area.y + first;
-  for (const share of shares) {
-    rects.push(rect(area.x, y, area.w, share));
-    y += share;
-  }
-  return rects;
 }
 
 export function fibonacciPaneRects(area: Rect, count: number): Rect[] {
@@ -136,7 +115,6 @@ export function gridPaneRects(area: Rect, count: number): Rect[] {
 export function stackPaneRects(
   area: Rect,
   count: number,
-  rows: boolean,
   masterBottom: boolean,
 ): Rect[] {
   if (count <= 0) return [];
@@ -148,14 +126,13 @@ export function stackPaneRects(
   const stackTop = masterBottom ? area.y : area.y + masterHeight;
   const slaves = count - 1;
   const rects: Rect[] = [rect(area.x, masterY, area.w, masterHeight)];
-  const total = rows ? stackHeight : area.w;
-  let position = rows ? stackTop : area.x;
+  const total = area.w;
+  let position = area.x;
   let left = total;
   for (let index = 0; index < slaves; index++) {
     const remaining = slaves - index;
     const size = floor(left / remaining);
-    if (rows) rects.push(rect(area.x, position, area.w, size));
-    else rects.push(rect(position, stackTop, size, stackHeight));
+    rects.push(rect(position, stackTop, size, stackHeight));
     position += size;
     left -= size;
   }
@@ -256,12 +233,78 @@ export function columnsPaneRects(
   return rects;
 }
 
+export function rowsPaneRects(
+  area: Rect,
+  count: number,
+  options: GeometryOptions = {},
+): Rect[] {
+  if (count <= 0) return [];
+  if (count === 1) return [area];
+  const minHeight = options.minRowHeight ?? 0;
+  const height = area.h;
+  if (height <= 0) return Array.from({ length: count }, () => rect(area.x, area.y, area.w, 0));
+  const visible = minHeight > 0 ? count : count <= height ? count : Math.min(count, height);
+  const heights = new Array<number>(visible).fill(0);
+  if (visible === 1) {
+    heights[0] = height;
+  } else if (visible === 2) {
+    heights[0] = Math.ceil(height / 2);
+    heights[1] = height - heights[0];
+  } else {
+    const rest = visible - 1;
+    if (rest <= 40) {
+      const series = 2 ** rest - 1;
+      const total = series * 2;
+      let cumulative = series;
+      const firstEnd = floor((height * cumulative + floor(total / 2)) / total);
+      heights[0] = firstEnd;
+      let previousEnd = firstEnd;
+      for (let index = 0; index < rest; index++) {
+        const weight = 2 ** (rest - 1 - index);
+        cumulative += weight;
+        const end = floor((height * cumulative + floor(total / 2)) / total);
+        heights[1 + index] = end - previousEnd;
+        previousEnd = end;
+      }
+    } else {
+      heights.fill(1);
+      heights[0] += height - visible;
+    }
+  }
+  for (let index = 0; index < visible; index++) {
+    while (heights[index] <= 0) {
+      let donor = -1;
+      for (let earlier = 0; earlier < index; earlier++) {
+        if (heights[earlier] > 1) {
+          donor = earlier;
+          break;
+        }
+      }
+      if (donor === -1) break;
+      heights[donor] -= 1;
+      heights[index] += 1;
+    }
+  }
+  if (minHeight > 0) {
+    for (let index = 0; index < visible; index++) {
+      if (heights[index] < minHeight) heights[index] = minHeight;
+    }
+  }
+  const rects: Rect[] = [];
+  let y = area.y;
+  for (const h of heights) {
+    rects.push(rect(area.x, y, area.w, h));
+    y += h;
+  }
+  return rects;
+}
+
 export function normalizeLayoutName(raw: string): string {
   const name = raw.trim().toLowerCase().replace(/_/g, "-");
   if (name === "dwindle" || name === "fibonacci-dwindle") return "fibonacci-diagonal";
   if (name === "main-bottom" || name === "bottom-master") return "buttom";
   if (name === "column" || name === "columns-only" || name === "col") return "columns";
-  if (name === "stack-horizontal") return "stack-hori";
+  if (name === "horizontal" || name === "stack-hori" || name === "stack-horizontal") return "rows";
   if (name === "stack-vertical") return "stack-vert";
   return name;
 }
@@ -274,20 +317,18 @@ export function layoutPaneRects(
 ): Rect[] {
   const name = normalizeLayoutName(layout);
   switch (name) {
-    case "horizontal":
-      return horizontalPaneRects(area, count);
+    case "rows":
+      return rowsPaneRects(area, count, options);
     case "fibonacci":
       return fibonacciPaneRects(area, count);
     case "fibonacci-diagonal":
       return fibonacciDiagonalPaneRects(area, count);
     case "grid":
       return gridPaneRects(area, count);
-    case "stack-hori":
-      return stackPaneRects(area, count, true, false);
     case "stack-vert":
-      return stackPaneRects(area, count, false, false);
+      return stackPaneRects(area, count, false);
     case "buttom":
-      return stackPaneRects(area, count, false, true);
+      return stackPaneRects(area, count, true);
     case "hacker":
       return hackerPaneRects(area, count);
     case "columns":
@@ -295,7 +336,7 @@ export function layoutPaneRects(
     case "tabby":
       return [area];
     default:
-      return stackPaneRects(area, count, false, true);
+      return stackPaneRects(area, count, true);
   }
 }
 

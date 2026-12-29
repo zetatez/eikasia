@@ -2697,15 +2697,12 @@ impl SearchCache {
     }
 }
 
-/// Horizontal layout keeps the first pane plus this many following panes visible.
-const HORIZONTAL_TAIL_PANES: usize = 4;
+/// Rows layout keeps the first pane plus this many following panes visible.
+const ROWS_TAIL_PANES: usize = 4;
 
 /// How open sessions are arranged in the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaneLayout {
-    /// One column of panes; the first pane gets most of the height and the
-    /// following panes compact when the terminal is short.
-    Horizontal,
     /// A session tab bar with only the active session below it.
     Tabby,
     /// A spiral tiling that gives the active pane the most space.
@@ -2716,8 +2713,11 @@ enum PaneLayout {
     /// void's `layout_grid`: a centered grid with ceil(sqrt(n)) columns and
     /// the last row's panes centred under it.
     Grid,
-    /// A master pane on top and the remaining panes stacked as rows below it.
-    StackHori,
+    /// Rows stacked vertically: one pane fills the height, two split it
+    /// evenly, and three or more give the first row half the height while the
+    /// rest shrink geometrically. Legacy names `horizontal`, `stack-hori` and
+    /// `stack-horizontal` parse here.
+    Rows,
     /// A master pane on top and the remaining panes side by side below it.
     StackVert,
     /// A master pane across the bottom and the remaining panes side by side
@@ -2735,12 +2735,11 @@ enum PaneLayout {
 impl PaneLayout {
     fn label(self) -> &'static str {
         match self {
-            Self::Horizontal => "horizontal",
             Self::Tabby => "tabby",
             Self::Fibonacci => "fibonacci",
             Self::FibonacciDiagonal => "fibonacci-diagonal",
             Self::Grid => "grid",
-            Self::StackHori => "stack-hori",
+            Self::Rows => "rows",
             Self::StackVert => "stack-vert",
             Self::Buttom => "buttom",
             Self::Hacker => "hacker",
@@ -2752,12 +2751,11 @@ impl PaneLayout {
     /// the void-style names work unchanged.
     fn from_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-            "horizontal" => Some(Self::Horizontal),
             "tabby" => Some(Self::Tabby),
             "fibonacci" => Some(Self::Fibonacci),
             "fibonacci-diagonal" | "fibonacci-dwindle" | "dwindle" => Some(Self::FibonacciDiagonal),
             "grid" => Some(Self::Grid),
-            "stack-hori" | "stack-horizontal" => Some(Self::StackHori),
+            "rows" | "horizontal" | "stack-hori" | "stack-horizontal" => Some(Self::Rows),
             "stack-vert" | "stack-vertical" => Some(Self::StackVert),
             "buttom" | "main-bottom" | "bottom-master" => Some(Self::Buttom),
             "hacker" => Some(Self::Hacker),
@@ -2775,23 +2773,21 @@ impl PaneLayout {
             Self::Fibonacci,
             Self::FibonacciDiagonal,
             Self::Grid,
-            Self::StackHori,
+            Self::Rows,
             Self::StackVert,
             Self::Hacker,
             Self::Tabby,
-            Self::Horizontal,
             Self::Columns,
         ]
     }
 
     fn workspace_layout(self) -> WorkspaceLayout {
         match self {
-            Self::Horizontal => WorkspaceLayout::Horizontal,
             Self::Tabby => WorkspaceLayout::Tabby,
             Self::Fibonacci => WorkspaceLayout::Fibonacci,
             Self::FibonacciDiagonal => WorkspaceLayout::FibonacciDiagonal,
             Self::Grid => WorkspaceLayout::Grid,
-            Self::StackHori => WorkspaceLayout::StackHori,
+            Self::Rows => WorkspaceLayout::Rows,
             Self::StackVert => WorkspaceLayout::StackVert,
             Self::Buttom => WorkspaceLayout::Buttom,
             Self::Hacker => WorkspaceLayout::Hacker,
@@ -2801,12 +2797,11 @@ impl PaneLayout {
 
     fn from_workspace_layout(layout: WorkspaceLayout) -> Self {
         match layout {
-            WorkspaceLayout::Horizontal => Self::Horizontal,
             WorkspaceLayout::Tabby => Self::Tabby,
             WorkspaceLayout::Fibonacci => Self::Fibonacci,
             WorkspaceLayout::FibonacciDiagonal => Self::FibonacciDiagonal,
             WorkspaceLayout::Grid => Self::Grid,
-            WorkspaceLayout::StackHori => Self::StackHori,
+            WorkspaceLayout::Rows => Self::Rows,
             WorkspaceLayout::StackVert => Self::StackVert,
             WorkspaceLayout::Buttom => Self::Buttom,
             WorkspaceLayout::Hacker => Self::Hacker,
@@ -5076,7 +5071,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
         entries: &[
             HelpEntry {
                 key: "Space v / Space t / Space r",
-                description: "horizontal / tabby / fibonacci layout",
+                description: "rows / tabby / fibonacci layout",
             },
             HelpEntry {
                 key: "Space d",
@@ -5454,15 +5449,65 @@ fn columns_capacity(area: Rect) -> usize {
     usize::from((area.width / COLUMNS_MIN_WIDTH).max(1))
 }
 
+/// The transpose of [`columns_pane_rects`]: one full-width row per pane,
+/// stacked from the top. Two panes split the height evenly; three or more give
+/// the first row half the height and shrink the tail geometrically, same
+/// rounding as the columns layout.
+fn rows_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut remaining = area.height;
+    let mut heights: Vec<u16> = (0..count)
+        .map(|index| {
+            let tail = count - index - 1;
+            let height = if tail == 0 {
+                remaining
+            } else if index == 0 {
+                // Two panes split evenly; three or more give the first pane
+                // half, rounded up for odd heights.
+                remaining.div_ceil(2)
+            } else {
+                let weight = 1u32 << tail.min(17);
+                let total = 2 * weight - 1;
+                ((u64::from(remaining) * u64::from(weight) + u64::from(total / 2))
+                    / u64::from(total)) as u16
+            };
+            remaining -= height;
+            height
+        })
+        .collect();
+    // Keep at least one row per pane so short terminals still show every
+    // title; borrow from earlier panes that can spare a row.
+    for index in 0..heights.len() {
+        while heights[index] == 0 {
+            let donor = (0..index).find(|earlier| heights[*earlier] > 1);
+            let Some(donor) = donor else {
+                break;
+            };
+            heights[donor] -= 1;
+            heights[index] += 1;
+        }
+    }
+    let mut y = area.y;
+    heights
+        .into_iter()
+        .map(|height| {
+            let rect = Rect::new(area.x, y, area.width, height);
+            y = y.saturating_add(height);
+            rect
+        })
+        .collect()
+}
+
 fn layout_pane_rects(layout: PaneLayout, area: Rect, count: usize) -> Vec<Rect> {
     match layout {
-        PaneLayout::Horizontal => horizontal_pane_rects(area, count),
+        PaneLayout::Rows => rows_pane_rects(area, count),
         PaneLayout::Fibonacci => fibonacci_pane_rects(area, count),
         PaneLayout::FibonacciDiagonal => fibonacci_diagonal_pane_rects(area, count),
         PaneLayout::Grid => grid_pane_rects(area, count),
-        PaneLayout::StackHori => stack_pane_rects(area, count, true, false),
-        PaneLayout::StackVert => stack_pane_rects(area, count, false, false),
-        PaneLayout::Buttom => stack_pane_rects(area, count, false, true),
+        PaneLayout::StackVert => stack_pane_rects(area, count, false),
+        PaneLayout::Buttom => stack_pane_rects(area, count, true),
         PaneLayout::Hacker => hacker_pane_rects(area, count),
         PaneLayout::Columns => columns_pane_rects(area, count),
         PaneLayout::Tabby => vec![area],
@@ -5480,35 +5525,6 @@ fn pane_draw_order(layout: PaneLayout, mut indices: Vec<usize>, focused: usize) 
         }
     }
     indices
-}
-
-/// One column, with the first pane taking over half the height.
-fn horizontal_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
-    match count {
-        0 => Vec::new(),
-        1 => vec![area],
-        _ => {
-            let rest = count - 1;
-            let height = area.height as usize;
-            // Keep the first pane at its normal 55% share regardless of how
-            // many panes are open. The panes below split the remainder and
-            // compact to title-only rows when space is short.
-            let first = if height >= count * 2 {
-                (height * 55 / 100).max(1).min(height.saturating_sub(rest))
-            } else if height >= count {
-                // Too short for a 55% first pane; distribute evenly and give
-                // the remainder to the first pane.
-                height / count + height % count
-            } else {
-                // More panes than rows: show the first pane and whatever fits.
-                height
-            };
-            let mut constraints = Vec::with_capacity(count);
-            constraints.push(Constraint::Length(first as u16));
-            constraints.extend((0..rest).map(|_| Constraint::Fill(1)));
-            Layout::vertical(constraints).split(area).to_vec()
-        }
-    }
 }
 
 /// Spiral tiling: each pane takes a slice of the remaining rectangle. Cuts
@@ -5614,12 +5630,10 @@ fn grid_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
 /// Share of the body the master pane takes above the stack.
 const STACK_MASTER_PERCENT: u16 = 50;
 
-/// void's `layout_stack_hori` / `layout_stack_vert`: one master pane across
-/// one edge, then the remaining panes split the space on the other side.
-/// `rows` stacks them vertically with a full-width row each; otherwise they
-/// sit side by side in columns. `master_bottom` moves the master pane below
-/// the row, keeping it first in the pane order.
-fn stack_pane_rects(area: Rect, count: usize, rows: bool, master_bottom: bool) -> Vec<Rect> {
+/// void's `layout_stack_vert` / `buttom`: one master pane across one edge,
+/// then the remaining panes sit side by side in columns. `master_bottom`
+/// moves the master pane below the row, keeping it first in the pane order.
+fn stack_pane_rects(area: Rect, count: usize, master_bottom: bool) -> Vec<Rect> {
     if count == 0 {
         return Vec::new();
     }
@@ -5643,19 +5657,14 @@ fn stack_pane_rects(area: Rect, count: usize, rows: bool, master_bottom: bool) -
     let mut rects = Vec::with_capacity(count);
     rects.push(Rect::new(area.x, master_y, area.width, master_height));
     // Hand the rounding remainder to the last pane, like void's running
-    // `(size - used) / remaining` split. Rows split the stack height, columns
-    // split the body width.
-    let total = if rows { stack_height } else { area.width };
-    let mut position = if rows { stack_top } else { area.x };
+    // `(size - used) / remaining` split. The slaves share the body width.
+    let total = area.width;
+    let mut position = area.x;
     let mut left = total;
     for index in 0..slaves {
         let remaining = (slaves - index) as u16;
         let size = left / remaining;
-        if rows {
-            rects.push(Rect::new(area.x, position, area.width, size));
-        } else {
-            rects.push(Rect::new(position, stack_top, size, stack_height));
-        }
+        rects.push(Rect::new(position, stack_top, size, stack_height));
         position = position.saturating_add(size);
         left = left.saturating_sub(size);
     }
