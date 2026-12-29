@@ -63,15 +63,25 @@ struct LedgerFingerprint {
 /// and the ledger built from it. The next turn appends only events written
 /// after `last_seq` through `extend_ledger` instead of reading and replaying
 /// the whole log again.
+///
+/// Both halves are stored behind `Arc` so a cache hit hands the caller shared
+/// references instead of deep-cloning the event log and every ledger entry.
+/// The caller copies only when it must mutate (appending new events uses
+/// [`Arc::make_mut`], which is a fresh allocation only when another handle is
+/// alive; when the entry is replaced its old `Arc` is dropped).
+const TURN_LEDGER_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const TURN_LEDGER_CACHE_MAX_ENTRIES: usize = 64;
+
 pub(super) struct TurnLedgerCache {
     session_id: String,
     boot_id: String,
     config_rev: usize,
     rewind_round: Option<i64>,
     static_context: StaticContext,
-    events: Vec<Event>,
+    events: Arc<Vec<Event>>,
     last_seq: u64,
-    ledger: Ledger,
+    ledger: Arc<Ledger>,
+    bytes: usize,
 }
 
 // How many times a turn ledger had to read the whole event log. Now a
@@ -625,11 +635,11 @@ impl Daemon {
         session_id: &str,
         tools: &[ToolDefinition],
         static_context: &StaticContext,
-    ) -> Result<(Vec<Event>, u64, Ledger)> {
+    ) -> Result<(Arc<Vec<Event>>, u64, Arc<Ledger>)> {
         let boot_id = self.store.boot_id().to_string();
         let config_rev = self.config_rev.load(Ordering::Relaxed);
         let rewind_round = self.store.last_rewind_round(session_id).unwrap_or(None);
-        let cached = {
+        let cached: Option<(Arc<Vec<Event>>, u64, Arc<Ledger>)> = {
             let cache = self
                 .turn_ledger_cache
                 .lock()
@@ -645,22 +655,30 @@ impl Daemon {
                 })
                 .map(|entry| (entry.events.clone(), entry.last_seq, entry.ledger.clone()))
         };
-        if let Some((mut events, mut last_seq, mut ledger)) = cached {
+        if let Some((events, mut last_seq, ledger)) = cached {
+            // Extend a shared copy: `Arc::make_mut` only copies when the cache
+            // itself still holds the value, and the cache is replaced below.
+            let mut next_events = Arc::clone(&events);
+            let mut next_ledger = Arc::clone(&ledger);
             let new_events = self.store.events_after_async(session_id, last_seq).await?;
+            let mut appended = false;
             if let Some(last) = new_events.last() {
                 last_seq = last.seq;
             }
-            let before = events.len();
-            events.extend(new_events);
+            let before = next_events.len();
+            if !new_events.is_empty() {
+                Arc::make_mut(&mut next_events).extend(new_events);
+                appended = true;
+            }
             let extended = self
                 .extend_ledger(
                     session_id,
                     tools,
-                    &events,
-                    &events[before..],
+                    &next_events,
+                    &next_events[before..],
                     static_context,
                     "",
-                    &mut ledger,
+                    &mut next_ledger,
                 )
                 .await?;
             if extended {
@@ -670,11 +688,17 @@ impl Daemon {
                     config_rev,
                     rewind_round,
                     static_context,
-                    &events,
+                    next_events.clone(),
                     last_seq,
-                    &ledger,
+                    next_ledger.clone(),
                 );
-                return Ok((events, last_seq, ledger));
+                return Ok((next_events, last_seq, next_ledger));
+            }
+            if appended {
+                // The ledger could not be extended incrementally; drop the
+                // shared handles so the caller falls through to a full build.
+                drop(next_events);
+                drop(next_ledger);
             }
         }
         self.turn_ledger_full_reads.fetch_add(1, Ordering::Relaxed);
@@ -683,15 +707,17 @@ impl Daemon {
         let ledger = self
             .build_ledger_from_events(session_id, tools, &events, static_context)
             .await?;
+        let events = Arc::new(events);
+        let ledger = Arc::new(ledger);
         self.cache_turn_ledger(
             session_id,
             &boot_id,
             config_rev,
             rewind_round,
             static_context,
-            &events,
+            Arc::clone(&events),
             last_seq,
-            &ledger,
+            Arc::clone(&ledger),
         );
         Ok((events, last_seq, ledger))
     }
@@ -704,28 +730,38 @@ impl Daemon {
         config_rev: usize,
         rewind_round: Option<i64>,
         static_context: &StaticContext,
-        events: &[Event],
+        events: Arc<Vec<Event>>,
         last_seq: u64,
-        ledger: &Ledger,
+        ledger: Arc<Ledger>,
     ) {
         let mut cache = self
             .turn_ledger_cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.retain(|entry| entry.session_id != session_id);
-        if cache.len() >= 64 {
-            cache.clear();
-        }
+        let bytes = events
+            .iter()
+            .map(|event| {
+                event.kind.as_str().len()
+                    + serde_json::to_vec(&event.payload)
+                        .map(|bytes| bytes.len())
+                        .unwrap_or(0)
+                    + 64
+            })
+            .sum::<usize>()
+            + events.len() * std::mem::size_of::<Event>();
         cache.push(TurnLedgerCache {
             session_id: session_id.to_string(),
             boot_id: boot_id.to_string(),
             config_rev,
             rewind_round,
             static_context: static_context.clone(),
-            events: events.to_vec(),
+            events,
             last_seq,
-            ledger: ledger.clone(),
+            ledger,
+            bytes,
         });
+        trim_turn_ledger_cache(&mut cache);
     }
 
     /// Same as [`build_ledger_from_events`](Self::build_ledger_from_events), but
@@ -833,7 +869,7 @@ impl Daemon {
         new_events: &[Event],
         static_context: &StaticContext,
         system: &str,
-        ledger: &mut Ledger,
+        ledger: &mut Arc<Ledger>,
     ) -> Result<bool> {
         let session = self.require_session(session_id)?;
         let config = self.config.load_full();
@@ -900,7 +936,7 @@ impl Daemon {
             tools,
             &session_rules,
         );
-        let extended = ledger.try_extend(
+        let extended = Arc::make_mut(ledger).try_extend(
             new_events,
             all_events,
             &images,
@@ -913,7 +949,7 @@ impl Daemon {
             budget,
         );
         if extended && config.context.auto_compact {
-            ledger.set_context_pressure(
+            Arc::make_mut(ledger).set_context_pressure(
                 pressure_threshold(&config),
                 context_tokens.is_some_and(|tokens| tokens > 0),
             );
@@ -926,14 +962,16 @@ impl Daemon {
     pub(super) async fn refresh_turn_events(
         &self,
         session_id: &str,
-        events: &mut Vec<Event>,
+        events: &mut Arc<Vec<Event>>,
         last_seq: &mut u64,
     ) -> Result<()> {
         let new_events = self.store.events_after_async(session_id, *last_seq).await?;
         if let Some(last) = new_events.last() {
             *last_seq = last.seq;
         }
-        events.extend(new_events);
+        if !new_events.is_empty() {
+            Arc::make_mut(events).extend(new_events);
+        }
         Ok(())
     }
 
@@ -1644,14 +1682,14 @@ impl Daemon {
         self: &Arc<Self>,
         session_id: &str,
         turn_id: &str,
-        ledger: Ledger,
+        ledger: Arc<Ledger>,
         force: bool,
         wait: bool,
         tools: &[ToolDefinition],
-        events: &mut Vec<Event>,
+        events: &mut Arc<Vec<Event>>,
         last_seq: &mut u64,
         static_context: &StaticContext,
-    ) -> (Ledger, bool) {
+    ) -> (Arc<Ledger>, bool) {
         let config = self.config.load();
         let info = ledger.info();
         let threshold = config.context.auto_compact_threshold;
@@ -1747,6 +1785,7 @@ impl Daemon {
                     .await
                 {
                     Ok(rebuilt) if rebuilt.info().total_tokens < ledger.info().total_tokens => {
+                        let rebuilt = Arc::new(rebuilt);
                         self.emit_context(session_id, &rebuilt);
                         return (rebuilt, true);
                     }
@@ -1767,6 +1806,7 @@ impl Daemon {
             .await
         {
             Ok(ledger) => {
+                let ledger = Arc::new(ledger);
                 self.emit_context(session_id, &ledger);
                 (ledger, true)
             }
@@ -1827,6 +1867,22 @@ impl Daemon {
         self.emit_context(&params.session_id, &ledger);
         self.emit_value("session.reset", json!({ "session_id": params.session_id }));
         Ok(ledger.info())
+    }
+}
+
+/// Evict the oldest turn-ledger entries until the cache fits the byte and
+/// entry budgets. Newest-first retention is the intent: the entry just
+/// inserted is the one the next turn will hit.
+fn trim_turn_ledger_cache(cache: &mut Vec<TurnLedgerCache>) {
+    while cache.len() > TURN_LEDGER_CACHE_MAX_ENTRIES {
+        cache.remove(0);
+    }
+    let mut total: usize = cache.iter().map(|entry| entry.bytes).sum();
+    while total > TURN_LEDGER_CACHE_MAX_BYTES && cache.len() > 1 {
+        total = total.saturating_sub(cache.remove(0).bytes);
+    }
+    if total > TURN_LEDGER_CACHE_MAX_BYTES {
+        cache.clear();
     }
 }
 
@@ -1926,5 +1982,223 @@ mod tests {
         );
         // Past the fallback age the entry is rebuilt even without a change.
         assert!(cached_ledger_info(&cache, "s", &fingerprint(1), Duration::ZERO).is_none());
+    }
+
+    fn empty_ledger(events: &[Event]) -> Arc<Ledger> {
+        Arc::new(Ledger::assemble(
+            String::new(),
+            Vec::new(),
+            None,
+            events,
+            32_000,
+        ))
+    }
+
+    #[tokio::test]
+    async fn ledger_cache_entries_share_their_arcs_and_evict_oldest_first() {
+        let daemon = test_daemon(Config::default()).await.expect("test daemon");
+        let event = Event::new(
+            "s",
+            1,
+            EventKind::UserMessage,
+            serde_json::json!({"text": "x"}),
+        );
+        let events = Arc::new(vec![event]);
+        let ledger = empty_ledger(&events);
+        let static_context = StaticContext::empty(&daemon.config.load());
+        let total = TURN_LEDGER_CACHE_MAX_ENTRIES + 2;
+        for index in 0..total {
+            daemon.cache_turn_ledger(
+                &format!("s{index}"),
+                "boot",
+                0,
+                None,
+                &static_context,
+                Arc::clone(&events),
+                1,
+                Arc::clone(&ledger),
+            );
+        }
+        let cache = daemon
+            .turn_ledger_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(cache.len(), TURN_LEDGER_CACHE_MAX_ENTRIES);
+        assert_eq!(
+            cache[0].session_id,
+            format!("s{}", total - TURN_LEDGER_CACHE_MAX_ENTRIES),
+            "oldest entries evicted first"
+        );
+        assert_eq!(cache.last().unwrap().session_id, format!("s{}", total - 1));
+        assert!(Arc::ptr_eq(&cache[0].events, &events));
+        assert!(Arc::ptr_eq(&cache[0].ledger, &ledger));
+        let _ = std::fs::remove_dir_all(&daemon.data_dir);
+    }
+
+    #[tokio::test]
+    async fn replacing_a_session_entry_drops_the_previous_arc() {
+        let daemon = test_daemon(Config::default()).await.expect("test daemon");
+        let events = Arc::new(vec![Event::new(
+            "s",
+            1,
+            EventKind::UserMessage,
+            serde_json::json!({"text": "x"}),
+        )]);
+        let ledger = empty_ledger(&events);
+        let static_context = StaticContext::empty(&daemon.config.load());
+        daemon.cache_turn_ledger(
+            "s",
+            "boot",
+            0,
+            None,
+            &static_context,
+            Arc::clone(&events),
+            1,
+            Arc::clone(&ledger),
+        );
+        // Replacing the same session must drop the old entry so the old `Arc`
+        // is released rather than kept alive by the cache.
+        daemon.cache_turn_ledger(
+            "s",
+            "boot",
+            0,
+            None,
+            &static_context,
+            Arc::clone(&events),
+            2,
+            Arc::clone(&ledger),
+        );
+        let cache = daemon
+            .turn_ledger_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[0].last_seq, 2, "the newer entry replaces the old one");
+        drop(cache);
+        assert_eq!(
+            Arc::strong_count(&events),
+            2,
+            "events are held only by the caller and the current entry"
+        );
+        let _ = std::fs::remove_dir_all(&daemon.data_dir);
+    }
+
+    #[test]
+    fn byte_budget_evicts_the_oldest_entries_first() {
+        let ledger = empty_ledger(&[]);
+        // Each event estimates to ~80 bytes; 64 MB / 3 needs roughly 280k
+        // events per entry, too slow to build directly. Exercise the eviction
+        // policy on the cache with entries whose `bytes` are set explicitly:
+        // three entries of a third of the budget each, so the third insert
+        // pushes total over the budget and evicts only the oldest.
+        let per_entry = TURN_LEDGER_CACHE_MAX_BYTES / 3 + 1;
+        let static_context = StaticContext::empty(&Config::default());
+        let seed = |session: &str, bytes: usize| TurnLedgerCache {
+            session_id: session.to_string(),
+            boot_id: "boot".into(),
+            config_rev: 0,
+            rewind_round: None,
+            static_context: static_context.clone(),
+            events: Arc::new(Vec::new()),
+            last_seq: 0,
+            ledger: Arc::clone(&ledger),
+            bytes,
+        };
+        let mut cache = vec![
+            seed("s0", per_entry),
+            seed("s1", per_entry),
+            seed("s2", per_entry),
+        ];
+        trim_turn_ledger_cache(&mut cache);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache[0].session_id, "s1");
+        assert_eq!(cache[1].session_id, "s2");
+        // A single entry larger than the budget cannot fit at all.
+        let mut huge = vec![
+            seed("keep", 1),
+            seed("huge", TURN_LEDGER_CACHE_MAX_BYTES + 1),
+        ];
+        trim_turn_ledger_cache(&mut huge);
+        assert!(huge.is_empty(), "an oversized newest entry leaves no cache");
+        // The entry count cap is enforced before the byte cap.
+        let mut many: Vec<TurnLedgerCache> = (0..TURN_LEDGER_CACHE_MAX_ENTRIES + 5)
+            .map(|index| seed(&format!("m{index}"), 1))
+            .collect();
+        trim_turn_ledger_cache(&mut many);
+        assert_eq!(many.len(), TURN_LEDGER_CACHE_MAX_ENTRIES);
+        assert_eq!(many[0].session_id, "m5");
+    }
+
+    #[tokio::test]
+    async fn load_turn_ledger_hit_shares_the_cached_arcs() {
+        let daemon = test_daemon(Config::default()).await.expect("test daemon");
+        let session = eikasia_core::Session::new("s-share", "share", "/tmp");
+        daemon.store.create_session(&session).unwrap();
+        daemon
+            .store
+            .append_event(
+                "s-share",
+                EventKind::UserMessage,
+                serde_json::json!({"text": "first"}),
+            )
+            .unwrap();
+        let static_context = StaticContext::empty(&daemon.config.load());
+        let (events1, last_seq1, _ledger1) = daemon
+            .load_turn_ledger("s-share", &[], &static_context)
+            .await
+            .unwrap();
+        assert_eq!(events1.len(), 1);
+        assert_eq!(last_seq1, 1);
+        let cached_events = {
+            let cache = daemon
+                .turn_ledger_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Arc::clone(&cache[0].events)
+        };
+        assert!(
+            Arc::ptr_eq(&events1, &cached_events),
+            "first load caches the exact Arc it returns"
+        );
+        // A second load with no new events still answers from the cache and
+        // hands back a shared handle rather than a fresh allocation.
+        let (events2, last_seq2, _ledger2) = daemon
+            .load_turn_ledger("s-share", &[], &static_context)
+            .await
+            .unwrap();
+        assert_eq!(last_seq2, 1);
+        assert_eq!(
+            serde_json::to_value(events2.as_slice()).unwrap(),
+            serde_json::to_value(events1.as_slice()).unwrap()
+        );
+        let cached_same = {
+            let cache = daemon
+                .turn_ledger_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            Arc::ptr_eq(&cache[0].events, &events2)
+        };
+        assert!(
+            cached_same,
+            "a cache hit must hand back the cached Arc, not a fresh Vec"
+        );
+        // Appending a new event keeps the old ones and extends the snapshot.
+        daemon
+            .store
+            .append_event(
+                "s-share",
+                EventKind::UserMessage,
+                serde_json::json!({"text": "second"}),
+            )
+            .unwrap();
+        let (events3, last_seq3, _ledger3) = daemon
+            .load_turn_ledger("s-share", &[], &static_context)
+            .await
+            .unwrap();
+        assert_eq!(events3.len(), 2);
+        assert_eq!(last_seq3, 2);
+        assert_eq!(events3[0].payload["text"], "first");
+        assert_eq!(events3[1].payload["text"], "second");
+        let _ = std::fs::remove_dir_all(&daemon.data_dir);
     }
 }

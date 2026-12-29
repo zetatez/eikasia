@@ -1675,9 +1675,10 @@ impl Daemon {
                     )
                     .await?;
                 if !extended {
-                    ledger = self
-                        .build_ledger_from_events(session_id, &tools, &events, &static_context)
-                        .await?;
+                    ledger = Arc::new(
+                        self.build_ledger_from_events(session_id, &tools, &events, &static_context)
+                            .await?,
+                    );
                 }
                 let auto_compact = self.config.load().context.auto_compact
                     && session.origin != SessionOrigin::Agent;
@@ -1972,14 +1973,15 @@ impl Daemon {
                         context_recoveries += 1;
                         self.refresh_turn_events(session_id, &mut events, &mut last_seq)
                             .await?;
-                        let ledger = self
-                            .build_ledger_from_events(
+                        let ledger = Arc::new(
+                            self.build_ledger_from_events(
                                 session_id,
                                 allowed_tools,
                                 &events,
                                 &static_context,
                             )
-                            .await?;
+                            .await?,
+                        );
                         // Recovery is deliberately aggressive: keep only the
                         // newest turn so the request can be retried.
                         let (ledger, compacted) = self
