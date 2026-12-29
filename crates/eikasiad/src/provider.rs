@@ -1371,15 +1371,16 @@ fn anthropic_body(
         if let Some(messages) = body["messages"].as_array_mut() {
             // End the cached prefix at the last persistent history block. The
             // movable tail (tasks/goal/directives/environment and notices)
-            // follows it and is re-rendered each round, so a breakpoint on the
-            // very last block would be discarded as soon as the next tool
-            // result is appended.
+            // follows it and is re-rendered each round; marking that tail
+            // would make the provider cache a prefix that changes on the next
+            // round (or when a write invalidates the environment summary).
             if let Some(index) = last_persistent_block {
-                if index + 1 != wire_blocks {
-                    mark_anthropic_block(messages, index);
-                }
+                mark_anthropic_block(messages, index);
+            } else {
+                // A request with no persistent history blocks (only transient
+                // context) still needs a breakpoint on the last block if any.
+                mark_anthropic_block(messages, wire_blocks - 1);
             }
-            mark_anthropic_block(messages, wire_blocks - 1);
         }
     }
     if route.kind.deepseek_messages() {
@@ -3484,7 +3485,7 @@ mod tests {
         );
         assert_eq!(
             body["messages"][2]["content"][1]["cache_control"]["type"], "ephemeral",
-            "the newest block is the next request's cache breakpoint"
+            "the persistent history end is the next request's cache breakpoint"
         );
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][1]["role"], "assistant");
@@ -3547,8 +3548,9 @@ mod tests {
         )
         .unwrap();
         // The tool result and the transient task list merge into one user
-        // message. The cached prefix must end at the tool result, before the
-        // tail that moves on the next round.
+        // message. The cached prefix must end at the tool result; the tail
+        // moves (and the environment summary is rebuilt after writes), so it
+        // must not be a cache breakpoint even though it is the newest block.
         let blocks = body["messages"][2]["content"].as_array().unwrap();
         assert_eq!(blocks[0]["type"], "tool_result");
         assert_eq!(
@@ -3556,10 +3558,73 @@ mod tests {
             "history end keeps the cached prefix across tool rounds"
         );
         assert_eq!(blocks[1]["type"], "text");
-        assert_eq!(
-            blocks[1]["cache_control"]["type"], "ephemeral",
-            "the newest block stays a breakpoint for the next request"
+        assert!(
+            blocks[1].get("cache_control").is_none(),
+            "the transient tail is outside the cached prefix"
         );
+    }
+
+    #[test]
+    fn dynamic_environment_stays_at_the_transient_tail_without_a_breakpoint() {
+        let mut environment = ChatMessage::user("<environment>\nbranch: main\n</environment>");
+        environment.transient = true;
+        let messages = vec![
+            ChatMessage::system("be brief"),
+            ChatMessage::user("do it"),
+            ChatMessage::assistant("done"),
+            environment,
+        ];
+        let route = test_route(ProviderKind::Anthropic, "claude-sonnet");
+        let body = anthropic_body(
+            &messages,
+            &route,
+            "claude-sonnet",
+            &[tool_definition()],
+            4096,
+        )
+        .unwrap();
+        // Environment is not folded into the system prefix.
+        let system = body["system"].to_string();
+        assert!(!system.contains("<environment>"), "{system}");
+        let wire = body["messages"].as_array().unwrap();
+        let last = wire.last().unwrap();
+        assert_eq!(last["role"], "user");
+        let block = &last["content"][0];
+        assert!(block["text"].as_str().unwrap().contains("<environment>"));
+        assert!(
+            block.get("cache_control").is_none(),
+            "the dynamic environment must not be a cache breakpoint"
+        );
+        // The persistent history end still carries the breakpoint.
+        let history_last = wire[1]["content"].as_array().unwrap().last().unwrap();
+        assert_eq!(history_last["cache_control"]["type"], "ephemeral");
+
+        // Rebuilding the environment after a write changes only the transient
+        // tail: system, tools and the persistent history bytes stay identical.
+        let mut changed_env = ChatMessage::user("<environment>\nbranch: feature\n</environment>");
+        changed_env.transient = true;
+        let rebuilt = vec![
+            ChatMessage::system("be brief"),
+            ChatMessage::user("do it"),
+            ChatMessage::assistant("done"),
+            changed_env,
+        ];
+        let body2 = anthropic_body(
+            &rebuilt,
+            &route,
+            "claude-sonnet",
+            &[tool_definition()],
+            4096,
+        )
+        .unwrap();
+        assert_eq!(body["system"], body2["system"]);
+        assert_eq!(body["tools"], body2["tools"]);
+        let wire2 = body2["messages"].as_array().unwrap();
+        assert_eq!(
+            wire[1], wire2[1],
+            "persistent history prefix must not change when environment is rebuilt"
+        );
+        assert_ne!(wire.last().unwrap(), wire2.last().unwrap());
     }
 
     #[test]

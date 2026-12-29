@@ -14,7 +14,9 @@
 //! dropped, but it is capped at 25% of the budget with an explicit truncation
 //! marker.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Arc;
@@ -1537,11 +1539,100 @@ pub fn estimate_messages_tokens_with_images(
         .sum()
 }
 
+/// Last computed `(hash of tool list, schema tokens)`. Serializing every tool
+/// schema on each request round was pure repeated work: the list only changes
+/// when `tool_search` adds a schema, a sub-agent remaps one, or config reloads
+/// and rebuilds the definitions. Any change to the definition bytes changes
+/// the hash, so a stale value can never be served.
+#[cfg(not(test))]
+static TOOL_SCHEMA_CACHE: StdMutex<Option<(u64, usize)>> = StdMutex::new(None);
+// Cache misses; the tests read this to prove a repeat call does not
+// re-serialize.
+#[cfg(test)]
+thread_local! {
+    static TOOL_SCHEMA_CACHE: std::cell::RefCell<Option<(u64, usize)>> =
+        const { std::cell::RefCell::new(None) };
+    static TOOL_SCHEMA_MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn hash_json(value: &serde_json::Value, state: &mut impl Hasher) {
+    match value {
+        serde_json::Value::Null => 0u8.hash(state),
+        serde_json::Value::Bool(flag) => {
+            1u8.hash(state);
+            flag.hash(state);
+        }
+        serde_json::Value::Number(number) => {
+            2u8.hash(state);
+            number.to_string().hash(state);
+        }
+        serde_json::Value::String(text) => {
+            3u8.hash(state);
+            text.hash(state);
+        }
+        serde_json::Value::Array(items) => {
+            4u8.hash(state);
+            items.len().hash(state);
+            for item in items {
+                hash_json(item, state);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            5u8.hash(state);
+            map.len().hash(state);
+            for (key, item) in map {
+                key.hash(state);
+                hash_json(item, state);
+            }
+        }
+    }
+}
+
+fn tool_schema_hash(tools: &[ToolDefinition]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    tools.len().hash(&mut hasher);
+    for tool in tools {
+        tool.kind.hash(&mut hasher);
+        tool.function.name.hash(&mut hasher);
+        tool.function.description.hash(&mut hasher);
+        hash_json(&tool.function.parameters, &mut hasher);
+    }
+    hasher.finish()
+}
+
 /// Tool definitions are part of every request even though they are not chat
 /// messages. Serialize them so names, descriptions and parameter schemas are
-/// all accounted for.
+/// all accounted for, and reuse the last result while the list is unchanged.
 pub fn estimate_tool_schema_tokens(tools: &[ToolDefinition]) -> usize {
-    tools
+    if tools.is_empty() {
+        return 0;
+    }
+    let key = tool_schema_hash(tools);
+    #[cfg(test)]
+    {
+        if let Some(tokens) = TOOL_SCHEMA_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .as_ref()
+                .filter(|(cached_key, _)| *cached_key == key)
+                .map(|(_, tokens)| *tokens)
+        }) {
+            return tokens;
+        }
+    }
+    #[cfg(not(test))]
+    {
+        if let Some((cached_key, tokens)) = TOOL_SCHEMA_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            if *cached_key == key {
+                return *tokens;
+            }
+        }
+    }
+    let tokens: usize = tools
         .iter()
         .map(|tool| {
             let text = serde_json::to_string(tool).unwrap_or_else(|_| {
@@ -1552,7 +1643,19 @@ pub fn estimate_tool_schema_tokens(tools: &[ToolDefinition]) -> usize {
             });
             estimate_tokens(&text) + 4
         })
-        .sum()
+        .sum();
+    #[cfg(test)]
+    {
+        TOOL_SCHEMA_MISSES.with(|misses| misses.set(misses.get() + 1));
+        TOOL_SCHEMA_CACHE.with(|cache| *cache.borrow_mut() = Some((key, tokens)));
+    }
+    #[cfg(not(test))]
+    {
+        *TOOL_SCHEMA_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((key, tokens));
+    }
+    tokens
 }
 
 /// Total prompt estimate used for calibration: messages plus tool schemas.
@@ -2965,6 +3068,92 @@ mod tests {
         assert!(!messages[3].transient);
         assert!(messages[4].transient);
         assert!(messages[5].transient);
+    }
+
+    #[test]
+    fn tool_schema_tokens_are_cached_until_the_tool_list_changes() {
+        let tools = vec![
+            ToolDefinition::function("a", "first", json!({"type": "object"})),
+            ToolDefinition::function("b", "second", json!({"type": "object"})),
+        ];
+        let misses = || TOOL_SCHEMA_MISSES.with(|misses| misses.get());
+        let before = misses();
+        let first = estimate_tool_schema_tokens(&tools);
+        let misses_after_first = misses();
+        assert_eq!(misses_after_first, before + 1, "first call serializes");
+        let second = estimate_tool_schema_tokens(&tools);
+        assert_eq!(second, first);
+        assert_eq!(
+            misses(),
+            misses_after_first,
+            "unchanged tool list must reuse the cached result"
+        );
+
+        // Any change to the definition bytes is a different key.
+        let mut changed = tools.clone();
+        changed[0].function.description = "different".into();
+        let third = estimate_tool_schema_tokens(&changed);
+        assert_eq!(
+            misses(),
+            misses_after_first + 1,
+            "a changed schema recomputes"
+        );
+        assert_ne!(third, first);
+        assert_eq!(estimate_tool_schema_tokens(&changed), third);
+        assert_eq!(misses(), misses_after_first + 1);
+    }
+
+    #[test]
+    fn environment_stays_after_history_across_rebuilds_while_writes_change_it() {
+        let events = vec![user(1, "first")];
+        let old = Ledger::assemble_full(
+            "sys".into(),
+            Vec::new(),
+            Sections {
+                environment: Some("<environment>\nbranch: main\n</environment>".into()),
+                ..Sections::default()
+            },
+            &events,
+            10_000,
+            4_000,
+            IMAGE_TOKEN_ESTIMATE,
+            &HashMap::new(),
+            &[],
+            1.0,
+        );
+        let old_messages = old.messages();
+        let env_index = old_messages
+            .iter()
+            .position(|message| message.content.contains("<environment>"))
+            .expect("environment message");
+        assert_eq!(env_index, old_messages.len() - 1, "environment is the tail");
+        assert!(old_messages[env_index].transient);
+        assert_eq!(old_messages[1].content, "first");
+
+        // A workspace write invalidates the cached environment and rebuilds it
+        // with new content; the persistent prefix before it stays identical.
+        let events = vec![user(1, "first"), user(2, "second")];
+        let new = Ledger::assemble_full(
+            "sys".into(),
+            Vec::new(),
+            Sections {
+                environment: Some("<environment>\nbranch: feature\n</environment>".into()),
+                ..Sections::default()
+            },
+            &events,
+            10_000,
+            4_000,
+            IMAGE_TOKEN_ESTIMATE,
+            &HashMap::new(),
+            &[],
+            1.0,
+        );
+        let new_messages = new.messages();
+        let new_env = new_messages.len() - 1;
+        assert!(new_messages[new_env].content.contains("feature"));
+        assert!(new_messages[new_env].transient);
+        assert_eq!(new_messages[1].content, "first");
+        assert_eq!(new_messages[2].content, "second");
     }
 
     #[test]
