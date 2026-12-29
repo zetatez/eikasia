@@ -1,6 +1,6 @@
 # Maintainer: eikasia contributors
 pkgname=eikasia
-pkgver=$(cd "$startdir" && git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+pkgver=$(cd "${startdir:-$(dirname "${BASH_SOURCE[0]}")}" && git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' | grep . || sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 pkgrel=1
 pkgdesc='Coding agent with a multi-session TUI and editor plugin support'
 arch=('x86_64' 'aarch64')
@@ -9,6 +9,9 @@ license=('custom')
 # makepkg's -flto=auto breaks the bundled SQLite static link.
 options=('!lto' '!debug')
 depends=('gcc-libs' 'glibc')
+# Arch has no upper-bound syntax for makedepends and `rust` is a rolling
+# package; the toolchain version is pinned by rust-toolchain.toml instead of
+# a PKGBUILD constraint.
 makedepends=('cargo' 'rust')
 optdepends=(
   'git: worktree support'
@@ -18,6 +21,11 @@ sha256sums=()
 
 build() {
   cd "$startdir"
+  # `make package-arch` builds the release binaries before invoking makepkg;
+  # reuse them instead of compiling twice.
+  if [ -x "$startdir/target/release/eka" ] && [ -x "$startdir/target/release/eikasiad" ]; then
+    return 0
+  fi
   CARGO_TARGET_DIR="$startdir/target" cargo build --workspace --release --locked
 }
 

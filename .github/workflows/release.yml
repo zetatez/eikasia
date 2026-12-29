@@ -90,12 +90,25 @@ jobs:
         run: pacman -Syu --noconfirm git
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        run: pacman -S --noconfirm rust
-      - name: Build Arch package
+        # Two independent requirements matter here:
+        # - `rust-toolchain.toml` pins 1.97.1, while Arch's `rust` package
+        #   only carries the newest release, so install the pinned toolchain
+        #   through rustup into the builder user's home.
+        # - `base-devel` provides `gcc`, not the `gcc-libs` package named in
+        #   PKGBUILD's `depends=()`; makepkg aborts before building when that
+        #   runtime dependency is missing.
         run: |
           useradd -m builder
+          pacman -S --noconfirm rustup gcc-libs
+          su builder -c '
+            rustup set profile minimal
+            rustup toolchain install 1.97.1
+            rustup default 1.97.1
+          '
+      - name: Build Arch package
+        run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          su builder -c "cd '$GITHUB_WORKSPACE' && make package-arch"
+          su builder -c "cd '$GITHUB_WORKSPACE' && PATH=\"\$HOME/.cargo/bin:\$PATH\" make package-arch"
       - uses: actions/upload-artifact@v7
         with:
           name: arch-x86_64
@@ -124,7 +137,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && always()
     needs: [build, arch, windows]
     runs-on: ubuntu-latest
     steps:
@@ -132,9 +145,43 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Verify required assets
+        working-directory: dist
+        run: |
+          missing=0
+          for pattern in \
+            'eikasia-*-linux-x86_64.tar.gz' \
+            'eikasia-*-linux-arm64.tar.gz' \
+            'eikasia-*-linux-glibc231-x86_64.tar.gz' \
+            'eikasia-*-macos-x86_64.tar.gz' \
+            'eikasia-*-macos-arm64.tar.gz' \
+            'eikasia-*-x86_64-pc-windows-msvc.zip' \
+            'eikasia_*_amd64.deb' \
+            'eikasia_*_arm64.deb' \
+            'eikasia-*-x86_64.rpm' \
+            'eikasia-*.aarch64.rpm' \
+            'eikasia-*-x86_64.rb' \
+            'eikasia-*-arm64.rb'; do
+            if ! compgen -G "$pattern" >/dev/null; then
+              printf 'missing required release asset: %s\n' "$pattern" >&2
+              missing=1
+            fi
+          done
+          if ! compgen -G '*.pkg.tar.*' >/dev/null; then
+            printf 'missing required release asset: *.pkg.tar.* (Arch package)\n' >&2
+            missing=1
+          fi
+          exit $missing
       - name: Generate installer checksums
         working-directory: dist
-        run: sha256sum -- *.tar.gz *.zip *.deb *.rpm *.rb *.pkg.tar.* > SHA256SUMS
+        run: |
+          shopt -s nullglob
+          files=(*.tar.gz *.zip *.deb *.rpm *.rb *.pkg.tar.*)
+          if [ ${#files[@]} -eq 0 ]; then
+            printf 'no release assets found to checksum\n' >&2
+            exit 1
+          fi
+          sha256sum -- "${files[@]}" > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

@@ -21,7 +21,7 @@ Push-Location $root
 try {
     $cargoProfile = if ($Profile -eq 'debug') { 'dev' } else { 'release' }
 
-    & cargo build --profile $cargoProfile -p eikasiad -p eikasia-tui
+    & cargo build --profile $cargoProfile --locked -p eikasiad -p eikasia-tui
     if ($LASTEXITCODE -ne 0) { throw "cargo build exited $LASTEXITCODE" }
 
     if ($Test) {

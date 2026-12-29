@@ -156,8 +156,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: msrv
-      - name: Check
-        run: cargo check --workspace --all-targets
+      - name: Build
+        run: cargo build --workspace --locked
 
   evals:
     name: Eval harness (offline)
