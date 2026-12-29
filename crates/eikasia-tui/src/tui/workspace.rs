@@ -56,6 +56,29 @@ pub enum WorkspaceLayout {
     Fibonacci,
 }
 
+impl WorkspaceLayout {
+    /// Parse a layout name or one of its accepted aliases. Mirrors
+    /// `eikasia_core::workspace::WorkspaceLayout::parse_name` so both copies of
+    /// the persisted state agree on legacy and future names.
+    pub fn parse_name(raw: &str) -> Option<Self> {
+        let normalized = raw.trim().to_ascii_lowercase().replace('_', "-");
+        match normalized.as_str() {
+            "tabby" => Some(Self::Tabby),
+            "hacker" => Some(Self::Hacker),
+            "grid" => Some(Self::Grid),
+            "fibonacci-diagonal" | "fibonacci-dwindle" | "dwindle" => Some(Self::FibonacciDiagonal),
+            "rows" | "horizontal" | "stack-hori" | "stack-horizontal" => Some(Self::Rows),
+            "stack-down" | "stack-vert" | "stack-vertical" => Some(Self::StackDown),
+            "stack-up" | "buttom" | "bottom" | "main-bottom" | "bottom-master" => {
+                Some(Self::StackUp)
+            }
+            "columns" | "column" | "columns-only" | "col" => Some(Self::Columns),
+            "fibonacci" => Some(Self::Fibonacci),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveWorkspace {
     #[serde(default)]
@@ -65,8 +88,22 @@ pub struct ActiveWorkspace {
     /// The saved layout, when the file records one. `None` lets the client
     /// fall back to the first entry of `[layout] enabled` instead of pinning a
     /// layout the user disabled.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_layout")]
     pub layout: Option<WorkspaceLayout>,
+}
+
+/// Tolerate a layout name from a newer build instead of failing the whole
+/// workspace entry. A string this build does not know becomes `None` so the
+/// client uses `[layout] enabled[0]` and keeps the rest of the entry.
+fn deserialize_layout<'de, D>(deserializer: D) -> Result<Option<WorkspaceLayout>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(raw)) => WorkspaceLayout::parse_name(&raw),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -197,14 +234,42 @@ fn read_file(data_dir: &Path) -> Result<WorkspaceFile> {
     let path = state_path(data_dir);
     match std::fs::read(&path) {
         Ok(bytes) => {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes)
-                .with_context(|| format!("cannot parse {}", path.display()))?;
+            let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(err) => {
+                    warn_unreadable(&path, &err);
+                    backup_corrupt(&path);
+                    return Ok(WorkspaceFile::default());
+                }
+            };
             migrate_legacy_grid(&mut value);
-            serde_json::from_value(value)
-                .with_context(|| format!("cannot parse {}", path.display()))
+            match serde_json::from_value(value) {
+                Ok(file) => Ok(file),
+                Err(err) => {
+                    warn_unreadable(&path, &err);
+                    backup_corrupt(&path);
+                    Ok(WorkspaceFile::default())
+                }
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(WorkspaceFile::default()),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn warn_unreadable(path: &Path, err: &impl std::fmt::Display) {
+    eprintln!(
+        "eikasia: cannot parse {}: {err}; keeping the file and starting from an empty workspace",
+        path.display()
+    );
+}
+
+/// Keep a copy of a file that failed to parse before a later `save` can
+/// replace it.
+fn backup_corrupt(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let backup = parent.join(format!("{FILE_NAME}.bak"));
+        let _ = std::fs::copy(path, backup);
     }
 }
 

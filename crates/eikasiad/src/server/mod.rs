@@ -27,10 +27,10 @@ use eikasia_core::{
     ApprovalRespondParams, ApprovalResult, ApprovalScope, AttachParams, AttachResult, AuthParams,
     BtwParams, BtwResult, CancelResult, ChatMessage, ClassifierAuditPayload, Config,
     ContextClearParams, ContextClearedPayload, ContextCompactParams, ContextCompactResult,
-    ContextCompactedPayload, ContextInfoParams, CreateSessionParams, DoctorReport, DraftParams,
-    DraftResult, ErrorPayload, Event, EventKind, EventsParams, EventsResult, ForkParams,
-    FunctionCall, GoalParams, GoalResult, HelloResult, ImageAttachment, ImagePart,
-    InputAnsweredPayload, InputRequiredPayload, InputRespondParams, InputResult,
+    ContextCompactedPayload, ContextInfoParams, CreateSessionParams, DaemonRestartResult,
+    DoctorReport, DraftParams, DraftResult, ErrorPayload, Event, EventKind, EventsParams,
+    EventsResult, ForkParams, FunctionCall, GoalParams, GoalResult, HelloResult, ImageAttachment,
+    ImagePart, InputAnsweredPayload, InputRequiredPayload, InputRespondParams, InputResult,
     IntegrationContinueParams, IntegrationListParams, IntegrationListResult, IntegrationState,
     IntegrationStatus, InterruptParams, LspWorkspaceParams, McpListResult, McpServerInfo,
     ModeParams, ModelListParams, ModelListResult, ModelRole, ModelUseParams, ModelUseResult,
@@ -1098,7 +1098,37 @@ fn render_rebase_recovery(recovery: &crate::worktree::RebaseRecovery) -> String 
     text
 }
 
+/// Options for one daemon process. Tests that call [`run_with_options`] can
+/// stop `daemon.restart` from `exec`-ing the test binary and observe the
+/// restart point instead.
+#[derive(Clone)]
+pub struct RunOptions {
+    /// Replace this process with a fresh `eikasiad` on `daemon.restart`.
+    pub exec_on_restart: bool,
+    /// Invoked once right before a restart would exec. Tests use it to prove
+    /// the restart fires only after running turns settle.
+    pub restart_hook: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            exec_on_restart: true,
+            restart_hook: None,
+        }
+    }
+}
+
 pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<()> {
+    run_with_options(config, socket, data_dir, RunOptions::default()).await
+}
+
+pub async fn run_with_options(
+    config: Config,
+    socket: PathBuf,
+    data_dir: PathBuf,
+    options: RunOptions,
+) -> Result<()> {
     let alive = Arc::new(AtomicBool::new(true));
     let _alive_guard = turns::DaemonAliveGuard(Arc::clone(&alive));
     crate::log::init_from_env();
@@ -1213,6 +1243,9 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
         queue_pumps: std::sync::Mutex::new(HashSet::new()),
+        restart_pending: AtomicBool::new(false),
+        restart_force: AtomicBool::new(false),
+        restart_signal: Notify::new(),
         alive,
     });
     let restored = daemon.staging.load();
@@ -1516,6 +1549,7 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
         });
     }
 
+    let mut restarting = false;
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => break,
@@ -1524,6 +1558,12 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
             // (kill children, flush state) still runs. Off Windows this future
             // never resolves.
             _ = crate::winservice::shutdown_requested() => break,
+            _ = daemon.restart_signal.notified() => {
+                if daemon.restart_ready().await {
+                    restarting = true;
+                    break;
+                }
+            }
             accepted = listener.accept() => {
                 let stream = accepted.context("accept failed")?;
                 let daemon = Arc::clone(&daemon);
@@ -1541,11 +1581,143 @@ pub async fn run(config: Config, socket: PathBuf, data_dir: PathBuf) -> Result<(
     // Background processes are children of this daemon; take them with us.
     daemon.processes.kill_all().await;
     daemon.plugins.shutdown().await;
+    if restarting {
+        if let Some(hook) = options.restart_hook.as_ref() {
+            hook();
+        }
+        if options.exec_on_restart {
+            daemon.exec_self();
+        } else {
+            crate::log_info!("eikasiad: restart accepted; exec skipped by RunOptions");
+        }
+    }
     Ok(())
 }
 
 /// Remove a stale socket, but never steal one from a live daemon.
 ///
+impl Daemon {
+    /// Sessions currently running a turn, by id. `turns` catches a turn whose
+    /// status has not been flushed yet; the persisted status covers one that
+    /// is starting or needs attention.
+    pub(super) async fn busy_sessions(&self) -> Vec<String> {
+        let mut busy: Vec<String> = self
+            .store
+            .list_sessions()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|session| session.status.is_busy())
+            .map(|session| session.id)
+            .collect();
+        for id in self.turns.lock().await.keys() {
+            if !busy.contains(id) {
+                busy.push(id.clone());
+            }
+        }
+        busy.sort_unstable();
+        busy
+    }
+
+    /// Schedule a restart and wake the run loop when it is due.
+    pub(super) async fn request_restart(
+        &self,
+        when_idle: bool,
+        force: bool,
+    ) -> Result<DaemonRestartResult> {
+        let busy = self.busy_sessions().await;
+        if !busy.is_empty() && !when_idle && !force {
+            return Err(rpc(
+                "busy",
+                format!(
+                    "{} session(s) still running; retry with when_idle=true or force=true",
+                    busy.len()
+                ),
+            ));
+        }
+        self.restart_force.store(force, Ordering::SeqCst);
+        self.restart_pending.store(true, Ordering::SeqCst);
+        let immediate = busy.is_empty() || force;
+        let status = if immediate { "restarting" } else { "scheduled" };
+        let message = if immediate {
+            "restarting the daemon now".to_string()
+        } else {
+            format!(
+                "restart scheduled; waiting for {} running session(s) to finish",
+                busy.len()
+            )
+        };
+        self.emit_value(
+            "daemon.restarting",
+            json!({
+                "scheduled": true,
+                "when_idle": when_idle,
+                "force": force,
+                "status": status,
+                "busy_sessions": busy,
+                "message": message,
+            }),
+        );
+        self.restart_signal.notify_one();
+        Ok(DaemonRestartResult {
+            status: status.to_string(),
+            scheduled: true,
+            busy_sessions: busy,
+            message,
+        })
+    }
+
+    /// Nudge the run loop after a turn ends so a `when_idle` restart fires as
+    /// soon as the last turn settles.
+    pub(super) async fn wake_restart_if_pending(&self) {
+        if !self.restart_pending.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.restart_force.load(Ordering::SeqCst) || self.busy_sessions().await.is_empty() {
+            self.restart_signal.notify_one();
+        }
+    }
+
+    /// True when a restart was requested and no turn is running. An
+    /// immediate restart also waits for this check; the RPC asks for the run
+    /// loop to wake and only restarts here, so one path handles both cases.
+    pub(super) async fn restart_ready(&self) -> bool {
+        if !self.restart_pending.load(Ordering::SeqCst) {
+            return false;
+        }
+        if self.restart_force.load(Ordering::SeqCst) || self.busy_sessions().await.is_empty() {
+            self.restart_force.store(false, Ordering::SeqCst);
+            self.restart_pending.store(false, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+
+    /// Replace this process with a fresh `eikasiad` that keeps our arguments.
+    fn exec_self(&self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let Ok(exe) = std::env::current_exe() else {
+                crate::log_error!("eikasiad: cannot resolve own executable for restart");
+                std::process::exit(1);
+            };
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            crate::log_info!("eikasiad: restarting {}", exe.display());
+            let err = std::process::Command::new(&exe).args(&args).exec();
+            crate::log_error!("eikasiad: restart exec failed: {err}");
+            std::process::exit(1);
+        }
+        #[cfg(not(unix))]
+        {
+            crate::log_info!("eikasiad: restarting");
+            let exe = std::env::current_exe().unwrap_or_default();
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            let _ = std::process::Command::new(&exe).args(&args).spawn();
+            std::process::exit(0);
+        }
+    }
+}
+
 /// Windows binds a named pipe, which leaves no file behind, so only the Unix
 /// listener calls this.
 #[cfg(unix)]
@@ -2160,6 +2332,12 @@ pub(crate) struct Daemon {
     share_failures: std::sync::Mutex<HashMap<String, PairingFailures>>,
 }
 
+    /// A `daemon.restart --when-idle` waiting for all turns to end.
+    restart_pending: AtomicBool,
+    /// Wakes the run loop when a restart became due (immediate or idle).
+    restart_signal: Notify,
+    /// `force=true` bypasses the idle check on the next restart wake-up.
+    restart_force: AtomicBool,
 #[derive(Debug, Clone)]
 struct PairingCode {
     expires_at: i64,
@@ -2794,6 +2972,8 @@ impl Daemon {
         self.emit_value("turn.completed", params);
     }
 
+        // A `daemon.restart --when-idle` becomes due once the last turn ends.
+        self.wake_restart_if_pending().await;
     fn emit_event(&self, event: &Event) {
         self.emit("session.event", event);
     }
@@ -5536,4 +5716,7 @@ pub(crate) async fn test_daemon(config: Config) -> Result<Arc<Daemon>> {
 }
 
 #[cfg(test)]
+        restart_pending: AtomicBool::new(false),
+        restart_force: AtomicBool::new(false),
+        restart_signal: Notify::new(),
 mod tests;

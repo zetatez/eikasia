@@ -102,8 +102,22 @@ pub struct ActiveWorkspace {
     /// The saved layout, when the file records one. `None` lets the client
     /// fall back to the first entry of `[layout] enabled` instead of pinning a
     /// layout the user disabled.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_layout")]
     pub layout: Option<WorkspaceLayout>,
+}
+
+/// Tolerate a layout name from a newer build instead of failing the whole
+/// workspace entry. A string this build does not know becomes `None`, which
+/// makes the client use `[layout] enabled[0]`; the other fields still load.
+fn deserialize_layout<'de, D>(deserializer: D) -> Result<Option<WorkspaceLayout>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(raw)) => WorkspaceLayout::parse_name(&raw),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -247,14 +261,44 @@ fn read_file(data_dir: &Path) -> Result<WorkspaceFile> {
     let path = state_path(data_dir);
     match std::fs::read(&path) {
         Ok(bytes) => {
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes)
-                .with_context(|| format!("cannot parse {}", path.display()))?;
+            let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
+                Ok(value) => value,
+                Err(err) => {
+                    warn_unreadable(&path, &err);
+                    backup_corrupt(&path);
+                    return Ok(WorkspaceFile::default());
+                }
+            };
             migrate_legacy_grid(&mut value);
-            serde_json::from_value(value)
-                .with_context(|| format!("cannot parse {}", path.display()))
+            match serde_json::from_value(value) {
+                Ok(file) => Ok(file),
+                Err(err) => {
+                    warn_unreadable(&path, &err);
+                    backup_corrupt(&path);
+                    Ok(WorkspaceFile::default())
+                }
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(WorkspaceFile::default()),
         Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// Read problems must not be silent: a user whose saved panes vanished should
+/// see why in the TUI log or service log.
+fn warn_unreadable(path: &Path, err: &impl std::fmt::Display) {
+    eprintln!(
+        "eikasia: cannot parse {}: {err}; keeping the file and starting from an empty workspace",
+        path.display()
+    );
+}
+
+/// Keep a copy of a file that failed to parse before any later `save` can
+/// replace it, so a newer build's data is never silently overwritten.
+fn backup_corrupt(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let backup = parent.join(format!("{FILE_NAME}.bak"));
+        let _ = std::fs::copy(path, backup);
     }
 }
 
@@ -459,6 +503,67 @@ mod tests {
         let loaded = load(&data, &cwd);
         assert_eq!(loaded.sessions, vec!["s1"]);
         assert_eq!(loaded.layout, Some(WorkspaceLayout::Fibonacci));
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn unknown_layout_keeps_sessions_and_focus_with_layout_none() {
+        let data = scratch("unknown-layout-data");
+        let cwd = scratch("unknown-layout-cwd");
+        let key = key(&cwd);
+        let raw = serde_json::json!({
+            "schema": 1,
+            "workspaces": {
+                key.clone(): {
+                    "sessions": ["s1", "s2"],
+                    "focused": "s2",
+                    "layout": "spiral",
+                    "future_field": {"x": 1}
+                }
+            },
+            "top_level_future": true
+        });
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(
+            data.join("workspaces.json"),
+            serde_json::to_vec_pretty(&raw).unwrap(),
+        )
+        .unwrap();
+        let loaded = load(&data, &cwd);
+        assert_eq!(loaded.sessions, vec!["s1", "s2"]);
+        assert_eq!(loaded.focused.as_deref(), Some("s2"));
+        assert_eq!(loaded.layout, None);
+        // A later save with a known layout overwrites the entry normally.
+        save(
+            &data,
+            &cwd,
+            &ActiveWorkspace {
+                sessions: vec!["s1".into()],
+                focused: Some("s1".into()),
+                layout: Some(WorkspaceLayout::Rows),
+            },
+        )
+        .unwrap();
+        assert_eq!(load(&data, &cwd).layout, Some(WorkspaceLayout::Rows));
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_and_not_silently_emptied() {
+        let data = scratch("corrupt-data");
+        let cwd = scratch("corrupt-cwd");
+        std::fs::create_dir_all(&data).unwrap();
+        let path = data.join("workspaces.json");
+        std::fs::write(&path, "{not valid json").unwrap();
+        let loaded = load(&data, &cwd);
+        assert_eq!(loaded, ActiveWorkspace::default());
+        assert!(path.is_file(), "corrupt file must stay in place");
+        assert_eq!(
+            std::fs::read_to_string(data.join("workspaces.json.bak")).unwrap(),
+            "{not valid json"
+        );
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&cwd);
     }
