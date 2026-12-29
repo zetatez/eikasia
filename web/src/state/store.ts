@@ -227,15 +227,105 @@ export function sortEvents(events: SessionEvent[]): SessionEvent[] {
   return [...events].sort((a, b) => a.seq - b.seq);
 }
 
+/** Keep only the newest `limit` events; earliest seq retained supports `older`. */
+export const TRANSCRIPT_STORE_WINDOW = 2000;
+
+export function windowEvents(
+  events: SessionEvent[],
+  limit = TRANSCRIPT_STORE_WINDOW,
+): SessionEvent[] {
+  if (events.length <= limit) return events;
+  return events.slice(events.length - limit);
+}
+
+export function mergeEventsWindowed(
+  existing: SessionEvent[],
+  incoming: SessionEvent[],
+  preserveHead = 0,
+): { events: SessionEvent[]; trimmed: boolean } {
+  const merged = mergeEventsRaw(existing, incoming);
+  if (merged.length <= TRANSCRIPT_STORE_WINDOW) {
+    return { events: merged, trimmed: false };
+  }
+  // Regular merges keep the newest tail; `loadOlder` preserves the newly
+  // loaded older head so pagination keeps advancing while the tail stays live.
+  const head = Math.max(0, Math.min(preserveHead, TRANSCRIPT_STORE_WINDOW));
+  const tail = TRANSCRIPT_STORE_WINDOW - head;
+  const events =
+    head === 0
+      ? merged.slice(merged.length - tail)
+      : [...merged.slice(0, head), ...merged.slice(merged.length - tail)];
+  return { events, trimmed: true };
+}
+
 /** Merge persisted events by seq, dropping duplicates and keeping order. */
 export function mergeEvents(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
+  return mergeEventsWindowed(existing, incoming).events;
+}
+
+function mergeEventsRaw(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
   if (incoming.length === 0) return existing;
+  if (existing.length === 0) return sortIncoming(incoming);
+  // Fast path: both runs are already sorted and strictly after each other.
+  const existingSorted = isSorted(existing);
+  const incomingSorted = isSorted(incoming);
+  if (existingSorted && incomingSorted) {
+    const exLast = existing[existing.length - 1].seq;
+    const inFirst = incoming[0].seq;
+    if (inFirst > exLast) {
+      return [...existing, ...incoming];
+    }
+    const exFirst = existing[0].seq;
+    const inLast = incoming[incoming.length - 1].seq;
+    if (inLast < exFirst) {
+      return [...incoming, ...existing];
+    }
+    return mergeSorted(existing, incoming);
+  }
+  // Out-of-order batches fall back to the map + sort path, keeping existing rows.
   const bySeq = new Map<number, SessionEvent>();
   for (const event of existing) bySeq.set(event.seq, event);
   for (const event of incoming) {
     if (!bySeq.has(event.seq)) bySeq.set(event.seq, event);
   }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+function sortIncoming(events: SessionEvent[]): SessionEvent[] {
+  if (isSorted(events)) return events;
+  return [...events].sort((a, b) => a.seq - b.seq);
+}
+
+function isSorted(events: SessionEvent[]): boolean {
+  for (let i = 1; i < events.length; i += 1) {
+    if (events[i].seq < events[i - 1].seq) return false;
+  }
+  return true;
+}
+
+/** O(n) merge of two seq-sorted runs; on duplicate seq the existing row wins. */
+function mergeSorted(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
+  const out: SessionEvent[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < existing.length && j < incoming.length) {
+    const a = existing[i];
+    const b = incoming[j];
+    if (a.seq < b.seq) {
+      out.push(a);
+      i += 1;
+    } else if (b.seq < a.seq) {
+      out.push(b);
+      j += 1;
+    } else {
+      out.push(a);
+      i += 1;
+      j += 1;
+    }
+  }
+  while (i < existing.length) out.push(existing[i++]);
+  while (j < incoming.length) out.push(incoming[j++]);
+  return out;
 }
 
 export function pendingInputsFromEvents(events: SessionEvent[]): PendingInput[] {
@@ -352,6 +442,7 @@ export type Action =
   | { type: "transcript/queuedCleared"; sessionId: string }
   | { type: "transcript/queuedSet"; sessionId: string; queued: string[] }
   | { type: "transcript/queuedRemoved"; sessionId: string; index: number }
+  | { type: "transcript/release"; sessionId: string }
   | { type: "transcript/goal"; sessionId: string; goal: GoalState | null }
   | { type: "transcript/toolStarted"; sessionId: string; callId: string }
   | { type: "transcript/toolCompleted"; sessionId: string; callId: string; ok: boolean; denied?: boolean; durationMs?: number }
@@ -424,7 +515,7 @@ function upsertSessionList(sessions: Session[], session: Session): Session[] {
 function handleEventAdded(transcript: TranscriptState, event: SessionEvent): TranscriptState {
   // Fast path: a single event newer than the tail is append-only; skip the
   // O(n) map + sort that mergeEvents needs for out-of-order batches.
-  const events =
+  const rawEvents =
     transcript.events.length === 0
       ? [event]
       : (() => {
@@ -435,6 +526,9 @@ function handleEventAdded(transcript: TranscriptState, event: SessionEvent): Tra
           if (existingIndex >= 0) return transcript.events;
           return mergeEvents(transcript.events, [event]);
         })();
+  const trimmed = rawEvents.length > TRANSCRIPT_STORE_WINDOW;
+  const events = trimmed ? rawEvents.slice(rawEvents.length - TRANSCRIPT_STORE_WINDOW) : rawEvents;
+  const hasMore = transcript.hasMore || trimmed;
   const p = event.payload as Record<string, any>;
   let { pendingApprovals, pendingInputs, streaming, toolStatus } = transcript;
   if (event.kind === "approval_resolved" && typeof p.approval_id === "string") {
@@ -506,7 +600,7 @@ function handleEventAdded(transcript: TranscriptState, event: SessionEvent): Tra
       toolStatus: {},
     };
   }
-  return { ...transcript, events, pendingApprovals, pendingInputs, streaming, toolStatus };
+  return { ...transcript, events, hasMore, pendingApprovals, pendingInputs, streaming, toolStatus };
 }
 
 export function reducer(state: AppState, action: Action): AppState {
@@ -670,7 +764,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "transcript/attach":
       return updateTranscript(state, action.sessionId, (t) => {
         if (action.since) {
-          const events = mergeEvents(t.events, action.events);
+          const { events, trimmed } = mergeEventsWindowed(t.events, action.events);
           const existingInputs = new Map(t.pendingInputs.map((item) => [item.input_id, item]));
           const derivedInputs = pendingInputsFromEvents(events);
           const pendingInputs = derivedInputs.map((item) => ({
@@ -709,7 +803,7 @@ export function reducer(state: AppState, action: Action): AppState {
             ...t,
             session: action.session ?? t.session,
             events,
-            hasMore: action.hasMore,
+            hasMore: action.hasMore || trimmed,
             queued: action.queued ?? t.queued,
             goal: action.goal ?? t.goal,
             pendingApprovals: [...approvalsById.values()],
@@ -720,23 +814,24 @@ export function reducer(state: AppState, action: Action): AppState {
           };
         }
         if (action.older) {
+          const { events } = mergeEventsWindowed(t.events, action.events, action.events.length);
           return {
             ...t,
-            events: mergeEvents(action.events, t.events),
+            events,
             hasMore: action.hasMore,
             loading: false,
           };
         }
         // Merge rather than replace: a live SSE event may have arrived while
         // the attach request was in flight.
-        const events = mergeEvents(t.events, action.events);
+        const { events, trimmed } = mergeEventsWindowed(t.events, action.events);
         const pendingApprovals = pendingApprovalsFromEvents(events, action.sessionId);
         const pendingInputs = pendingInputsFromEvents(events);
         return {
           ...t,
           session: action.session ?? t.session,
           events,
-          hasMore: action.hasMore,
+          hasMore: action.hasMore || trimmed,
           queued: action.queued ?? [],
           goal: action.goal ?? null,
           loaded: true,
@@ -757,11 +852,14 @@ export function reducer(state: AppState, action: Action): AppState {
         handleEventAdded(t, action.event),
       );
     case "transcript/events":
-      return updateTranscript(state, action.sessionId, (t) => ({
-        ...t,
-        events: mergeEvents(t.events, action.events),
-        hasMore: action.hasMore ?? t.hasMore,
-      }));
+      return updateTranscript(state, action.sessionId, (t) => {
+        const { events, trimmed } = mergeEventsWindowed(t.events, action.events);
+        return {
+          ...t,
+          events,
+          hasMore: action.hasMore ?? (t.hasMore || trimmed),
+        };
+      });
     case "transcript/delta":
       return updateTranscript(state, action.sessionId, (t) => ({
         ...t,
@@ -808,6 +906,12 @@ export function reducer(state: AppState, action: Action): AppState {
         ...t,
         queued: t.queued.filter((_, index) => index !== action.index),
       }));
+    case "transcript/release": {
+      if (!(action.sessionId in state.transcripts)) return state;
+      const transcripts = { ...state.transcripts };
+      delete transcripts[action.sessionId];
+      return { ...state, transcripts };
+    }
     case "transcript/goal":
       return updateTranscript(state, action.sessionId, (t) => ({ ...t, goal: action.goal }));
     case "transcript/toolStarted":

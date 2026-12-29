@@ -14,9 +14,14 @@ import {
   clampRailWidth,
   railMaxWidth,
 } from "../state/prefs";
-import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import {
+  shallowEqual,
+  useRuntimeActions,
+  useRuntimeSelector,
+  workspaceKeyForSession,
+} from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
-import { sessionStatus } from "./status";
+import { sessionStatus, type StatusTone } from "./status";
 
 interface SessionGroup {
   key: string;
@@ -86,9 +91,37 @@ function closeDetails(target: EventTarget | null) {
   element?.removeAttribute("open");
 }
 
+interface RailSessionStatus {
+  tone: StatusTone;
+  busy: boolean;
+  waiting: number;
+}
+
+function sameStatusMap(
+  a: Record<string, RailSessionStatus>,
+  b: Record<string, RailSessionStatus>,
+): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    const left = a[key];
+    const right = b[key];
+    if (left === right) continue;
+    if (!left || !right) return false;
+    if (
+      left.tone !== right.tone ||
+      left.busy !== right.busy ||
+      left.waiting !== right.waiting
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function SessionRail() {
   const {
-    state,
     dispatch,
     rpc,
     prefs,
@@ -103,7 +136,44 @@ export function SessionRail() {
     toast,
     notifyError,
     logout,
-  } = useRuntime();
+  } = useRuntimeActions();
+  const {
+    activeCwd,
+    connection,
+    includeArchived,
+    projects,
+    sessions: allSessions,
+    workspaces,
+    railOpen: railOpenState,
+  } = useRuntimeSelector(
+    (state) => ({
+      activeCwd: state.activeCwd,
+      connection: state.connection,
+      includeArchived: state.includeArchived,
+      projects: state.projects,
+      sessions: state.sessions,
+      workspaces: state.workspaces,
+      railOpen: state.ui.railOpen,
+    }),
+    shallowEqual,
+  );
+  // Derive only the fields the rail renders: a streamed delta that leaves
+  // tone/busy/waiting unchanged must not re-render the sidebar.
+  const sessionStatuses = useRuntimeSelector((state) => {
+    const statuses: Record<string, RailSessionStatus> = {};
+    for (const session of state.sessions) {
+      const transcript = state.transcripts[session.id];
+      const status = sessionStatus(session, transcript);
+      statuses[session.id] = {
+        tone: status.tone,
+        busy: status.busy,
+        waiting:
+          (transcript?.pendingApprovals.length ?? 0) +
+          (transcript?.pendingInputs.length ?? 0),
+      };
+    }
+    return statuses;
+  }, sameStatusMap);
   const { runCommand } = useCommandRunner();
   const [query, setQuery] = useState("");
   // Workspaces start collapsed; expanding one is a per-view choice, not persisted.
@@ -118,7 +188,7 @@ export function SessionRail() {
     width: number;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const railOpen = state.ui.railOpen;
+  const railOpen = railOpenState;
   const railWidth = clampRailWidth(prefs.railWidth ?? RAIL_DEFAULT_WIDTH);
   const searching = query.trim().length > 0;
 
@@ -197,20 +267,20 @@ export function SessionRail() {
     setRailWidth(null);
   };
 
-  const activeWorkspace = state.workspaces[state.activeCwd];
+  const activeWorkspace = workspaces[activeCwd];
   const openIds = new Set(activeWorkspace?.sessions ?? []);
 
   const groups = useMemo(() => {
     const map = new Map<string, SessionGroup>();
     const needle = query.trim().toLowerCase();
-    const visible = state.sessions.filter((session) => state.includeArchived || !session.archived);
+    const visible = allSessions.filter((session) => includeArchived || !session.archived);
     for (const session of visible) {
       if (needle) {
         const haystack = `${session.name}\n${session.cwd}\n${session.id}\n${session.project_id ?? ""}`.toLowerCase();
         if (!haystack.includes(needle)) continue;
       }
-      const key = workspaceKeyForSession(session, state.projects);
-      const project = state.projects.find((item) => item.root === key);
+      const key = workspaceKeyForSession(session, projects);
+      const project = projects.find((item) => item.root === key);
       let group = map.get(key);
       if (!group) {
         group = {
@@ -225,13 +295,13 @@ export function SessionRail() {
       }
       group.sessions.push(session);
     }
-    if (!needle && state.activeCwd && !map.has(state.activeCwd)) {
-      const project = state.projects.find((item) => item.root === state.activeCwd);
-      map.set(state.activeCwd, {
-        key: state.activeCwd,
-        name: project?.name || baseName(state.activeCwd),
+    if (!needle && activeCwd && !map.has(activeCwd)) {
+      const project = projects.find((item) => item.root === activeCwd);
+      map.set(activeCwd, {
+        key: activeCwd,
+        name: project?.name || baseName(activeCwd),
         kind: project?.kind || "directory",
-        root: state.activeCwd,
+        root: activeCwd,
         sessions: [],
         isProject: Boolean(project),
       });
@@ -241,16 +311,16 @@ export function SessionRail() {
       group.sessions.sort((a, b) => b.updated_at - a.updated_at);
     }
     list.sort((a, b) => {
-      if (a.key === state.activeCwd) return -1;
-      if (b.key === state.activeCwd) return 1;
+      if (a.key === activeCwd) return -1;
+      if (b.key === activeCwd) return 1;
       const aLatest = a.sessions[0]?.updated_at ?? 0;
       const bLatest = b.sessions[0]?.updated_at ?? 0;
       return bLatest - aLatest;
     });
     return list;
-  }, [state.sessions, state.projects, state.includeArchived, state.activeCwd, query]);
+  }, [allSessions, projects, includeArchived, activeCwd, query]);
 
-  const archivedCount = state.sessions.filter((session) => session.archived).length;
+  const archivedCount = allSessions.filter((session) => session.archived).length;
 
   // Focus the rail search when the sidebar command runs on a wide screen.
   useEffect(() => {
@@ -371,8 +441,8 @@ export function SessionRail() {
           </div>
           <div className="row gap-sm align-center">
             <span
-              className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`}
-              title={`connection: ${state.connection}`}
+              className={`conn-dot tone-${connection === "open" ? "ok" : connection === "reconnecting" ? "warn" : "neutral"}`}
+              title={`connection: ${connection}`}
             />
             <button
               type="button"
@@ -435,7 +505,7 @@ export function SessionRail() {
           ) : null}
           {groups.map((group) => {
             const isCollapsed = !expanded.has(group.key);
-            const activeGroup = group.key === state.activeCwd;
+            const activeGroup = group.key === activeCwd;
             return (
               <section key={group.key} className={`rail-group ${activeGroup ? "active" : ""}`}>
                 <header className="rail-group-head">
@@ -483,13 +553,14 @@ export function SessionRail() {
                       </button>
                     ) : null}
                     {group.sessions.map((session) => {
-                      const transcript = state.transcripts[session.id];
-                      const status = sessionStatus(session, transcript);
-                      const waiting =
-                        (transcript?.pendingApprovals.length ?? 0) +
-                        (transcript?.pendingInputs.length ?? 0);
-                      const isFocused = state.activeCwd === group.key && activeWorkspace?.focused === session.id;
-                      const inPane = state.activeCwd === group.key && openIds.has(session.id);
+                      const status = sessionStatuses[session.id] ?? {
+                        tone: "neutral" as StatusTone,
+                        busy: false,
+                        waiting: 0,
+                      };
+                      const waiting = status.waiting;
+                      const isFocused = activeCwd === group.key && activeWorkspace?.focused === session.id;
+                      const inPane = activeCwd === group.key && openIds.has(session.id);
                       return (
                         <div
                           key={session.id}
@@ -568,14 +639,14 @@ export function SessionRail() {
               type="button"
               className="icon-button"
               aria-label="Show archived"
-              aria-pressed={state.includeArchived}
+              aria-pressed={includeArchived}
               title={
-                state.includeArchived
+                includeArchived
                   ? `Hide archived (${archivedCount})`
                   : `Show archived (${archivedCount})`
               }
               onClick={() =>
-                dispatch({ type: "sessions/archived", include: !state.includeArchived })
+                dispatch({ type: "sessions/archived", include: !includeArchived })
               }
             >
               <Icon name="archive" size={16} />

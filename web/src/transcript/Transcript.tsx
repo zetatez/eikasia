@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 import type { ToolStatus } from "../state/store";
-import { useRuntime } from "../state/runtime";
+import { shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { useStreaming } from "../state/streaming";
 import { AssistantMessage, LiveAssistant, UserMessage } from "./Message";
 import { ToolCard, ToolResultCard } from "./ToolCard";
@@ -12,7 +12,7 @@ import { SummaryContent, TranscriptIcon, type TranscriptIconName } from "./icons
 import { Markdown } from "./Markdown";
 import { compactJson } from "./utils";
 
-function eventSearchText(event: SessionEvent, resultOutput: string): string {
+export function eventSearchText(event: SessionEvent, resultOutput: string): string {
   const payload = event.payload as Record<string, any>;
   const pieces: string[] = [event.kind];
   for (const key of ["text", "output", "message", "summary", "path", "command", "question", "prompt", "reason", "content"]) {
@@ -406,9 +406,20 @@ const EmptyTranscriptHint = memo(function EmptyTranscriptHint({
 });
 
 export function Transcript({ sessionId, focused = false }: { sessionId: string; focused?: boolean }) {
-  const { state, dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel, recallQueued } = useRuntime();
-  const transcript = state.transcripts[sessionId];
-  const filter = state.ui.search.trim().toLowerCase();
+  const { dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel, recallQueued } = useRuntimeActions();
+  const { transcript, search, fallbackSession, historyJump } = useRuntimeSelector(
+    (state) => {
+      const current = state.transcripts[sessionId];
+      return {
+        transcript: current,
+        search: state.ui.search,
+        fallbackSession: current?.session ?? state.sessions.find((item) => item.id === sessionId),
+        historyJump: state.ui.historyJump,
+      };
+    },
+    shallowEqual,
+  );
+  const filter = search.trim().toLowerCase();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
   const lastScrollTopRef = useRef(0);
@@ -447,17 +458,24 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     return set;
   }, [events]);
 
+  const toolCallsById = useMemo(() => {
+    const map = new Map<string, SessionEvent>();
+    for (const event of events) {
+      if (event.kind !== "tool_call") continue;
+      const callId = (event.payload as Record<string, any>).call_id;
+      // First match wins, mirroring the previous `events.find(...)` lookup.
+      if (typeof callId === "string" && !map.has(callId)) map.set(callId, event);
+    }
+    return map;
+  }, [events]);
+
   const visibleEvents = useMemo(() => {
     if (!filter) return events;
     return events.filter((event) => {
       if (event.kind === "tool_result" && matchedResultSeq.has(event.seq)) {
         const callId = (event.payload as Record<string, any>).call_id;
         const output = String((event.payload as Record<string, any>).output ?? "");
-        const call = events.find(
-          (item) =>
-            item.kind === "tool_call" &&
-            (item.payload as Record<string, any>).call_id === callId,
-        );
+        const call = typeof callId === "string" ? toolCallsById.get(callId) : undefined;
         return call ? eventSearchText(call, output).includes(filter) : output.toLowerCase().includes(filter);
       }
       const resultOutput =
@@ -466,10 +484,10 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
           : "";
       return eventSearchText(event, resultOutput).includes(filter);
     });
-  }, [events, filter, matchedResultSeq, toolResults]);
+  }, [events, filter, matchedResultSeq, toolCallsById, toolResults]);
 
   const streamingTurnId = transcript?.streaming.turnId ?? null;
-  const session = transcript?.session ?? state.sessions.find((item) => item.id === sessionId);
+  const session = transcript?.session ?? fallbackSession;
   const running = session?.status === "running" || Boolean(streamingTurnId);
   const pendingApprovals = transcript?.pendingApprovals ?? [];
   const pendingInputs = transcript?.pendingInputs ?? [];
@@ -563,7 +581,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
 
   const jumpRef = useRef(0);
   useEffect(() => {
-    const jump = state.ui.historyJump;
+    const jump = historyJump;
     if (!jump || jump.sessionId !== sessionId || jump.nonce === jumpRef.current) return;
     jumpRef.current = jump.nonce;
     const index = events.findIndex((event) => event.seq === jump.seq);
@@ -577,7 +595,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     };
     requestAnimationFrame(scroll);
     setTimeout(scroll, 60);
-  }, [events, sessionId, state.ui.historyJump, windowLimit]);
+  }, [events, sessionId, historyJump, windowLimit]);
 
   useEffect(() => {
     pinToBottom();
@@ -742,7 +760,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
 
         {filter ? (
           <div className="filter-note">
-            Showing {visibleEvents.length} of {events.length} events matching “{state.ui.search.trim()}”.
+            Showing {visibleEvents.length} of {events.length} events matching “{search.trim()}”.
           </div>
         ) : null}
 

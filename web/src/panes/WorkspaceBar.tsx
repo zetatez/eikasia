@@ -2,7 +2,12 @@ import { useMemo } from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "../commandRunner";
 import { DEFAULT_LAYOUTS, LAYOUT_LABELS } from "../layout/layoutNames";
-import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import {
+  shallowEqual,
+  useRuntimeActions,
+  useRuntimeSelector,
+  workspaceKeyForSession,
+} from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 
 function baseName(path: string): string {
@@ -13,10 +18,13 @@ function baseName(path: string): string {
 
 /** Workspace name and project kind, shown inline in the top bar; the full path is the tooltip. */
 export function WorkspaceTitle() {
-  const { state } = useRuntime();
-  const cwd = state.activeCwd;
+  const { activeCwd, projects } = useRuntimeSelector(
+    (state) => ({ activeCwd: state.activeCwd, projects: state.projects }),
+    shallowEqual,
+  );
+  const cwd = activeCwd;
   if (!cwd) return null;
-  const project = state.projects.find((item) => item.root === cwd);
+  const project = projects.find((item) => item.root === cwd);
   const title = project?.name || baseName(cwd) || "No workspace";
   return (
     <span className="workspace-title" title={cwd}>
@@ -28,10 +36,20 @@ export function WorkspaceTitle() {
 
 /** Layout, pane and thread controls that used to live on the second workspace row. */
 export function WorkspaceControls({ sessions }: { sessions: Session[] }) {
-  const { state, setLayout, openPanel, rotatePane } = useRuntime();
+  const { setLayout, openPanel, rotatePane } = useRuntimeActions();
+  const { activeCwd, sessions: allSessions, projects, workspaces, config } = useRuntimeSelector(
+    (state) => ({
+      activeCwd: state.activeCwd,
+      sessions: state.sessions,
+      projects: state.projects,
+      workspaces: state.workspaces,
+      config: state.config,
+    }),
+    shallowEqual,
+  );
   const { runCommand } = useCommandRunner();
-  const { layout, enabled } = resolvedWorkspaceLayout(state);
-  const cwd = state.activeCwd;
+  const { layout, enabled } = resolvedWorkspaceLayout({ activeCwd, workspaces, config });
+  const cwd = activeCwd;
 
   const enabledList = useMemo(
     () => (enabled.length > 0 ? enabled : [...DEFAULT_LAYOUTS]),
@@ -39,11 +57,11 @@ export function WorkspaceControls({ sessions }: { sessions: Session[] }) {
   );
 
   const addPane = async () => {
-    const options = state.sessions
+    const options = allSessions
       .filter(
         (session) =>
           !session.archived &&
-          workspaceKeyForSession(session, state.projects) === cwd &&
+          workspaceKeyForSession(session, projects) === cwd &&
           !sessions.some((open) => open.id === session.id),
       )
       .sort((a, b) => b.updated_at - a.updated_at)

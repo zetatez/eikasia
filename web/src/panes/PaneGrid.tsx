@@ -1,7 +1,7 @@
-import { useMemo, type CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { layoutPaneRects, paneDrawOrder, shouldTabbyFallback, type Rect } from "../layout/geometry";
 import { useElementSize } from "../layout/hooks";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { EmptyState } from "../components/Panel";
 import { SessionPane } from "./Pane";
@@ -16,7 +16,7 @@ function rectStyle(rect: Rect): CSSProperties {
   };
 }
 
-export function PaneGrid({
+export const PaneGrid = memo(function PaneGrid({
   sessions,
   focusedId,
   layout,
@@ -31,7 +31,8 @@ export function PaneGrid({
   onNew: () => void;
   onBrowse: () => void;
 }) {
-  const { state, removePane, focusPane, openSession } = useRuntime();
+  const { removePane, focusPane, openSession } = useRuntimeActions();
+  const allSessions = useRuntimeSelector((state) => state.sessions);
   const [ref, size] = useElementSize<HTMLDivElement>();
   const count = sessions.length;
   const activeId = focusedId && sessions.some((item) => item.id === focusedId)
@@ -61,7 +62,7 @@ export function PaneGrid({
   const drawOrder = useMemo(() => paneDrawOrder(layout, count, activeIndex), [activeIndex, count, layout]);
 
   const recent = count === 0
-    ? [...state.sessions]
+    ? [...allSessions]
         .filter((session) => !session.archived)
         .sort((a, b) => b.updated_at - a.updated_at)
         .slice(0, 6)
@@ -161,4 +162,4 @@ export function PaneGrid({
       )}
     </div>
   );
-}
+});

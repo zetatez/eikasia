@@ -4,7 +4,9 @@ import {
   actionsForNotification,
   initialAppState,
   mergeEvents,
+  mergeEventsWindowed,
   reducer,
+  TRANSCRIPT_STORE_WINDOW,
   type AppState,
   type Action,
 } from "../state/store";
@@ -391,5 +393,125 @@ describe("store notifications and workspace actions", () => {
       workspace: { sessions: ["s2"], focused: "s2", layout: "grid" },
     });
     expect(state.workspaces["/repo"].dirty).toBe(false);
+  });
+});
+
+describe("store event windowing and release", () => {
+  function rangeEvents(start: number, count: number, sessionId = "s1"): SessionEvent[] {
+    return Array.from({ length: count }, (_, index) =>
+      event("assistant_message", start + index, { text: `m${start + index}` }, sessionId),
+    );
+  }
+
+  it("merges sorted incoming runs in order and keeps the existing duplicate row", () => {
+    const existing = rangeEvents(1, 3);
+    const merged = mergeEvents(existing, rangeEvents(4, 2));
+    expect(merged.map((item) => item.seq)).toEqual([1, 2, 3, 4, 5]);
+    const withDupe = mergeEvents(existing, [
+      event("assistant_message", 2, { text: "dup" }),
+      event("assistant_message", 4, { text: "new" }),
+    ]);
+    expect(withDupe.map((item) => [item.seq, item.payload.text])).toEqual([
+      [1, "m1"],
+      [2, "m2"],
+      [3, "m3"],
+      [4, "new"],
+    ]);
+    const prepended = mergeEvents(rangeEvents(4, 2), rangeEvents(1, 3));
+    expect(prepended.map((item) => item.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("caps transcript/event growth at TRANSCRIPT_STORE_WINDOW and flips hasMore", () => {
+    let state = run(initialAppState(), {
+      type: "transcript/attach",
+      sessionId: "s1",
+      session: session("s1"),
+      events: rangeEvents(1, TRANSCRIPT_STORE_WINDOW),
+      hasMore: false,
+      queued: [],
+      goal: null,
+    });
+    expect(state.transcripts.s1.events).toHaveLength(TRANSCRIPT_STORE_WINDOW);
+    expect(state.transcripts.s1.hasMore).toBe(false);
+
+    state = run(state, {
+      type: "transcript/event",
+      event: event("assistant_message", TRANSCRIPT_STORE_WINDOW + 1, { text: "tail" }),
+    });
+    expect(state.transcripts.s1.events).toHaveLength(TRANSCRIPT_STORE_WINDOW);
+    expect(state.transcripts.s1.events[0].seq).toBe(2);
+    expect(state.transcripts.s1.events[state.transcripts.s1.events.length - 1].seq).toBe(
+      TRANSCRIPT_STORE_WINDOW + 1,
+    );
+    expect(state.transcripts.s1.hasMore).toBe(true);
+  });
+
+  it("counts events trimmed by transcript/events merges as hasMore", () => {
+    const result = mergeEventsWindowed(rangeEvents(1, 10), rangeEvents(11, 5), 0);
+    expect(result.trimmed).toBe(false);
+    const capped = reducer(
+      run(initialAppState(), {
+        type: "transcript/attach",
+        sessionId: "s1",
+        session: session("s1"),
+        events: rangeEvents(1, TRANSCRIPT_STORE_WINDOW),
+        hasMore: false,
+        queued: [],
+        goal: null,
+      }),
+      {
+        type: "transcript/events",
+        sessionId: "s1",
+        events: rangeEvents(TRANSCRIPT_STORE_WINDOW + 1, 5),
+      },
+    );
+    expect(capped.transcripts.s1.events).toHaveLength(TRANSCRIPT_STORE_WINDOW);
+    expect(capped.transcripts.s1.events[0].seq).toBe(6);
+    expect(capped.transcripts.s1.hasMore).toBe(true);
+  });
+
+  it("preserves the older head when loadOlder pages past the store window", () => {
+    const attached = run(
+      initialAppState(),
+      {
+        type: "transcript/attach",
+        sessionId: "s1",
+        session: session("s1"),
+        events: rangeEvents(1001, 1500),
+        hasMore: false,
+        queued: [],
+        goal: null,
+      },
+      {
+        type: "transcript/attach",
+        sessionId: "s1",
+        session: session("s1"),
+        events: rangeEvents(201, 800),
+        hasMore: false,
+        queued: [],
+        goal: null,
+        older: true,
+      },
+    );
+    const events = attached.transcripts.s1.events;
+    expect(events).toHaveLength(TRANSCRIPT_STORE_WINDOW);
+    expect(events[0].seq).toBe(201);
+    expect(events[events.length - 1].seq).toBe(2500);
+  });
+
+  it("releases a closed session transcript and returns the same state when absent", () => {
+    let state = run(initialAppState(), {
+      type: "transcript/attach",
+      sessionId: "s1",
+      session: session("s1"),
+      events: rangeEvents(1, 3),
+      hasMore: false,
+      queued: [],
+      goal: null,
+    });
+    expect(state.transcripts.s1).toBeDefined();
+    state = run(state, { type: "transcript/release", sessionId: "s1" });
+    expect(state.transcripts.s1).toBeUndefined();
+    expect(reducer(state, { type: "transcript/release", sessionId: "missing" })).toBe(state);
   });
 });

@@ -13,7 +13,7 @@ import {
 import type { Session, SessionMode } from "../../../clients/ts/src/index.ts";
 import { parseSlashInCatalog, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
-import { useRuntime } from "../state/runtime";
+import { shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 
 interface Attachment {
@@ -67,10 +67,8 @@ function formatSize(bytes: number): string {
 
 export function Composer({ session }: { session: Session }) {
   const {
-    state,
     dispatch,
     rpc,
-    prefs,
     sendPrompt,
     cancelTurn,
     recallQueued,
@@ -78,12 +76,23 @@ export function Composer({ session }: { session: Session }) {
     notifyError,
     toast,
     openPanel,
-  } = useRuntime();
+  } = useRuntimeActions();
+  const { transcript, storeDraft, maxImages, maxImageBytes, composerSignal, draftForSession, queued } =
+    useRuntimeSelector(
+      (state) => ({
+        transcript: state.transcripts[session.id],
+        storeDraft: state.drafts[session.id] ?? "",
+        maxImages: state.config?.images.max_prompt_images ?? 4,
+        maxImageBytes: state.config?.images.max_image_bytes ?? 8 * 1024 * 1024,
+        composerSignal: state.composerSignal,
+        draftForSession: state.drafts[session.id] ?? "",
+        queued: state.transcripts[session.id]?.queued ?? [],
+      }),
+      shallowEqual,
+    );
   const { catalog, runSlash } = useCommandRunner();
   const sessionId = session.id;
-  const transcript = state.transcripts[sessionId];
 
-  const storeDraft = state.drafts[sessionId] ?? "";
   const [text, setText] = useState(storeDraft);
   const textRef = useRef(text);
   textRef.current = text;
@@ -115,8 +124,6 @@ export function Composer({ session }: { session: Session }) {
   const seenSignalRef = useRef(0);
   const lastEscapeRef = useRef(0);
 
-  const maxImages = state.config?.images.max_prompt_images ?? 4;
-  const maxImageBytes = state.config?.images.max_image_bytes ?? 8 * 1024 * 1024;
 
   const updateText = useCallback(
     (value: string) => {
@@ -166,7 +173,7 @@ export function Composer({ session }: { session: Session }) {
       const savedImages = imagesBySessionRef.current.get(sessionId) ?? [];
       imagesRef.current = savedImages;
       setImages(savedImages);
-      const local = draftsRef.current.get(sessionId) ?? state.drafts[sessionId] ?? "";
+      const local = draftsRef.current.get(sessionId) ?? draftForSession ?? "";
       setText(local);
       textRef.current = local;
     }
@@ -215,12 +222,12 @@ export function Composer({ session }: { session: Session }) {
   // Commands and panels insert text or workspace image paths through this
   // one-shot signal; the draft itself already lives in the store.
   useEffect(() => {
-    const signal = state.composerSignal;
+    const signal = composerSignal;
     if (!signal || signal.sessionId !== sessionId || signal.nonce === seenSignalRef.current) {
       return;
     }
     seenSignalRef.current = signal.nonce;
-    const next = state.drafts[sessionId] ?? "";
+    const next = draftForSession ?? "";
     dirtyRef.current = true;
     draftsRef.current.set(sessionId, next);
     setText(next);
@@ -262,7 +269,7 @@ export function Composer({ session }: { session: Session }) {
         element.setSelectionRange(next.length, next.length);
       }
     });
-  }, [maxImages, sessionId, state.composerSignal, state.drafts, updateImages]);
+  }, [maxImages, sessionId, composerSignal, draftForSession, updateImages]);
 
   // Prompt history powers ArrowUp / ArrowDown navigation like the TUI editor.
   useEffect(() => {
@@ -688,7 +695,6 @@ export function Composer({ session }: { session: Session }) {
         lastEscapeRef.current = 0;
         return;
       }
-      const queued = state.transcripts[sessionId]?.queued ?? [];
       if (queued.length === 0) {
         lastEscapeRef.current = 0;
         return;

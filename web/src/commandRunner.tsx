@@ -14,7 +14,13 @@ import {
 } from "./commands";
 import { normalizeLayoutName } from "./layout/geometry";
 import { DEFAULT_LAYOUTS, resolveLayout } from "./layout/layoutNames";
-import { useRuntime, workspaceKeyForSession } from "./state/runtime";
+import {
+  shallowEqual,
+  useRuntimeActions,
+  useRuntimeSelector,
+  useRuntimeStateGetter,
+  workspaceKeyForSession,
+} from "./state/runtime";
 import type { GoalState } from "./state/store";
 
 function downloadText(filename: string, text: string, type = "application/json") {
@@ -88,9 +94,7 @@ function parseAssignments(
 }
 
 export function useCommandRunner() {
-  const runtime = useRuntime();
   const {
-    state,
     dispatch,
     prefs,
     setTheme,
@@ -119,7 +123,70 @@ export function useCommandRunner() {
     applyPluginUiActionResult,
     applyPluginCommandResult,
     setMath,
-  } = runtime;
+  } = useRuntimeActions();
+  const {
+    customCommands,
+    pluginCommands,
+    activeCwd,
+    workspaces,
+    sessions,
+    projects,
+    config,
+    uiPanel,
+    uiPaletteOpen,
+    uiRailOpen,
+    uiSearch,
+    pluginPanel,
+  } = useRuntimeSelector(
+    (state) => ({
+      customCommands: state.customCommands,
+      pluginCommands: state.pluginCommands,
+      activeCwd: state.activeCwd,
+      workspaces: state.workspaces,
+      sessions: state.sessions,
+      projects: state.projects,
+      config: state.config,
+      uiPanel: state.ui.panel,
+      uiPaletteOpen: state.ui.paletteOpen,
+      uiRailOpen: state.ui.railOpen,
+      uiSearch: state.ui.search,
+      pluginPanel: state.ui.pluginPanel,
+    }),
+    shallowEqual,
+  );
+  const getState = useRuntimeStateGetter();
+  const state = useMemo(
+    () => ({
+      customCommands,
+      pluginCommands,
+      activeCwd,
+      workspaces,
+      sessions,
+      projects,
+      config,
+      ui: {
+        panel: uiPanel,
+        paletteOpen: uiPaletteOpen,
+        railOpen: uiRailOpen,
+        search: uiSearch,
+        pluginPanel,
+      },
+    }),
+    [
+      customCommands,
+      pluginCommands,
+      activeCwd,
+      workspaces,
+      sessions,
+      projects,
+      config,
+      uiPanel,
+      uiPaletteOpen,
+      uiRailOpen,
+      uiSearch,
+      pluginPanel,
+    ],
+  );
 
   const catalog = useMemo(
     () =>
@@ -142,7 +209,9 @@ export function useCommandRunner() {
       const arg = (argument ?? "").trim();
       const session = resolveSession();
       const sessionId = session?.id;
-      const transcript = sessionId ? state.transcripts[sessionId] : undefined;
+      // Read transcripts on demand so command callers do not re-render on
+      // every streamed event in any session.
+      const transcript = sessionId ? getState().transcripts[sessionId] : undefined;
       const spec = findCommandInCatalog(catalog, commandId);
       const name = spec?.name ?? commandId;
 
@@ -1475,6 +1544,7 @@ export function useCommandRunner() {
       setTheme,
       showPluginPanel,
       state,
+      getState,
       toast,
     ],
   );

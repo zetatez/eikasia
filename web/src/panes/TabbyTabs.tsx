@@ -1,5 +1,5 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { useRuntime } from "../state/runtime";
+import { shallowEqual, useRuntimeSelector } from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 import { sessionStatus } from "./status";
 
@@ -14,12 +14,15 @@ export function TabbyTabs({
   onFocus: (id: string) => void;
   onClose: (id: string) => void;
 }) {
-  const { state } = useRuntime();
+  const transcripts = useRuntimeSelector(
+    (state) => sessions.map((session) => state.transcripts[session.id]),
+    shallowEqual,
+  );
   if (sessions.length === 0) return null;
   return (
     <div className="tabby-tabs" role="tablist" aria-label="Open threads">
-      {sessions.map((session) => {
-        const transcript = state.transcripts[session.id];
+      {sessions.map((session, index) => {
+        const transcript = transcripts[index];
         const status = sessionStatus(session, transcript);
         const focused = session.id === focusedId;
         const waiting =

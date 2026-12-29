@@ -1,5 +1,12 @@
-import type { ReactNode } from "react";
-import { RuntimeContext, type RuntimeValue } from "../state/runtime";
+import { useMemo, type ReactNode } from "react";
+import {
+  RuntimeActionsContext,
+  RuntimeContext,
+  RuntimeStoreContext,
+  createRuntimeStore,
+  type RuntimeActions,
+  type RuntimeValue,
+} from "../state/runtime";
 import { initialAppState, type AppState } from "../state/store";
 import { vi } from "vitest";
 
@@ -76,5 +83,15 @@ export function RuntimeTestProvider({
   runtime: RuntimeValue;
   children: ReactNode;
 }) {
-  return <RuntimeContext.Provider value={runtime}>{children}</RuntimeContext.Provider>;
+  const { state, ...actions } = runtime;
+  const store = useMemo(() => createRuntimeStore(state), [state]);
+  return (
+    <RuntimeContext.Provider value={runtime}>
+      <RuntimeStoreContext.Provider value={store}>
+        <RuntimeActionsContext.Provider value={actions as RuntimeActions}>
+          {children}
+        </RuntimeActionsContext.Provider>
+      </RuntimeStoreContext.Provider>
+    </RuntimeContext.Provider>
+  );
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
 import { useRuntime } from "../state/runtime";
+import { eventSearchText } from "../transcript/Transcript";
 import { useActiveSession } from "./common";
 
 export function SearchPanel({ context }: { context: Record<string, unknown> }) {
@@ -16,16 +17,12 @@ export function SearchPanel({ context }: { context: Record<string, unknown> }) {
     if (!needle || !transcript) return [];
     return transcript.events
       .map((event) => {
-        let text = "";
-        const payload = event.payload as Record<string, unknown>;
-        if (typeof payload.text === "string") text = payload.text;
-        else if (typeof payload.output === "string") text = payload.output;
-        else text = JSON.stringify(payload);
+        const text = eventSearchText(event, "");
         return { event, text };
       })
       .filter(({ event, text }) => {
         if (event.kind === "permission_evaluated" || event.kind === "snapshot") return false;
-        return text.toLowerCase().includes(needle) || event.kind.includes(needle);
+        return text.includes(needle) || event.kind.toLowerCase().includes(needle);
       });
   }, [needle, transcript]);
 

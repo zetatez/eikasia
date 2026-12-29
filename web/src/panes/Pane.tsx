@@ -1,5 +1,5 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { Transcript } from "../transcript/Transcript";
 import { TranscriptIcon } from "../transcript/icons";
 import { Tooltip } from "./Tooltip";
@@ -18,8 +18,8 @@ export function SessionPane({
   closable?: boolean;
   compactHeader?: boolean;
 }) {
-  const { state, removePane, openPanel } = useRuntime();
-  const transcript = state.transcripts[session.id];
+  const { removePane, openPanel } = useRuntimeActions();
+  const transcript = useRuntimeSelector((state) => state.transcripts[session.id]);
   const status = sessionStatus(session, transcript);
   const pendingCount =
     (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0);

@@ -69,19 +69,72 @@ let highlighterPromise: Promise<CoreHighlighter> | null = null;
 const loadedLanguages = new Set<string>();
 const loadedThemes = new Set<string>();
 /** Highlighted HTML by theme/lang/code so re-renders and theme toggles reuse work. */
-const highlightCache = new Map<string, string>();
+const highlightCache = new Map<string, { html: string; bytes: number }>();
 const HIGHLIGHT_CACHE_LIMIT = 200;
+const HIGHLIGHT_CACHE_BYTES = 2 * 1024 * 1024;
+const HIGHLIGHT_ENTRY_BYTES = 256 * 1024;
+let highlightCacheBytes = 0;
 
 function cacheKey(theme: string, lang: string, code: string): string {
   return `${theme}\u0000${lang}\u0000${code}`;
 }
 
+function entryBytes(key: string, html: string): number {
+  return (key.length + html.length) * 2;
+}
+
+function readHighlight(key: string): string | undefined {
+  const hit = highlightCache.get(key);
+  if (hit === undefined) return undefined;
+  // Refresh recency for LRU eviction.
+  highlightCache.delete(key);
+  highlightCache.set(key, hit);
+  return hit.html;
+}
+
+export function clearHighlightCache(): void {
+  highlightCache.clear();
+  highlightCacheBytes = 0;
+}
+
+/** Test-only view of cache recency/byte accounting. */
+export function highlightCacheStats(): { size: number; bytes: number; keys: string[] } {
+  return {
+    size: highlightCache.size,
+    bytes: highlightCacheBytes,
+    keys: [...highlightCache.keys()],
+  };
+}
+
+/** Test-only cache insert; runs the same LRU + byte-budget eviction as live hits. */
+export function putHighlightForTest(theme: string, lang: string, code: string, html: string): void {
+  rememberHighlight(cacheKey(theme, lang, code), html);
+}
+
+export function getHighlightForTest(theme: string, lang: string, code: string): string | undefined {
+  return readHighlight(cacheKey(theme, lang, code));
+}
+
 function rememberHighlight(key: string, html: string): void {
-  if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
-    const oldest = highlightCache.keys().next().value;
-    if (oldest !== undefined) highlightCache.delete(oldest);
+  const bytes = entryBytes(key, html);
+  if (bytes > HIGHLIGHT_ENTRY_BYTES) return;
+  const existing = highlightCache.get(key);
+  if (existing) {
+    highlightCacheBytes -= existing.bytes;
+    highlightCache.delete(key);
   }
-  highlightCache.set(key, html);
+  while (
+    highlightCache.size >= HIGHLIGHT_CACHE_LIMIT ||
+    highlightCacheBytes + bytes > HIGHLIGHT_CACHE_BYTES
+  ) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest === undefined) break;
+    const evicted = highlightCache.get(oldest);
+    if (evicted) highlightCacheBytes -= evicted.bytes;
+    highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, { html, bytes });
+  highlightCacheBytes += bytes;
 }
 
 const LANGUAGE_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
@@ -134,7 +187,7 @@ function loadHighlighter(): Promise<CoreHighlighter> {
 
 async function highlightCode(code: string, lang: string, theme: string): Promise<string> {
   const key = cacheKey(theme, lang, code);
-  const hit = highlightCache.get(key);
+  const hit = readHighlight(key);
   if (hit !== undefined) return hit;
   const highlighter = await loadHighlighter();
   const canonical = normalizeLang(lang);
@@ -176,14 +229,14 @@ function normalizeLang(lang: string): string {
 export function CodeBlock({ code, lang = "" }: { code: string; lang?: string }) {
   const normalized = normalizeLang(lang);
   const theme = useResolvedTheme();
-  const initial = normalized === "mermaid" ? undefined : highlightCache.get(cacheKey(theme, normalized, code));
+  const initial = normalized === "mermaid" ? undefined : readHighlight(cacheKey(theme, normalized, code));
   const [html, setHtml] = useState<string | null>(() => initial ?? null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     if (normalized === "mermaid") return;
     let cancelled = false;
-    const hit = highlightCache.get(cacheKey(theme, normalized, code));
+    const hit = readHighlight(cacheKey(theme, normalized, code));
     if (hit !== undefined) {
       setHtml(hit);
       return () => {

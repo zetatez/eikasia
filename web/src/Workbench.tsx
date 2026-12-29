@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { Session } from "../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "./commandRunner";
 import { CommandPalette } from "./components/CommandPalette";
@@ -9,7 +9,11 @@ import { useMediaQuery, useVisualViewportHeight } from "./layout/hooks";
 import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
 import { WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
-import { useRuntime } from "./state/runtime";
+import {
+  shallowEqual,
+  useRuntimeActions,
+  useRuntimeSelector,
+} from "./state/runtime";
 import { clampRailWidth } from "./state/prefs";
 import { TranscriptIcon } from "./transcript/icons";
 
@@ -28,7 +32,6 @@ function isButtonLike(target: EventTarget | null): boolean {
 export function Workbench() {
   useVisualViewportHeight();
   const {
-    state,
     dispatch,
     prefs,
     setRailOpen,
@@ -37,7 +40,19 @@ export function Workbench() {
     rotatePane,
     openPanel,
     closePanel,
-  } = useRuntime();
+  } = useRuntimeActions();
+  const state = useRuntimeSelector(
+    (appState) => ({
+      workspaces: appState.workspaces,
+      activeCwd: appState.activeCwd,
+      sessions: appState.sessions,
+      error: appState.error,
+      connection: appState.connection,
+      config: appState.config,
+      ui: appState.ui,
+    }),
+    shallowEqual,
+  );
   const { runCommand, activeSession } = useCommandRunner();
 
   const runCommandRef = useRef(runCommand);
@@ -48,9 +63,13 @@ export function Workbench() {
   activeRef.current = activeSession;
 
   const workspace = state.workspaces[state.activeCwd];
-  const openSessions = (workspace?.sessions ?? [])
-    .map((id) => state.sessions.find((session) => session.id === id))
-    .filter((session): session is Session => Boolean(session));
+  const openSessions = useMemo(
+    () =>
+      (workspace?.sessions ?? [])
+        .map((id) => state.sessions.find((session) => session.id === id))
+        .filter((session): session is Session => Boolean(session)),
+    [state.sessions, workspace],
+  );
   const focusedId =
     workspace?.focused && openSessions.some((session) => session.id === workspace.focused)
       ? workspace.focused
@@ -68,6 +87,11 @@ export function Workbench() {
     [dispatch, setRailOpen],
   );
   const railWidth = prefs.railWidth === null ? undefined : `${clampRailWidth(prefs.railWidth)}px`;
+  const onPaneFocus = useCallback((id: string) => focusPane(id), [focusPane]);
+  const onPaneNew = useCallback(() => {
+    void runCommandRef.current("new");
+  }, []);
+  const onPaneBrowse = useCallback(() => openPanel("browse", { purpose: "new" }), [openPanel]);
 
   useEffect(() => {
     // The top status row is gone; keep failures visible by surfacing them as
@@ -330,9 +354,9 @@ export function Workbench() {
             sessions={openSessions}
             focusedId={focusedId}
             layout={layout}
-            onFocus={(id) => focusPane(id)}
-            onNew={() => void runCommand("new")}
-            onBrowse={() => openPanel("browse", { purpose: "new" })}
+            onFocus={onPaneFocus}
+            onNew={onPaneNew}
+            onBrowse={onPaneBrowse}
           />
         </main>
         {focusedSession ? <Composer session={focusedSession} /> : null}

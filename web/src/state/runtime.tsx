@@ -6,7 +6,7 @@ import {
   useMemo,
   useReducer,
   useRef,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { EikasiaError } from "../../../clients/ts/src/index.ts";
@@ -157,10 +157,138 @@ export interface RuntimeValue {
 
 export const RuntimeContext = createContext<RuntimeValue | null>(null);
 
-export function useRuntime(): RuntimeValue {
+/** Stable action refs (rpc/dispatch/etc.). Never changes identity on state
+ * updates, so components subscribing only here never re-render on SSE deltas. */
+export type RuntimeActions = Omit<RuntimeValue, "state">;
+export const RuntimeActionsContext = createContext<RuntimeActions | null>(null);
+
+/** External store used by `useRuntimeSelector` so subscribers re-render only
+ * when their selected slice changes instead of on every dispatched action. */
+export interface RuntimeStore {
+  getState: () => AppState;
+  subscribe: (listener: () => void) => () => void;
+}
+export const RuntimeStoreContext = createContext<RuntimeStore | null>(null);
+
+/** Mutable external store bridge fed from the reducer; subscribers are notified
+ * only when a state transition lands, and selectors decide re-renders. */
+export function createRuntimeStore(initial: AppState): RuntimeStore & {
+  setState: (state: AppState) => void;
+  notify: () => void;
+} {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  return {
+    getState: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setState: (next) => {
+      if (next === current) return;
+      current = next;
+    },
+    notify,
+  };
+}
+
+function useRuntimeStoreValue(): RuntimeValue {
   const value = useContext(RuntimeContext);
   if (!value) throw new Error("useRuntime must be used inside RuntimeProvider");
   return value;
+}
+
+/**
+ * Subscribe to one derived slice of `state`. `selector` must return a stable
+ * value (primitive, memoised object, or the same sub-object) for a slice to
+ * stay quiet; `isEqual` lets callers compare freshly-built tuples/objects.
+ */
+export function useRuntimeSelector<T>(
+  selector: (state: AppState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const store = useContext(RuntimeStoreContext);
+  if (!store) throw new Error("useRuntimeSelector must be used inside RuntimeProvider");
+  const state = store.getState();
+  const selectorRef = useRef(selector);
+  const isEqualRef = useRef(isEqual);
+  selectorRef.current = selector;
+  isEqualRef.current = isEqual;
+  const cacheRef = useRef<{ state: AppState; value: T } | null>(null);
+  // Compute during render so a selector that closes over new props (e.g. a
+  // different sessionId) cannot return the previous slice.
+  const next = selector(state);
+  const cached = cacheRef.current;
+  if (!cached || cached.state !== state || !isEqual(cached.value, next)) {
+    cacheRef.current = { state, value: next };
+  } else {
+    cacheRef.current = { state, value: cached.value };
+  }
+  const subscribe = useCallback(
+    (listener: () => void) => store.subscribe(listener),
+    [store],
+  );
+  const getSnapshot = useCallback((): T => {
+    const current = store.getState();
+    const cached = cacheRef.current;
+    if (cached && cached.state === current) return cached.value;
+    const next = selectorRef.current(current);
+    if (cached && isEqualRef.current(cached.value, next)) {
+      cacheRef.current = { state: current, value: cached.value };
+      return cached.value;
+    }
+    cacheRef.current = { state: current, value: next };
+    return next;
+  }, [store]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Stable action-bag subscription: never triggers a re-render on state change. */
+export function useRuntimeActions(): RuntimeActions {
+  const actions = useContext(RuntimeActionsContext);
+  if (!actions) throw new Error("useRuntimeActions must be used inside RuntimeProvider");
+  return actions;
+}
+
+/** Non-subscribing state getter for event handlers and async callbacks. */
+export function useRuntimeStateGetter(): () => AppState {
+  const store = useContext(RuntimeStoreContext);
+  return useCallback(() => {
+    if (!store) throw new Error("useRuntimeStateGetter must be used inside RuntimeProvider");
+    return store.getState();
+  }, [store]);
+}
+
+export function useRuntime(): RuntimeValue {
+  const value = useRuntimeStoreValue();
+  return value;
+}
+
+/** Shallow equality for selector results that build small tuples/objects. */
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ka = Object.keys(a as Record<string, unknown>);
+  const kb = Object.keys(b as Record<string, unknown>);
+  if (ka.length !== kb.length) return false;
+  for (const key of ka) {
+    if (!Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -250,6 +378,12 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 export function RuntimeProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, initialAppState);
+  const storeRef = useRef<ReturnType<typeof createRuntimeStore> | null>(null);
+  if (!storeRef.current) storeRef.current = createRuntimeStore(state);
+  storeRef.current.setState(state);
+  useEffect(() => {
+    storeRef.current?.notify();
+  }, [state]);
   const narrow = useMediaQuery("(max-width: 959px)");
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
@@ -686,6 +820,12 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       cwd: key,
       patch: { sessions, focused, dirty: true },
     });
+    // The session is no longer visible in any workspace: drop its transcript
+    // cache (drafts/images stay untouched in the composer store).
+    const stillOpen = Object.entries(current.workspaces).some(
+      ([cwd, ws]) => cwd !== key && ws.sessions.includes(sessionId),
+    );
+    if (!stillOpen) dispatch({ type: "transcript/release", sessionId });
     // Closing an untouched pane mirrors the TUI: discard the empty session so
     // opening and closing a thread does not leave a row in the picker forever.
     const transcript = current.transcripts[sessionId];
@@ -1524,9 +1664,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     rpc,
   ]);
 
-  const value = useMemo<RuntimeValue>(
+  const actions = useMemo<RuntimeActions>(
     () => ({
-      state,
       dispatch,
       prefs: prefsApi.prefs,
       setTheme: prefsApi.setTheme,
@@ -1573,7 +1712,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       applyPluginCommandResult,
     }),
     [
-      state,
       prefsApi.prefs,
       prefsApi.setTheme,
       prefsApi.setColorscheme,
@@ -1619,12 +1757,18 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       applyPluginCommandResult,
     ],
   );
+  const value = useMemo<RuntimeValue>(() => ({ state, ...actions }), [state, actions]);
+  const store = storeRef.current;
 
   return (
     <RuntimeContext.Provider value={value}>
-      <MathPrefsContext.Provider value={prefsApi.prefs.math}>
-        {children}
-      </MathPrefsContext.Provider>
+      <RuntimeStoreContext.Provider value={store}>
+        <RuntimeActionsContext.Provider value={actions}>
+          <MathPrefsContext.Provider value={prefsApi.prefs.math}>
+            {children}
+          </MathPrefsContext.Provider>
+        </RuntimeActionsContext.Provider>
+      </RuntimeStoreContext.Provider>
     </RuntimeContext.Provider>
   );
 }

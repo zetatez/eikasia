@@ -1,15 +1,15 @@
 import { useEffect } from "react";
 import { LoginPage } from "./auth/LoginPage";
-import { RuntimeProvider, useRuntime } from "./state/runtime";
+import { RuntimeProvider, useRuntimeSelector } from "./state/runtime";
 import { Workbench } from "./Workbench";
 
 function AppGate() {
-  const { state } = useRuntime();
+  const auth = useRuntimeSelector((state) => state.auth);
   useEffect(() => {
-    document.title = state.auth === "authenticated" ? "eikasia" : "eikasia · sign in";
-  }, [state.auth]);
+    document.title = auth === "authenticated" ? "eikasia" : "eikasia · sign in";
+  }, [auth]);
 
-  if (state.auth === "probing") {
+  if (auth === "probing") {
     return (
       <main className="splash-screen" role="status" aria-live="polite">
         <div className="splash-card">
@@ -20,7 +20,7 @@ function AppGate() {
       </main>
     );
   }
-  if (state.auth === "unauthenticated") {
+  if (auth === "unauthenticated") {
     return <LoginPage />;
   }
   return <Workbench />;
