@@ -1094,6 +1094,7 @@ fn a_config_problem_is_reported_before_the_first_frame() {
         started_at_ms: 0,
         exe: String::new(),
         sha256: String::new(),
+        restart_pending: false,
     });
     assert!(app.config_problem().is_some(), "hello must not clear it");
 

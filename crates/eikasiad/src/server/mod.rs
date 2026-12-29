@@ -1594,8 +1594,6 @@ pub async fn run_with_options(
     Ok(())
 }
 
-/// Remove a stale socket, but never steal one from a live daemon.
-///
 impl Daemon {
     /// Sessions currently running a turn, by id. `turns` catches a turn whose
     /// status has not been flushed yet; the persisted status covers one that
@@ -1718,6 +1716,8 @@ impl Daemon {
     }
 }
 
+/// Remove a stale socket, but never steal one from a live daemon.
+///
 /// Windows binds a named pipe, which leaves no file behind, so only the Unix
 /// listener calls this.
 #[cfg(unix)]
@@ -2330,14 +2330,14 @@ pub(crate) struct Daemon {
     share_sessions: std::sync::Mutex<HashMap<String, ShareSession>>,
     /// Failed share logins per share id, so guessing stays expensive.
     share_failures: std::sync::Mutex<HashMap<String, PairingFailures>>,
-}
-
     /// A `daemon.restart --when-idle` waiting for all turns to end.
     restart_pending: AtomicBool,
     /// Wakes the run loop when a restart became due (immediate or idle).
     restart_signal: Notify,
     /// `force=true` bypasses the idle check on the next restart wake-up.
     restart_force: AtomicBool,
+}
+
 #[derive(Debug, Clone)]
 struct PairingCode {
     expires_at: i64,
@@ -2970,10 +2970,10 @@ impl Daemon {
             }
         }
         self.emit_value("turn.completed", params);
-    }
-
         // A `daemon.restart --when-idle` becomes due once the last turn ends.
         self.wake_restart_if_pending().await;
+    }
+
     fn emit_event(&self, event: &Event) {
         self.emit("session.event", event);
     }
@@ -5711,12 +5711,12 @@ pub(crate) async fn test_daemon(config: Config) -> Result<Arc<Daemon>> {
         share_sessions: std::sync::Mutex::new(HashMap::new()),
         share_failures: std::sync::Mutex::new(HashMap::new()),
         queue_pumps: std::sync::Mutex::new(HashSet::new()),
+        restart_pending: AtomicBool::new(false),
+        restart_force: AtomicBool::new(false),
+        restart_signal: Notify::new(),
         alive: Arc::new(AtomicBool::new(true)),
     }))
 }
 
 #[cfg(test)]
-        restart_pending: AtomicBool::new(false),
-        restart_force: AtomicBool::new(false),
-        restart_signal: Notify::new(),
 mod tests;

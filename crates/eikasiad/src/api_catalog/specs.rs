@@ -126,7 +126,8 @@ pub fn specs() -> Vec<MethodSpec> {
                     "model": { "type": "string" },
                     "base_url": { "type": "string" },
                     "sessions": { "type": "integer" },
-                    "max_parallel_subagents": { "type": "integer" }
+                    "max_parallel_subagents": { "type": "integer" },
+                    "restart_pending": { "type": "boolean" }
                 }),
             ),
             P,
@@ -1535,6 +1536,30 @@ pub fn specs() -> Vec<MethodSpec> {
             obj(
                 &["lines"],
                 json!({ "lines": { "type": "array", "items": { "type": "string" } } }),
+            ),
+            P,
+        ),
+        d(
+            "daemon.restart",
+            "Restart the daemon, optionally waiting for running turns to finish.",
+            obj(
+                &[],
+                json!({
+                    "when_idle": { "type": "boolean" },
+                    "force": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["status", "scheduled", "message"],
+                json!({
+                    "status": { "type": "string" },
+                    "scheduled": { "type": "boolean" },
+                    "busy_sessions": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "message": { "type": "string" }
+                }),
             ),
             P,
         ),

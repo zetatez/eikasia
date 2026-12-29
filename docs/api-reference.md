@@ -3062,6 +3062,34 @@ _No parameters._
 }
 ```
 
+### `daemon.restart`
+
+Restart the daemon, optionally waiting for running turns to finish. Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"daemon.restart","params":{"force":false,"when_idle":false}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `force` | boolean | no |  |
+| `when_idle` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "scheduled": false,
+  "status": "string"
+}
+```
+
 ### `commands.list`
 
 Custom prompt commands visible from a session's workspace. Scope: `read`. Read-only.
@@ -3811,6 +3839,7 @@ Delivered on the Unix socket, on the TCP stream, and as `data:` frames on `GET /
 | `integration.updated` | `IntegrationState` |
 | `plugin.settings.changed` | `{plugin, values}` |
 | `config.warning`, `config.error` | `{message}` |
+| `daemon.restarting` | `{scheduled, when_idle, force, status, busy_sessions, message}` |
 | `stream.lagged` | The subscriber fell behind; re-read with `session.events` |
 
 Event `kind` values are `user_message`, `assistant_message`, `tool_call`, `tool_result`,

@@ -460,6 +460,33 @@ pub struct DoctorReport {
     pub lines: Vec<String>,
 }
 
+/// `daemon.restart`: ask the daemon to restart itself after the current work
+/// settles.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DaemonRestartParams {
+    /// When true, wait until no session has a running turn; when false, refuse
+    /// if a turn is active unless `force` is set.
+    #[serde(default)]
+    pub when_idle: bool,
+    /// Restart immediately even if a turn is running.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Result of `daemon.restart`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DaemonRestartResult {
+    /// `restarting` when the daemon will restart now, `scheduled` when it
+    /// waits for running turns to finish.
+    pub status: String,
+    /// True when a restart is pending or already started.
+    pub scheduled: bool,
+    /// Busy sessions that block an immediate restart.
+    #[serde(default)]
+    pub busy_sessions: Vec<String>,
+    pub message: String,
+}
+
 /// Lifecycle of a session goal, following the opencode `/goal` plugin:
 /// `active` goals are reviewed and continued after each turn, `paused` goals
 /// stay visible but do not run on their own, and `complete` goals are done.
@@ -1671,6 +1698,9 @@ pub struct HelloResult {
     /// SHA-256 of that executable at startup; empty when it could not be read.
     #[serde(default)]
     pub sha256: String,
+    /// True while a `daemon.restart --when-idle` is waiting for turns to end.
+    #[serde(default)]
+    pub restart_pending: bool,
 }
 
 fn default_max_parallel_subagents() -> usize {

@@ -3273,3 +3273,12 @@ async fn turn_ledger_cache_appends_incrementally_and_matches_a_full_build() {
     let _ = ledger1;
     let _ = std::fs::remove_dir_all(&daemon.data_dir);
 }
+
+#[test]
+fn daemon_restart_requires_the_full_owner_scope() {
+    assert_eq!(
+        required_scope("daemon.restart"),
+        TokenScope::Full,
+        "restarting the daemon is daemon-wide control"
+    );
+}

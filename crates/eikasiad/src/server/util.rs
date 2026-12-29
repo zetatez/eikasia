@@ -275,7 +275,8 @@ pub(crate) fn required_scope(method: &str) -> TokenScope {
         | "plugin.disable"
         | "plugin.settings.set"
         | "mcp.set_enabled"
-        | "mcp.reload" => TokenScope::Full,
+        | "mcp.reload"
+        | "daemon.restart" => TokenScope::Full,
         "hello"
         | "ping"
         | "stats"

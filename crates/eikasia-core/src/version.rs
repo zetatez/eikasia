@@ -211,6 +211,7 @@ mod tests {
             started_at_ms: 0,
             exe: String::new(),
             sha256: String::new(),
+            restart_pending: false,
         }
     }
 

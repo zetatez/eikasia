@@ -1461,3 +1461,157 @@ async fn http_rpc_reuses_one_connection_for_several_requests_body() -> anyhow::R
     let _ = tokio::fs::remove_dir_all(&dir).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn daemon_restart_waits_for_a_running_turn_and_fires_once_idle() -> anyhow::Result<()> {
+    run_test(
+        "daemon_restart_waits_for_a_running_turn_and_fires_once_idle",
+        daemon_restart_waits_for_a_running_turn_and_fires_once_idle_body(),
+    )
+    .await
+}
+
+async fn daemon_restart_waits_for_a_running_turn_and_fires_once_idle_body() -> anyhow::Result<()> {
+    let dir = temp_dir("restart-when-idle");
+    std::fs::create_dir_all(&dir)?;
+
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mock = tokio::spawn(mock_provider_gated(
+        listener,
+        Arc::clone(&bodies),
+        Arc::clone(&release),
+    ));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+
+    let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fired_hook = Arc::clone(&fired);
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run_with_options(
+            config,
+            socket.clone(),
+            dir.join("data"),
+            eikasiad::RunOptions {
+                exec_on_restart: false,
+                restart_hook: Some(Arc::new(move || {
+                    fired_hook.fetch_add(1, Ordering::SeqCst);
+                })),
+            },
+        ),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request("session.create", json!({"name": "restart", "cwd": dir}))
+        .await?;
+    let session_id = created.session.id.clone();
+    let first: SubmitResult = client
+        .request(
+            "prompt.submit",
+            json!({"session_id": session_id, "text": "hold this turn"}),
+        )
+        .await?;
+    assert!(!first.queued);
+
+    // While the turn is running, a plain restart is refused (busy), while
+    // `when_idle` schedules it and reports the busy session.
+    assert_eq!(
+        client.request_error("daemon.restart", json!({})).await?,
+        "busy"
+    );
+    let scheduled: eikasia_core::DaemonRestartResult = client
+        .request("daemon.restart", json!({"when_idle": true}))
+        .await?;
+    assert!(scheduled.scheduled);
+    assert_eq!(scheduled.status, "scheduled");
+    assert_eq!(scheduled.busy_sessions, vec![session_id.clone()]);
+    assert_eq!(fired.load(Ordering::SeqCst), 0, "must not fire while busy");
+
+    let hello: HelloResult = client.request("hello", Value::Null).await?;
+    assert!(hello.restart_pending, "hello reports the pending restart");
+
+    // Once the turn settles, the daemon leaves its accept loop and runs the
+    // restart hook exactly once.
+    for _ in 0..100 {
+        if !bodies.lock().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    release.notify_waiters();
+    for _ in 0..200 {
+        if fired.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fired.load(Ordering::SeqCst), 1, "restart fires once idle");
+
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn daemon_restart_fires_immediately_when_no_turn_is_running() -> anyhow::Result<()> {
+    run_test(
+        "daemon_restart_fires_immediately_when_no_turn_is_running",
+        daemon_restart_fires_immediately_when_no_turn_is_running_body(),
+    )
+    .await
+}
+
+async fn daemon_restart_fires_immediately_when_no_turn_is_running_body() -> anyhow::Result<()> {
+    let dir = temp_dir("restart-idle");
+    std::fs::create_dir_all(&dir)?;
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = "http://127.0.0.1:9/v1".into();
+    config.default_provider_mut().model = "mock-model".into();
+    config.default_provider_mut().api_key = None;
+
+    let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fired_hook = Arc::clone(&fired);
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run_with_options(
+            config,
+            socket.clone(),
+            dir.join("data"),
+            eikasiad::RunOptions {
+                exec_on_restart: false,
+                restart_hook: Some(Arc::new(move || {
+                    fired_hook.fetch_add(1, Ordering::SeqCst);
+                })),
+            },
+        ),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+
+    let result: eikasia_core::DaemonRestartResult =
+        client.request("daemon.restart", json!({})).await?;
+    assert!(result.scheduled);
+    assert_eq!(result.status, "restarting");
+    assert!(result.busy_sessions.is_empty());
+    for _ in 0..200 {
+        if fired.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fired.load(Ordering::SeqCst), 1);
+
+    daemon.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}

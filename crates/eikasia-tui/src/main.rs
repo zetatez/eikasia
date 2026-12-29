@@ -59,6 +59,7 @@ async fn run() -> Result<()> {
             Ok(())
         }
         Command::Daemon => daemon(&cli).await,
+        Command::Restart { when_idle, force } => restart(&cli, when_idle, force).await,
         Command::Doctor { json } => doctor(&cli, json).await,
         Command::SandboxCheck { json } => sandbox_check(&cli, json).await,
         Command::Completion { shell } => completion(&shell),
@@ -279,6 +280,12 @@ enum Command {
     },
     Status {
         json: bool,
+    },
+    Restart {
+        /// Wait for running turns instead of refusing while they are active.
+        when_idle: bool,
+        /// Restart even while turns are running.
+        force: bool,
     },
     Pick {
         query: Option<String>,
@@ -855,6 +862,14 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
         "status" => {
             let json = take_switch(&mut args, "--json");
             Ok(Command::Status { json })
+        }
+        "restart" => {
+            let when_idle = take_switch(&mut args, "--when-idle");
+            let force = take_switch(&mut args, "--force");
+            if !args.is_empty() {
+                bail!("usage: eka restart [--when-idle] [--force]");
+            }
+            Ok(Command::Restart { when_idle, force })
         }
         "pick" => {
             let query = take_flag(&mut args, "--query")?;
@@ -1726,6 +1741,7 @@ async fn status(cli: &Cli, json: bool) -> Result<()> {
                 "endpoint": cli.endpoint.to_string(),
                 "model": hello.model,
                 "base_url": hello.base_url,
+                "restart_pending": hello.restart_pending,
             },
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
@@ -1736,6 +1752,9 @@ async fn status(cli: &Cli, json: bool) -> Result<()> {
         "eikasiad {} pid {} on {}",
         hello.version, hello.pid, cli.endpoint
     );
+    if hello.restart_pending {
+        println!("restart pending: waiting for running turns to finish");
+    }
     println!(
         "{} session(s): {} running, {} awaiting approval, {} awaiting input, {} error",
         sessions.len(),
@@ -1753,6 +1772,20 @@ async fn status(cli: &Cli, json: bool) -> Result<()> {
             session.cwd.display()
         );
     }
+    Ok(())
+}
+
+async fn restart(cli: &Cli, when_idle: bool, force: bool) -> Result<()> {
+    let mut client = cli.connect().await?;
+    let result: eikasia_core::DaemonRestartResult = serde_json::from_value(
+        client
+            .request(
+                "daemon.restart",
+                json!({ "when_idle": when_idle, "force": force }),
+            )
+            .await?,
+    )?;
+    println!("{}", result.message);
     Ok(())
 }
 
@@ -3623,10 +3656,14 @@ async fn doctor(cli: &Cli, json: bool) -> Result<()> {
                 "sessions": hello.sessions,
                 "model": hello.model,
                 "base_url": hello.base_url,
+                "restart_pending": hello.restart_pending,
             }),
             None => json!({ "reachable": false }),
         },
     );
+    if hello.as_ref().is_some_and(|hello| hello.restart_pending) {
+        lines.push("restart  pending (waiting for running turns to finish)".to_string());
+    }
 
     match &config {
         Ok((config, warnings)) => {
@@ -4871,6 +4908,8 @@ COMMANDS:
                                2 denied, 3 turn failed, 4 timeout, 5 schema mismatch
     sandbox check [--json]     show the effective sandbox policy without a daemon
     doctor [--json]            diagnose config, paths and daemon
+    restart [--when-idle] [--force]
+                               restart the daemon now, or after running turns finish
     completion <bash|zsh|fish>
                                print a shell completion script
     daemon                     start/attach the daemon and print its status
@@ -5206,5 +5245,36 @@ mod tests {
         coordinator.role = eikasia_core::ProjectRole::Coordinator;
         let sessions = vec![coordinator];
         assert!(session_for_cwd(&sessions, &cwd).is_none());
+    }
+
+    #[test]
+    fn restart_parses_when_idle_and_force_flags() {
+        match parse_command("restart".to_string(), Vec::new()).unwrap() {
+            Command::Restart { when_idle, force } => {
+                assert!(!when_idle);
+                assert!(!force);
+            }
+            _ => panic!("expected restart"),
+        }
+        match parse_command("restart".to_string(), vec!["--when-idle".to_string()]).unwrap() {
+            Command::Restart { when_idle, force } => {
+                assert!(when_idle);
+                assert!(!force);
+            }
+            _ => panic!("expected restart --when-idle"),
+        }
+        match parse_command(
+            "restart".to_string(),
+            vec!["--force".into(), "--when-idle".into()],
+        )
+        .unwrap()
+        {
+            Command::Restart { when_idle, force } => {
+                assert!(when_idle);
+                assert!(force);
+            }
+            _ => panic!("expected restart --force --when-idle"),
+        }
+        assert!(parse_command("restart".to_string(), vec!["extra".into()]).is_err());
     }
 }

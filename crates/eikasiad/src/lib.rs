@@ -47,7 +47,7 @@ pub use eikasia_core::log;
 pub use eikasia_core::oauth;
 pub use eikasia_core::{log_debug, log_error, log_info, log_warn};
 
-pub use server::run;
+pub use server::{run, run_with_options, RunOptions};
 
 #[cfg(test)]
 mod tests {

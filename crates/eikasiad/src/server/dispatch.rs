@@ -124,6 +124,7 @@ impl Daemon {
                 started_at_ms: self.started_at_ms,
                 exe: self.exe.display().to_string(),
                 sha256: self.exe_sha256.clone(),
+                restart_pending: self.restart_pending.load(Ordering::SeqCst),
             })?),
             "ping" => Ok(json!({ "pong": true, "ts": now_ms() })),
             "session.list" => {
@@ -580,6 +581,13 @@ impl Daemon {
                 let model = self.use_model(params.model)?;
                 self.emit_value("model.updated", json!({ "model": model, "default": true }));
                 Ok(serde_json::to_value(ModelUseResult { model })?)
+            }
+            "daemon.restart" => {
+                let params: eikasia_core::DaemonRestartParams =
+                    parse_params(request.params.clone())?;
+                let result: eikasia_core::DaemonRestartResult =
+                    self.request_restart(params.when_idle, params.force).await?;
+                Ok(serde_json::to_value(result)?)
             }
             "config.reload" => {
                 let paths = self.reload_config().await?;
