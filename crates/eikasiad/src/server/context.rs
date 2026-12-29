@@ -962,6 +962,9 @@ impl Daemon {
             route.context_tokens,
             config.provider_runtime.max_output_tokens as usize,
         );
+        if config.context.configured_budget_tokens().is_some() {
+            return Some(budget);
+        }
         Some(
             self.context_limits
                 .failure_budget(&key)

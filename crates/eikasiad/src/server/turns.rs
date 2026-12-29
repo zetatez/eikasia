@@ -732,8 +732,11 @@ impl Daemon {
     }
 
     /// Budget for one request. An explicit window or `context.budget_tokens`
-    /// wins; otherwise use the budget learned from this route's real traffic,
-    /// falling back to the conservative default until a task needs more.
+    /// wins over the learned probe; otherwise use the budget learned from this
+    /// route's real traffic, falling back to the conservative default until a
+    /// task needs more. A real context-length failure lowers the result, but
+    /// `observe_failure` never learns below the window-relative floor, so an
+    /// explicit budget is capped rather than silently overridden.
     pub(super) fn context_budget(
         &self,
         config: &Config,
@@ -746,6 +749,13 @@ impl Daemon {
             context_tokens,
             route.max_output_tokens as usize,
         );
+        // An explicit `context.budget_tokens` is the user's ceiling and must
+        // not be silently overridden by a learned value; the failure cap only
+        // applies to the automatic budget, whose floor already follows the
+        // model window inside `context_limits`.
+        if config.context.configured_budget_tokens().is_some() {
+            return budget;
+        }
         // A known window is only an upper bound: a provider can advertise more
         // than it accepts. Once a real request has failed, keep the budget at
         // or below what was proven to work instead of repeating the error.

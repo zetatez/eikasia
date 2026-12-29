@@ -1581,6 +1581,8 @@ pub async fn run_with_options(
     // Background processes are children of this daemon; take them with us.
     daemon.processes.kill_all().await;
     daemon.plugins.shutdown().await;
+    // Persist any learned budget growth still held in memory by the throttle.
+    daemon.context_limits.flush();
     if restarting {
         if let Some(hook) = options.restart_hook.as_ref() {
             hook();
@@ -5022,10 +5024,13 @@ impl Daemon {
             route.context_tokens,
             config.provider_runtime.max_output_tokens as usize,
         );
-        let budget = self
-            .context_limits
-            .failure_budget(&key)
-            .map_or(budget, |failure| budget.min(failure));
+        let budget = if config.context.configured_budget_tokens().is_some() {
+            budget
+        } else {
+            self.context_limits
+                .failure_budget(&key)
+                .map_or(budget, |failure| budget.min(failure))
+        };
         // The system prompt is never truncated: it states how the agent works,
         // and cutting it silently drops part of that contract. Report the size
         // here instead, so an oversized custom prompt or a large agent/ skill

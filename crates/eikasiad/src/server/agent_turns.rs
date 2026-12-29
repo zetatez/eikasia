@@ -596,6 +596,10 @@ impl Daemon {
             }
         }
         self.clear_approvals(&session_id, "turn finished").await;
+        // Successes keep the learned budget in memory to avoid a disk write per
+        // near-full request; persist any pending growth now that the turn has
+        // settled. Failures were already written by `observe_failure`.
+        self.context_limits.flush();
         // Naming is deliberately off the critical path: the turn has already
         // completed, and a provider hiccup falls back to a local title. Spawn
         // it so a slow or hanging provider call cannot delay this turn's
@@ -1538,6 +1542,10 @@ impl Daemon {
         // Learned from this route's real traffic; probes by growing only when
         // an actual task needs more context.
         let limit_key = crate::context_limits::key(&route.endpoint, &route.model);
+        // The floor a learned budget may shrink to follows the window the
+        // route actually advertises. Without a known window the conservative
+        // absolute floor still lets probing converge on a smaller endpoint.
+        let route_window = self.context_window_for(&model, route.context_tokens).await;
         let (max_retries, retry_base, retry_max) = (
             config.provider_runtime.retry_attempts,
             Duration::from_millis(config.provider_runtime.retry_base_ms.max(1)),
@@ -1879,6 +1887,7 @@ impl Daemon {
                         &limit_key,
                         sent,
                         ledger.budget_tokens(),
+                        route_window,
                     ) {
                         crate::log_info!(
                             "eikasiad: turn {turn_id} context budget raised to {budget} tokens after a {sent}-token request"
@@ -1940,6 +1949,7 @@ impl Daemon {
                             estimated_prompt as u64,
                             err.context_limit_hint(),
                             reserve,
+                            route_window,
                         ) {
                             crate::log_error!(
                                 "eikasiad: turn {turn_id} context-length error; learned budget {budget} tokens"
