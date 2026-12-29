@@ -16,7 +16,7 @@ function configWith(slots: ThemeSlots): WebConfig {
       ],
       custom: [],
     },
-    layouts: { enabled: ["buttom"], default: "buttom" },
+    layouts: { enabled: ["stack-up"], default: "stack-up" },
     images: { max_prompt_images: 4, max_image_bytes: 1024 },
     features: {},
   };

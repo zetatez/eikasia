@@ -2719,10 +2719,13 @@ enum PaneLayout {
     /// `stack-horizontal` parse here.
     Rows,
     /// A master pane on top and the remaining panes side by side below it.
-    StackVert,
+    /// Legacy names `stack-vert` and `stack-vertical` parse here.
+    StackDown,
     /// A master pane across the bottom and the remaining panes side by side
     /// above it. The master is still pane 1; only its edge is flipped.
-    Buttom,
+    /// Legacy names `buttom`, `bottom`, `main-bottom` and `bottom-master`
+    /// parse here.
+    StackUp,
     /// dwm's `layout_hacker`: equally sized cards cascading from the top-left,
     /// with the focused card on top.
     Hacker,
@@ -2740,8 +2743,8 @@ impl PaneLayout {
             Self::FibonacciDiagonal => "fibonacci-diagonal",
             Self::Grid => "grid",
             Self::Rows => "rows",
-            Self::StackVert => "stack-vert",
-            Self::Buttom => "buttom",
+            Self::StackDown => "stack-down",
+            Self::StackUp => "stack-up",
             Self::Hacker => "hacker",
             Self::Columns => "columns",
         }
@@ -2756,8 +2759,10 @@ impl PaneLayout {
             "fibonacci-diagonal" | "fibonacci-dwindle" | "dwindle" => Some(Self::FibonacciDiagonal),
             "grid" => Some(Self::Grid),
             "rows" | "horizontal" | "stack-hori" | "stack-horizontal" => Some(Self::Rows),
-            "stack-vert" | "stack-vertical" => Some(Self::StackVert),
-            "buttom" | "main-bottom" | "bottom-master" => Some(Self::Buttom),
+            "stack-down" | "stack-vert" | "stack-vertical" => Some(Self::StackDown),
+            "stack-up" | "buttom" | "bottom" | "main-bottom" | "bottom-master" => {
+                Some(Self::StackUp)
+            }
             "hacker" => Some(Self::Hacker),
             "columns" | "column" | "columns-only" | "col" => Some(Self::Columns),
             _ => None,
@@ -2769,12 +2774,12 @@ impl PaneLayout {
     /// opens on it; the rest keep their previous relative order.
     fn default_order() -> Vec<Self> {
         vec![
-            Self::Buttom,
+            Self::StackUp,
             Self::Fibonacci,
             Self::FibonacciDiagonal,
             Self::Grid,
             Self::Rows,
-            Self::StackVert,
+            Self::StackDown,
             Self::Hacker,
             Self::Tabby,
             Self::Columns,
@@ -2788,8 +2793,8 @@ impl PaneLayout {
             Self::FibonacciDiagonal => WorkspaceLayout::FibonacciDiagonal,
             Self::Grid => WorkspaceLayout::Grid,
             Self::Rows => WorkspaceLayout::Rows,
-            Self::StackVert => WorkspaceLayout::StackVert,
-            Self::Buttom => WorkspaceLayout::Buttom,
+            Self::StackDown => WorkspaceLayout::StackDown,
+            Self::StackUp => WorkspaceLayout::StackUp,
             Self::Hacker => WorkspaceLayout::Hacker,
             Self::Columns => WorkspaceLayout::Columns,
         }
@@ -2802,8 +2807,8 @@ impl PaneLayout {
             WorkspaceLayout::FibonacciDiagonal => Self::FibonacciDiagonal,
             WorkspaceLayout::Grid => Self::Grid,
             WorkspaceLayout::Rows => Self::Rows,
-            WorkspaceLayout::StackVert => Self::StackVert,
-            WorkspaceLayout::Buttom => Self::Buttom,
+            WorkspaceLayout::StackDown => Self::StackDown,
+            WorkspaceLayout::StackUp => Self::StackUp,
             WorkspaceLayout::Hacker => Self::Hacker,
             WorkspaceLayout::Columns => Self::Columns,
         }
@@ -5506,8 +5511,8 @@ fn layout_pane_rects(layout: PaneLayout, area: Rect, count: usize) -> Vec<Rect> 
         PaneLayout::Fibonacci => fibonacci_pane_rects(area, count),
         PaneLayout::FibonacciDiagonal => fibonacci_diagonal_pane_rects(area, count),
         PaneLayout::Grid => grid_pane_rects(area, count),
-        PaneLayout::StackVert => stack_pane_rects(area, count, false),
-        PaneLayout::Buttom => stack_pane_rects(area, count, true),
+        PaneLayout::StackDown => stack_pane_rects(area, count, false),
+        PaneLayout::StackUp => stack_pane_rects(area, count, true),
         PaneLayout::Hacker => hacker_pane_rects(area, count),
         PaneLayout::Columns => columns_pane_rects(area, count),
         PaneLayout::Tabby => vec![area],

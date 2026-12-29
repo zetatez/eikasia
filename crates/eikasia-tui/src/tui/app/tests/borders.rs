@@ -161,9 +161,9 @@ fn tiny_terminals_do_not_panic_or_layout_panes() {
 /// skipped: the old `width < 4` early return left the whole slot blank.
 #[test]
 fn a_pane_narrower_than_four_columns_still_draws_its_frame() {
-    // Grid with 6 panes in a 20-column body: 3 columns of 6 cells; StackVert
+    // Grid with 6 panes in a 20-column body: 3 columns of 6 cells; StackDown
     // with 7 panes in the same body: the tail columns are 2 cells wide.
-    let mut app = app_with_layout(PaneLayout::StackVert, 7);
+    let mut app = app_with_layout(PaneLayout::StackDown, 7);
     let buffer = pane_buffer(&mut app, 20, 12);
     let narrow: Vec<Rect> = app
         .pane_areas
@@ -250,7 +250,7 @@ fn switching_layout_leaves_no_old_border_inside_the_new_frame() {
     let mut app = app_with_panes(&["a", "b", "c", "d"]);
     app.layout = PaneLayout::Fibonacci;
     let _ = pane_buffer(&mut app, 80, 24);
-    app.layout = PaneLayout::Buttom;
+    app.layout = PaneLayout::StackUp;
     let buffer = pane_buffer(&mut app, 80, 24);
     for rect in app.pane_areas.iter().filter(|rect| rect.width >= 4) {
         let right = rect.x + rect.width - 1;

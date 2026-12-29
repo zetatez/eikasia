@@ -34,11 +34,20 @@ pub enum WorkspaceLayout {
     /// and `stack-horizontal` are read as this layout.
     #[serde(alias = "horizontal", alias = "stack-hori", alias = "stack-horizontal")]
     Rows,
-    /// One master pane above columns of the remaining panes.
-    StackVert,
-    /// One master pane below a row of the remaining panes.
-    #[serde(alias = "main-bottom")]
-    Buttom,
+    /// One master pane above columns of the remaining panes. Legacy names
+    /// `stack-vert` and `stack-vertical` are read as this layout.
+    #[serde(alias = "stack-vert", alias = "stack-vertical")]
+    StackDown,
+    /// One master pane below a row of the remaining panes. Legacy names
+    /// `buttom`, `bottom`, `main-bottom` and `bottom-master` are read as this
+    /// layout.
+    #[serde(
+        alias = "buttom",
+        alias = "bottom",
+        alias = "main-bottom",
+        alias = "bottom-master"
+    )]
+    StackUp,
     /// All panes in one row of columns: one pane fills the width, two split
     /// it evenly, and three or more give the first column up to half the
     /// width while reserving room for the other visible panes.
@@ -367,10 +376,10 @@ mod tests {
     }
 
     #[test]
-    fn old_main_bottom_layout_loads_as_buttom() {
+    fn old_main_bottom_layout_loads_as_stack_up() {
         let active: ActiveWorkspace =
             serde_json::from_str(r#"{"sessions":["s1"],"layout":"main-bottom"}"#).unwrap();
-        assert_eq!(active.layout, Some(WorkspaceLayout::Buttom));
+        assert_eq!(active.layout, Some(WorkspaceLayout::StackUp));
     }
 
     #[test]
@@ -412,8 +421,8 @@ mod tests {
             (WorkspaceLayout::FibonacciDiagonal, "fibonacci-diagonal"),
             (WorkspaceLayout::Grid, "grid"),
             (WorkspaceLayout::Rows, "rows"),
-            (WorkspaceLayout::StackVert, "stack-vert"),
-            (WorkspaceLayout::Buttom, "buttom"),
+            (WorkspaceLayout::StackDown, "stack-down"),
+            (WorkspaceLayout::StackUp, "stack-up"),
             (WorkspaceLayout::Columns, "columns"),
         ] {
             let active = ActiveWorkspace {

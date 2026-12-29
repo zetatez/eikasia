@@ -199,7 +199,7 @@ impl Daemon {
             .map(|layout| layout.as_str().to_string())
             .collect();
         let enabled = if enabled.is_empty() {
-            vec!["buttom".to_string()]
+            vec!["stack-up".to_string()]
         } else {
             enabled
         };

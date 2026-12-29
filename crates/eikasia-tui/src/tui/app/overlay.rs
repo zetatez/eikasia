@@ -2135,8 +2135,14 @@ impl App {
             "layout-fibonacci" | "fibonacci" => self.set_layout(PaneLayout::Fibonacci),
             "layout-fibonacci-diagonal" => self.set_layout(PaneLayout::FibonacciDiagonal),
             "layout-grid" => self.set_layout(PaneLayout::Grid),
-            "layout-stack-vert" => self.set_layout(PaneLayout::StackVert),
-            "layout-buttom" | "layout-main-bottom" => self.set_layout(PaneLayout::Buttom),
+            "layout-stack-down" | "layout-stack-vert" | "layout-stack-vertical" => {
+                self.set_layout(PaneLayout::StackDown)
+            }
+            "layout-stack-up"
+            | "layout-buttom"
+            | "layout-bottom"
+            | "layout-main-bottom"
+            | "layout-bottom-master" => self.set_layout(PaneLayout::StackUp),
             "layout-hacker" => self.set_layout(PaneLayout::Hacker),
             "layout-columns" | "layout-column" => self.set_layout(PaneLayout::Columns),
             "layout-cycle" => self.cycle_layout(),

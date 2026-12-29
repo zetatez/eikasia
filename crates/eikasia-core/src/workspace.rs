@@ -34,11 +34,20 @@ pub enum WorkspaceLayout {
     /// and `stack-horizontal` are read as this layout.
     #[serde(alias = "horizontal", alias = "stack-hori", alias = "stack-horizontal")]
     Rows,
-    /// One master pane above columns of the remaining panes.
-    StackVert,
-    /// One master pane below a row of the remaining panes.
-    #[serde(alias = "main-bottom")]
-    Buttom,
+    /// One master pane above columns of the remaining panes. Legacy names
+    /// `stack-vert` and `stack-vertical` are read as this layout.
+    #[serde(alias = "stack-vert", alias = "stack-vertical")]
+    StackDown,
+    /// One master pane below a row of the remaining panes. Legacy names
+    /// `buttom`, `bottom`, `main-bottom` and `bottom-master` are read as this
+    /// layout.
+    #[serde(
+        alias = "buttom",
+        alias = "bottom",
+        alias = "main-bottom",
+        alias = "bottom-master"
+    )]
+    StackUp,
     /// All panes in one row of columns: one pane fills the width, two split
     /// it evenly, and three or more give the first column half the width
     /// while the rest shrink geometrically.
@@ -56,8 +65,8 @@ impl WorkspaceLayout {
             Self::Grid => "grid",
             Self::FibonacciDiagonal => "fibonacci-diagonal",
             Self::Rows => "rows",
-            Self::StackVert => "stack-vert",
-            Self::Buttom => "buttom",
+            Self::StackDown => "stack-down",
+            Self::StackUp => "stack-up",
             Self::Columns => "columns",
             Self::Fibonacci => "fibonacci",
         }
@@ -73,8 +82,10 @@ impl WorkspaceLayout {
             "grid" => Some(Self::Grid),
             "fibonacci-diagonal" | "fibonacci-dwindle" | "dwindle" => Some(Self::FibonacciDiagonal),
             "rows" | "horizontal" | "stack-hori" | "stack-horizontal" => Some(Self::Rows),
-            "stack-vert" | "stack-vertical" => Some(Self::StackVert),
-            "buttom" | "bottom" | "main-bottom" | "bottom-master" => Some(Self::Buttom),
+            "stack-down" | "stack-vert" | "stack-vertical" => Some(Self::StackDown),
+            "stack-up" | "buttom" | "bottom" | "main-bottom" | "bottom-master" => {
+                Some(Self::StackUp)
+            }
             "columns" | "column" | "columns-only" | "col" => Some(Self::Columns),
             "fibonacci" => Some(Self::Fibonacci),
             _ => None,
@@ -303,14 +314,20 @@ mod tests {
         for (raw, expected) in [
             ("dwindle", WorkspaceLayout::FibonacciDiagonal),
             ("fibonacci-dwindle", WorkspaceLayout::FibonacciDiagonal),
-            ("main-bottom", WorkspaceLayout::Buttom),
-            ("bottom-master", WorkspaceLayout::Buttom),
+            ("stack-up", WorkspaceLayout::StackUp),
+            ("buttom", WorkspaceLayout::StackUp),
+            ("bottom", WorkspaceLayout::StackUp),
+            ("main-bottom", WorkspaceLayout::StackUp),
+            ("bottom-master", WorkspaceLayout::StackUp),
             ("stack-horizontal", WorkspaceLayout::Rows),
             ("rows", WorkspaceLayout::Rows),
             ("horizontal", WorkspaceLayout::Rows),
             ("stack-hori", WorkspaceLayout::Rows),
             ("stack_hori", WorkspaceLayout::Rows),
-            ("stack_vertical", WorkspaceLayout::StackVert),
+            ("stack-down", WorkspaceLayout::StackDown),
+            ("stack-vert", WorkspaceLayout::StackDown),
+            ("stack-vertical", WorkspaceLayout::StackDown),
+            ("stack_vertical", WorkspaceLayout::StackDown),
             ("column", WorkspaceLayout::Columns),
             ("COL", WorkspaceLayout::Columns),
             ("GRID", WorkspaceLayout::Grid),
@@ -349,6 +366,41 @@ mod tests {
             );
         }
         assert!(WorkspaceLayout::parse_name("horizontal-split").is_none());
+    }
+
+    #[test]
+    fn stack_layouts_are_canonical_and_legacy_names_deserialize_to_them() {
+        for (canonical, variant, legacy) in [
+            (
+                "stack-up",
+                WorkspaceLayout::StackUp,
+                &["buttom", "bottom", "main-bottom", "bottom-master"][..],
+            ),
+            (
+                "stack-down",
+                WorkspaceLayout::StackDown,
+                &["stack-vert", "stack-vertical"][..],
+            ),
+        ] {
+            assert_eq!(variant.as_str(), canonical);
+            assert_eq!(
+                serde_json::to_string(&variant).unwrap(),
+                format!("\"{canonical}\"")
+            );
+            let parsed: WorkspaceLayout =
+                serde_json::from_str(&format!("\"{canonical}\"")).expect(canonical);
+            assert_eq!(parsed, variant, "{canonical}");
+            for raw in legacy {
+                let parsed: WorkspaceLayout =
+                    serde_json::from_str(&format!("\"{raw}\"")).expect(raw);
+                assert_eq!(parsed, variant, "{raw}");
+                assert_eq!(
+                    serde_json::to_string(&parsed).unwrap(),
+                    format!("\"{canonical}\""),
+                    "{raw} must write back as {canonical}"
+                );
+            }
+        }
     }
 
     #[test]

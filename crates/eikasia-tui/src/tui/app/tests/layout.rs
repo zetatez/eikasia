@@ -430,13 +430,13 @@ fn rows_layout_uses_columns_weights_transposed() {
 }
 
 #[test]
-fn stack_vert_layout_puts_a_master_above_columns() {
+fn stack_down_layout_puts_a_master_above_columns() {
     let area = Rect::new(0, 0, 100, 40);
     assert_eq!(
-        layout_pane_rects(PaneLayout::StackVert, area, 1),
+        layout_pane_rects(PaneLayout::StackDown, area, 1),
         vec![area]
     );
-    let rects = layout_pane_rects(PaneLayout::StackVert, area, 4);
+    let rects = layout_pane_rects(PaneLayout::StackDown, area, 4);
     assert_eq!(rects.len(), 4);
     assert_eq!(rects[0], Rect::new(0, 0, 100, 20));
     // The remaining three share the lower half as columns.
@@ -446,10 +446,10 @@ fn stack_vert_layout_puts_a_master_above_columns() {
 }
 
 #[test]
-fn buttom_layout_keeps_the_master_first_above_the_row() {
+fn stack_up_layout_keeps_the_master_first_below_the_row() {
     let area = Rect::new(0, 0, 100, 40);
-    assert_eq!(layout_pane_rects(PaneLayout::Buttom, area, 1), vec![area]);
-    let rects = layout_pane_rects(PaneLayout::Buttom, area, 4);
+    assert_eq!(layout_pane_rects(PaneLayout::StackUp, area, 1), vec![area]);
+    let rects = layout_pane_rects(PaneLayout::StackUp, area, 4);
     assert_eq!(rects.len(), 4);
     // The master hugs the bottom edge but is still pane 1.
     assert_eq!(rects[0], Rect::new(0, 20, 100, 20));
@@ -490,7 +490,7 @@ fn grid_layout_centres_rows_of_cells() {
 #[test]
 fn stack_layout_survives_a_zero_height_body() {
     let area = Rect::new(0, 0, 100, 0);
-    for layout in [PaneLayout::Rows, PaneLayout::StackVert, PaneLayout::Buttom] {
+    for layout in [PaneLayout::Rows, PaneLayout::StackDown, PaneLayout::StackUp] {
         let rects = layout_pane_rects(layout, area, 4);
         assert_eq!(rects.len(), 4);
         for rect in &rects {
@@ -518,7 +518,15 @@ fn layout_names_accept_void_spellings() {
     );
     assert_eq!(
         PaneLayout::from_name("stack-vertical"),
-        Some(PaneLayout::StackVert)
+        Some(PaneLayout::StackDown)
+    );
+    assert_eq!(
+        PaneLayout::from_name("stack-down"),
+        Some(PaneLayout::StackDown)
+    );
+    assert_eq!(
+        PaneLayout::from_name("stack-vert"),
+        Some(PaneLayout::StackDown)
     );
     assert_eq!(
         PaneLayout::from_name("fibonacci_diagonal"),
@@ -530,11 +538,17 @@ fn layout_names_accept_void_spellings() {
         Some(PaneLayout::FibonacciDiagonal)
     );
     assert_eq!(PaneLayout::from_name("grid"), Some(PaneLayout::Grid));
-    assert_eq!(PaneLayout::from_name("buttom"), Some(PaneLayout::Buttom));
+    assert_eq!(PaneLayout::from_name("buttom"), Some(PaneLayout::StackUp));
+    assert_eq!(PaneLayout::from_name("bottom"), Some(PaneLayout::StackUp));
+    assert_eq!(PaneLayout::from_name("stack-up"), Some(PaneLayout::StackUp));
     // The earlier spelling keeps working for configs written before the rename.
     assert_eq!(
         PaneLayout::from_name("main-bottom"),
-        Some(PaneLayout::Buttom)
+        Some(PaneLayout::StackUp)
+    );
+    assert_eq!(
+        PaneLayout::from_name("bottom-master"),
+        Some(PaneLayout::StackUp)
     );
     assert_eq!(PaneLayout::from_name("columns"), Some(PaneLayout::Columns));
     assert_eq!(PaneLayout::from_name("column"), Some(PaneLayout::Columns));
@@ -680,7 +694,35 @@ fn layout_columns_command_switches_layout() {
 }
 
 #[test]
-fn columns_is_last_in_default_order_and_buttom_stays_startup_default() {
+fn layout_stack_commands_accept_new_names_and_legacy_aliases() {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app_with_panes(&["a", "b", "c"]);
+
+    app.run_action("layout-stack-down", &tx);
+    assert_eq!(app.layout, PaneLayout::StackDown);
+    assert_eq!(app.status, "layout: stack-down");
+    app.run_action("layout-stack-vert", &tx);
+    assert_eq!(app.layout, PaneLayout::StackDown);
+    app.run_action("layout-stack-vertical", &tx);
+    assert_eq!(app.layout, PaneLayout::StackDown);
+
+    app.run_action("layout-stack-up", &tx);
+    assert_eq!(app.layout, PaneLayout::StackUp);
+    assert_eq!(app.status, "layout: stack-up");
+    for legacy in [
+        "layout-buttom",
+        "layout-bottom",
+        "layout-main-bottom",
+        "layout-bottom-master",
+    ] {
+        app.run_action("layout-stack-down", &tx);
+        app.run_action(legacy, &tx);
+        assert_eq!(app.layout, PaneLayout::StackUp, "{legacy}");
+    }
+}
+
+#[test]
+fn columns_is_last_in_default_order_and_stack_up_stays_startup_default() {
     let order = PaneLayout::default_order();
     assert_eq!(order.len(), 9);
     assert_eq!(
@@ -690,9 +732,23 @@ fn columns_is_last_in_default_order_and_buttom_stays_startup_default() {
             .count(),
         1
     );
-    assert_eq!(order[0], PaneLayout::Buttom);
+    assert_eq!(order[0], PaneLayout::StackUp);
+    assert_eq!(
+        order,
+        vec![
+            PaneLayout::StackUp,
+            PaneLayout::Fibonacci,
+            PaneLayout::FibonacciDiagonal,
+            PaneLayout::Grid,
+            PaneLayout::Rows,
+            PaneLayout::StackDown,
+            PaneLayout::Hacker,
+            PaneLayout::Tabby,
+            PaneLayout::Columns,
+        ]
+    );
     assert_eq!(order.last(), Some(&PaneLayout::Columns));
-    assert_eq!(App::new(None).layout, PaneLayout::Buttom);
+    assert_eq!(App::new(None).layout, PaneLayout::StackUp);
 }
 
 #[test]
@@ -930,8 +986,8 @@ fn restoring_a_disabled_layout_keeps_the_first_enabled_one() {
 #[test]
 fn new_apps_start_in_the_first_enabled_layout() {
     // No saved workspace, so the startup layout is `[layout] enabled[0]`.
-    // The shipped default starts with `buttom`.
-    assert_eq!(App::new(None).layout, PaneLayout::Buttom);
+    // The shipped default starts with `stack-up`.
+    assert_eq!(App::new(None).layout, PaneLayout::StackUp);
 }
 
 #[test]
@@ -947,14 +1003,14 @@ fn an_empty_order_falls_back_to_the_first_default_layout() {
     let mut app = App::new(None);
     app.set_layout_order(&[]);
     assert_eq!(app.layout, PaneLayout::default_order()[0]);
-    assert_eq!(app.layout, PaneLayout::Buttom);
+    assert_eq!(app.layout, PaneLayout::StackUp);
 }
 
 #[test]
 fn a_saved_layout_wins_over_the_first_enabled_one() {
     let mut app = App::new(None);
-    // Enabled first entry is `buttom`; the saved layout must still win.
-    app.set_layout_order(&["buttom".into(), "tabby".into()]);
+    // Enabled first entry is `stack-up`; the saved layout must still win.
+    app.set_layout_order(&["stack-up".into(), "tabby".into()]);
     app.restore_workspace(ActiveWorkspace {
         sessions: Vec::new(),
         focused: None,
@@ -966,7 +1022,7 @@ fn a_saved_layout_wins_over_the_first_enabled_one() {
     // to the new first entry when that layout is no longer enabled.
     app.set_layout_order(&["tabby".into(), "grid".into()]);
     assert_eq!(app.layout, PaneLayout::Tabby);
-    app.set_layout_order(&["grid".into(), "buttom".into()]);
+    app.set_layout_order(&["grid".into(), "stack-up".into()]);
     assert_eq!(app.layout, PaneLayout::Grid);
 }
 
@@ -1019,8 +1075,8 @@ fn every_layout_renders_a_three_pane_session_set() {
         PaneLayout::Fibonacci,
         PaneLayout::FibonacciDiagonal,
         PaneLayout::Grid,
-        PaneLayout::StackVert,
-        PaneLayout::Buttom,
+        PaneLayout::StackDown,
+        PaneLayout::StackUp,
         PaneLayout::Hacker,
         PaneLayout::Columns,
     ] {
@@ -2586,19 +2642,19 @@ fn composer_fits_a_tiny_terminal() {
     assert!(row.contains("hi"), "{row}");
 }
 
-/// Two panes under the default `inherit` palette and the default `Buttom`
+/// Two panes under the default `inherit` palette and the default `StackUp`
 /// layout: the separator between them is the focused lower pane's top frame,
 /// drawn in the semantic accent fallback rather than `Reset`; the terminal
 /// edge stays a visible muted frame.
 #[test]
 fn pane_separator_is_visible_in_the_inherit_theme() {
     let mut app = app_with_panes(&["a", "b"]);
-    assert_eq!(app.layout, PaneLayout::Buttom);
+    assert_eq!(app.layout, PaneLayout::StackUp);
     assert_eq!(composer_frame(app.theme), Color::Rgb(122, 162, 247));
     let buffer = frame_buffer(&mut app, 80, 20);
     let lower = app.pane_areas[0];
     let upper = app.pane_areas[1];
-    assert!(lower.y > upper.y, "Buttom stacks the focused master below");
+    assert!(lower.y > upper.y, "StackUp stacks the focused master below");
 
     // Horizontal separator: the lower pane's rounded top border.
     let sep_row = lower.y;

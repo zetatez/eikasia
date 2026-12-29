@@ -2585,12 +2585,12 @@ impl Default for LayoutConfig {
         Self {
             enabled: vec![
                 // First entry: the layout a fresh launch starts in.
-                "buttom".to_string(),
+                "stack-up".to_string(),
                 "fibonacci".to_string(),
                 "fibonacci-diagonal".to_string(),
                 "grid".to_string(),
                 "rows".to_string(),
-                "stack-vert".to_string(),
+                "stack-down".to_string(),
                 "hacker".to_string(),
                 "tabby".to_string(),
                 "columns".to_string(),
@@ -8029,21 +8029,24 @@ snapshots = false
     }
 
     /// The startup layout is `[layout] enabled[0]`, so the shipped default must
-    /// put `buttom` first and keep the merged `rows` layout in place of the old
+    /// put `stack-up` first and keep the merged `rows` layout in place of the old
     /// horizontal/stack-hori pair.
     #[test]
-    fn the_default_layout_order_starts_with_buttom() {
+    fn the_default_layout_order_starts_with_stack_up() {
         let default = LayoutConfig::default();
-        assert_eq!(default.enabled.first().map(String::as_str), Some("buttom"));
+        assert_eq!(
+            default.enabled.first().map(String::as_str),
+            Some("stack-up")
+        );
         assert_eq!(
             default.enabled,
             vec![
-                "buttom",
+                "stack-up",
                 "fibonacci",
                 "fibonacci-diagonal",
                 "grid",
                 "rows",
-                "stack-vert",
+                "stack-down",
                 "hacker",
                 "tabby",
                 "columns",
@@ -8096,6 +8099,23 @@ snapshots = false
             .collect();
         assert_eq!(names, ["horizontal", "stack-hori", "tabby"]);
         for raw in &config.layout.enabled {
+            assert!(
+                crate::workspace::WorkspaceLayout::parse_name(raw).is_some(),
+                "legacy entry {raw} should still be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_stack_layout_names_still_parse_to_renamed_variants() {
+        for raw in [
+            "buttom",
+            "bottom",
+            "main-bottom",
+            "bottom-master",
+            "stack-vert",
+            "stack-vertical",
+        ] {
             assert!(
                 crate::workspace::WorkspaceLayout::parse_name(raw).is_some(),
                 "legacy entry {raw} should still be accepted"

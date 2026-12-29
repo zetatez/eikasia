@@ -139,14 +139,14 @@ describe("uploads and web config", () => {
       vi.fn(async () =>
         jsonResponse({
           version: "0.9",
-          layouts: { enabled: ["buttom", "grid"], default: "buttom" },
+          layouts: { enabled: ["stack-up", "grid"], default: "stack-up" },
           images: { max_prompt_images: 8, max_image_bytes: 1000 },
           features: { uploads: true },
         }),
       ),
     );
     await expect(fetchWebConfig()).resolves.toMatchObject({
-      layouts: { default: "buttom" },
+      layouts: { default: "stack-up" },
       images: { max_prompt_images: 8 },
     });
   });

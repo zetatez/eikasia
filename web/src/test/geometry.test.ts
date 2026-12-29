@@ -9,6 +9,7 @@ import {
   paneDrawOrder,
   shouldTabbyFallback,
 } from "../layout/geometry";
+import { DEFAULT_LAYOUTS, LAYOUT_LABELS } from "../layout/layoutNames";
 
 const AREA = { x: 0, y: 0, w: 800, h: 600 };
 
@@ -89,17 +90,36 @@ describe("TUI layout geometry", () => {
     ]);
   });
 
-  it("stack-vert and buttom place the master correctly", () => {
-    expect(layoutPaneRects("stack-vert", AREA, 3)).toEqual([
+  it("stack-down and stack-up place the master correctly", () => {
+    expect(layoutPaneRects("stack-down", AREA, 3)).toEqual([
       { x: 0, y: 0, w: 800, h: 300 },
       { x: 0, y: 300, w: 400, h: 300 },
       { x: 400, y: 300, w: 400, h: 300 },
     ]);
-    expect(layoutPaneRects("buttom", AREA, 3)).toEqual([
+    expect(layoutPaneRects("stack-up", AREA, 3)).toEqual([
       { x: 0, y: 300, w: 800, h: 300 },
       { x: 0, y: 0, w: 400, h: 300 },
       { x: 400, y: 0, w: 400, h: 300 },
     ]);
+    // The legacy names produce exactly the same rectangles.
+    expect(layoutPaneRects("stack-vert", AREA, 3)).toEqual(
+      layoutPaneRects("stack-down", AREA, 3),
+    );
+    expect(layoutPaneRects("stack-vertical", AREA, 3)).toEqual(
+      layoutPaneRects("stack-down", AREA, 3),
+    );
+    expect(layoutPaneRects("buttom", AREA, 3)).toEqual(
+      layoutPaneRects("stack-up", AREA, 3),
+    );
+    expect(layoutPaneRects("bottom", AREA, 3)).toEqual(
+      layoutPaneRects("stack-up", AREA, 3),
+    );
+    expect(layoutPaneRects("main-bottom", AREA, 3)).toEqual(
+      layoutPaneRects("stack-up", AREA, 3),
+    );
+    expect(layoutPaneRects("bottom-master", AREA, 3)).toEqual(
+      layoutPaneRects("stack-up", AREA, 3),
+    );
   });
 
   it("columns uses geometric weights and supports a readable minimum width", () => {
@@ -125,8 +145,35 @@ describe("TUI layout geometry", () => {
 
   it("tabby returns the whole area and aliases normalise", () => {
     expect(layoutPaneRects("tabby", AREA, 4)).toEqual([AREA]);
-    expect(normalizeLayoutName("main-bottom")).toBe("buttom");
+    expect(normalizeLayoutName("stack-up")).toBe("stack-up");
+    expect(normalizeLayoutName("stack-down")).toBe("stack-down");
+    expect(normalizeLayoutName("buttom")).toBe("stack-up");
+    expect(normalizeLayoutName("bottom")).toBe("stack-up");
+    expect(normalizeLayoutName("main-bottom")).toBe("stack-up");
+    expect(normalizeLayoutName("bottom-master")).toBe("stack-up");
+    expect(normalizeLayoutName("stack-vert")).toBe("stack-down");
+    expect(normalizeLayoutName("stack-vertical")).toBe("stack-down");
     expect(normalizeLayoutName("dwindle")).toBe("fibonacci-diagonal");
+  });
+
+  it("default layouts and labels use the canonical stack names", () => {
+    expect(DEFAULT_LAYOUTS).toEqual([
+      "stack-up",
+      "fibonacci",
+      "fibonacci-diagonal",
+      "grid",
+      "rows",
+      "stack-down",
+      "hacker",
+      "tabby",
+      "columns",
+    ]);
+    expect(DEFAULT_LAYOUTS).not.toContain("buttom");
+    expect(DEFAULT_LAYOUTS).not.toContain("stack-vert");
+    expect(LAYOUT_LABELS["stack-up"]).toBe("Stack up");
+    expect(LAYOUT_LABELS["stack-down"]).toBe("Stack down");
+    expect(LAYOUT_LABELS["buttom"]).toBeUndefined();
+    expect(LAYOUT_LABELS["stack-vert"]).toBeUndefined();
   });
 
   it("narrow containers temporarily fall back to tabby without changing layout", () => {

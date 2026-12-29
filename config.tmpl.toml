@@ -500,7 +500,7 @@ preset = "inherit"
 
 # --- Layout: Space l cycle order (case-insensitive, _ = -; defaults all nine, first starts fresh); rows: columns-style decreasing heights; columns: 16 cells minimum when multiple panes fit, scrolls with focus ---
 [layout]
-enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-vert", "hacker", "tabby", "columns"]
+enabled = ["stack-up", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-down", "hacker", "tabby", "columns"]
 
 # --- Keys: overrides replace action defaults (comma-separated binds several); leader chords use "leader X" ---
 [keys]

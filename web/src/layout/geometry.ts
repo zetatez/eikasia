@@ -302,10 +302,17 @@ export function rowsPaneRects(
 export function normalizeLayoutName(raw: string): string {
   const name = raw.trim().toLowerCase().replace(/_/g, "-");
   if (name === "dwindle" || name === "fibonacci-dwindle") return "fibonacci-diagonal";
-  if (name === "main-bottom" || name === "bottom-master") return "buttom";
+  if (
+    name === "buttom" ||
+    name === "bottom" ||
+    name === "main-bottom" ||
+    name === "bottom-master"
+  ) {
+    return "stack-up";
+  }
   if (name === "column" || name === "columns-only" || name === "col") return "columns";
   if (name === "horizontal" || name === "stack-hori" || name === "stack-horizontal") return "rows";
-  if (name === "stack-vertical") return "stack-vert";
+  if (name === "stack-vert" || name === "stack-vertical") return "stack-down";
   return name;
 }
 
@@ -325,9 +332,9 @@ export function layoutPaneRects(
       return fibonacciDiagonalPaneRects(area, count);
     case "grid":
       return gridPaneRects(area, count);
-    case "stack-vert":
+    case "stack-down":
       return stackPaneRects(area, count, false);
-    case "buttom":
+    case "stack-up":
       return stackPaneRects(area, count, true);
     case "hacker":
       return hackerPaneRects(area, count);

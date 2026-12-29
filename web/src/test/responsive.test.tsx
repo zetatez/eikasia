@@ -147,8 +147,8 @@ describe("PaneGrid responsive layout fallback", () => {
     ];
     viewportWidth = 800;
     viewportHeight = 500;
-    renderGrid("stack-vert", four);
-    // 4 stack-vert panes at 800px wide give each slave pane ~266px < 280px.
+    renderGrid("stack-down", four);
+    // 4 stack-down panes at 800px wide give each slave pane ~266px < 280px.
     expect(screen.getByTestId("tabby-tabs")).toBeInTheDocument();
   });
 

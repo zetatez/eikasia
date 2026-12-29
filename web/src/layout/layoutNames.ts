@@ -1,22 +1,22 @@
 export const DEFAULT_LAYOUTS = [
-  "buttom",
+  "stack-up",
   "fibonacci",
   "fibonacci-diagonal",
   "grid",
   "rows",
-  "stack-vert",
+  "stack-down",
   "hacker",
   "tabby",
   "columns",
 ] as const;
 
 export const LAYOUT_LABELS: Record<string, string> = {
-  buttom: "Buttom",
+  "stack-up": "Stack up",
   fibonacci: "Fibonacci",
   "fibonacci-diagonal": "Fibonacci diagonal",
   grid: "Grid",
   rows: "Rows",
-  "stack-vert": "Stack vertical",
+  "stack-down": "Stack down",
   hacker: "Hacker",
   tabby: "Tabby",
   columns: "Columns",
@@ -31,7 +31,7 @@ export function resolveLayout(
   enabled: string[],
   fallback: string,
 ): string {
-  const list = enabled.length > 0 ? enabled : ["buttom"];
+  const list = enabled.length > 0 ? enabled : ["stack-up"];
   if (saved) {
     const match = list.find((item) => item === saved);
     if (match) return match;
