@@ -45,6 +45,10 @@ const PREPARED_CACHE: usize = 32;
 /// block the writer, and separate connections let concurrent SELECTs run in
 /// parallel instead of serializing behind one mutex.
 const READ_POOL_SIZE: usize = 4;
+/// Newest events per session that event pruning never removes, even when they
+/// are old and audit-only or covered by a compaction. Keeps transcript tails,
+/// attach pages and recently undone work intact.
+pub const KEEP_RECENT_EVENTS: usize = 200;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -3708,6 +3712,17 @@ impl Store {
             .context("credential task failed")?
     }
 
+    pub async fn prune_events_async(
+        self: &Arc<Self>,
+        cutoff_ms: i64,
+        kinds: Option<Vec<String>>,
+    ) -> Result<usize> {
+        let store = Arc::clone(self);
+        tokio::task::spawn_blocking(move || store.prune_events(cutoff_ms, kinds.as_deref()))
+            .await
+            .context("event prune task failed")?
+    }
+
     pub async fn reclaim_space_async(self: &Arc<Self>) -> Result<()> {
         let store = Arc::clone(self);
         tokio::task::spawn_blocking(move || store.reclaim_space())
@@ -4453,6 +4468,189 @@ impl Store {
             params![cutoff_ms],
         )?;
         Ok(removed)
+    }
+
+    /// Delete old events that no reader depends on, in bounded batches.
+    ///
+    /// Conservative by design: an event is deleted only when it is older than
+    /// `cutoff_ms` **and** one of these holds:
+    /// - it is audit-only metadata: `permission_evaluated`, `status_changed`,
+    ///   `process_started`, `process_exited`, `hook_run`;
+    /// - a later `/clear` boundary (`context_cleared`) already excludes it from
+    ///   provider context (`seq < cleared_seq`) and it is a `tool_call`;
+    /// - a `context_compacted` event supersedes it and it is a `tool_call`.
+    ///
+    /// `tool_result` rows are never deleted because a result pairs with its
+    /// assistant `tool_call` by id; deleting one side would orphan the other
+    /// in the ledger. Assistant messages stay for the transcript's expand view.
+    ///
+    /// Never deleted: `undone` rows (they are the redo stack), the newest
+    /// [`KEEP_RECENT_EVENTS`] events of each session, policy events
+    /// (`context_*`, `user_message`, `assistant_message`, `snapshot`), and
+    /// anything not listed above. `kinds`, when given, further restricts the
+    /// delete to those kinds. Returns rows removed.
+    pub fn prune_events(&self, cutoff_ms: i64, kinds: Option<&[String]>) -> Result<usize> {
+        self.prune_events_with_keep(cutoff_ms, kinds, KEEP_RECENT_EVENTS)
+    }
+
+    fn prune_events_with_keep(
+        &self,
+        cutoff_ms: i64,
+        kinds: Option<&[String]>,
+        keep_recent: usize,
+    ) -> Result<usize> {
+        const BATCH: i64 = 1000;
+        let selected_kinds: Option<Vec<&'static str>> = kinds.map(|kinds| {
+            kinds
+                .iter()
+                .filter_map(|kind| kind.parse::<EventKind>().ok())
+                .map(EventKind::as_str)
+                .collect()
+        });
+        let mut conn = self.conn();
+        // Latest sequence per session that must be kept: the newest KEEP
+        // events, plus anything newer than the latest policy marker is never
+        // eligible anyway because eligibility only comes from dead ranges.
+        let keep_floor: std::collections::HashMap<String, u64> = {
+            let mut map = std::collections::HashMap::new();
+            let mut stmt =
+                conn.prepare("SELECT session_id, seq FROM events ORDER BY session_id, seq DESC")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+            })?;
+            let mut counts: std::collections::HashMap<String, usize> = Default::default();
+            for row in rows {
+                let (session_id, seq) = row?;
+                let count = counts.entry(session_id.clone()).or_default();
+                if *count < keep_recent {
+                    *count += 1;
+                    // Every event at or above the KEEP-th newest is protected;
+                    // since rows arrive descending, the last one we accept is
+                    // that boundary.
+                    map.insert(session_id, seq);
+                }
+            }
+            map
+        };
+        let dead_ranges: Vec<(String, u64, u64)> = {
+            let mut stmt = conn.prepare(
+                "SELECT session_id, seq, kind, payload FROM events
+                 WHERE kind IN ('context_cleared', 'context_compacted')",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)? as u64,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (session_id, seq, kind, payload) = row?;
+                if kind == "context_cleared" {
+                    if seq > 1 {
+                        out.push((session_id, 1, seq - 1));
+                    }
+                } else if kind == "context_compacted" {
+                    let Ok(value) = serde_json::from_str::<Value>(&payload) else {
+                        continue;
+                    };
+                    let (Some(from), Some(to)) = (
+                        value.get("from_seq").and_then(Value::as_u64),
+                        value.get("to_seq").and_then(Value::as_u64),
+                    ) else {
+                        continue;
+                    };
+                    if from <= to {
+                        out.push((session_id, from, to));
+                    }
+                }
+            }
+            out
+        };
+        let mut total = 0usize;
+        let mut cursor_rowid = 0i64;
+        loop {
+            let candidates: Vec<(i64, String, u64, String, i64)> = {
+                let mut stmt = conn.prepare(
+                    "SELECT rowid, session_id, seq, kind, undone FROM events
+                     WHERE ts < ?1 AND rowid > ?2 ORDER BY rowid LIMIT ?3",
+                )?;
+                let rows = stmt.query_map(params![cutoff_ms, cursor_rowid, BATCH], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? as u64,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                })?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            if candidates.is_empty() {
+                break;
+            }
+            if let Some((last_rowid, _, _, _, _)) = candidates.last() {
+                cursor_rowid = *last_rowid;
+            }
+            let mut removable: Vec<i64> = Vec::new();
+            for (rowid, session_id, seq, kind, undone) in &candidates {
+                if *undone != 0 {
+                    continue;
+                }
+                if let Some(kinds) = &selected_kinds {
+                    if !kinds.contains(&kind.as_str()) {
+                        continue;
+                    }
+                }
+                if keep_floor
+                    .get(session_id)
+                    .is_some_and(|floor| *seq >= *floor)
+                {
+                    continue;
+                }
+                let audit_only = matches!(
+                    kind.as_str(),
+                    "permission_evaluated"
+                        | "status_changed"
+                        | "process_started"
+                        | "process_exited"
+                        | "hook_run"
+                );
+                let policy_kind = matches!(
+                    kind.as_str(),
+                    "context_cleared"
+                        | "context_compacted"
+                        | "context_pinned"
+                        | "context_dropped"
+                        | "user_message"
+                        | "assistant_message"
+                        | "snapshot"
+                );
+                let covered = !policy_kind
+                    && kind.as_str() == "tool_call"
+                    && dead_ranges.iter().any(|(session, from, to)| {
+                        session == session_id && *seq >= *from && *seq <= *to
+                    });
+                if audit_only || covered {
+                    removable.push(*rowid);
+                }
+            }
+            if !removable.is_empty() {
+                let tx = conn.transaction()?;
+                for rowid in &removable {
+                    tx.execute("DELETE FROM events WHERE rowid = ?1", params![rowid])?;
+                }
+                tx.commit()?;
+                total += removable.len();
+            }
+            // A short batch means no older rows remain.
+            if candidates.len() < BATCH as usize {
+                break;
+            }
+        }
+        Ok(total)
     }
 
     /// Persist a browser owner session. `token_hash` is the SHA-256 of the
@@ -6351,6 +6549,126 @@ mod tests {
         store.create_session(&session("s1")).unwrap();
         store.reclaim_space().unwrap();
         assert!(store.get_session("s1").unwrap().is_some());
+    }
+
+    #[test]
+    fn prune_events_removes_only_old_dead_rows() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        for (kind, payload) in [
+            (
+                EventKind::UserMessage,
+                serde_json::json!({"text": "old user"}),
+            ),
+            (
+                EventKind::PermissionEvaluated,
+                serde_json::json!({"tool": "bash"}),
+            ),
+            (
+                EventKind::StatusChanged,
+                serde_json::json!({"status": "paused"}),
+            ),
+        ] {
+            store.append_event("s1", kind, payload).unwrap();
+        }
+        // Backdate everything so the cutoff can select the audit rows.
+        store
+            .conn()
+            .execute("UPDATE events SET ts = 1 WHERE session_id = 's1'", [])
+            .unwrap();
+        // A fresh cutoff keeps everything.
+        assert_eq!(store.prune_events(0, None).unwrap(), 0);
+        // The recent floor keeps every row of a small session.
+        assert_eq!(store.prune_events(1000, None).unwrap(), 0);
+        let removed = store.prune_events_with_keep(1000, None, 0).unwrap();
+        assert_eq!(removed, 2, "only audit-only kinds are dead");
+        let left = store.events("s1").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].kind, EventKind::UserMessage);
+    }
+
+    #[test]
+    fn prune_events_honours_the_kind_filter_and_recent_floor() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        for _ in 0..(KEEP_RECENT_EVENTS + 5) {
+            store
+                .append_event(
+                    "s1",
+                    EventKind::PermissionEvaluated,
+                    serde_json::json!({"tool": "bash"}),
+                )
+                .unwrap();
+        }
+        store
+            .conn()
+            .execute("UPDATE events SET ts = 1 WHERE session_id = 's1'", [])
+            .unwrap();
+
+        // Kind filter excludes the only kind present.
+        let kinds = vec!["snapshot".to_string()];
+        assert_eq!(store.prune_events(1000, Some(&kinds)).unwrap(), 0);
+        // Without the filter the old audit rows go, but the newest
+        // KEEP_RECENT_EVENTS always survive.
+        let removed = store.prune_events(1000, None).unwrap();
+        assert_eq!(removed, 5);
+        assert_eq!(
+            store.events("s1").unwrap().len(),
+            KEEP_RECENT_EVENTS,
+            "recent events are never pruned"
+        );
+    }
+
+    #[test]
+    fn prune_events_keeps_undone_and_compaction_coverage_safe() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        let first = store
+            .append_event("s1", EventKind::ToolCall, serde_json::json!({"id": "c1"}))
+            .unwrap();
+        let second = store
+            .append_event("s1", EventKind::ToolCall, serde_json::json!({"id": "c2"}))
+            .unwrap();
+        let third = store
+            .append_event(
+                "s1",
+                EventKind::ContextCompacted,
+                serde_json::json!({
+                    "from_seq": first.seq,
+                    "to_seq": second.seq,
+                    "messages": 1,
+                    "tokens": 10,
+                    "summary": "s"
+                }),
+            )
+            .unwrap();
+        // Mark the first call undone; it is the redo stack and must survive.
+        store
+            .conn()
+            .execute(
+                "UPDATE events SET undone = 1 WHERE session_id = 's1' AND seq = ?1",
+                params![first.seq as i64],
+            )
+            .unwrap();
+        store
+            .conn()
+            .execute("UPDATE events SET ts = 1 WHERE session_id = 's1'", [])
+            .unwrap();
+
+        // second is covered by the compaction summary; third is the summary
+        // itself; first is undone. Only second is eligible.
+        let removed = store.prune_events_with_keep(1000, None, 0).unwrap();
+        assert_eq!(removed, 1, "covered non-policy row removed once");
+        let conn = store.conn();
+        let mut stmt = conn
+            .prepare("SELECT seq FROM events WHERE session_id = 's1' ORDER BY seq")
+            .unwrap();
+        let left: Vec<u64> = stmt
+            .query_map([], |row| Ok(row.get::<_, i64>(0)? as u64))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(left, vec![first.seq, third.seq]);
     }
 
     fn task(id: &str, project_id: &str, write_set: Vec<WriteIntent>) -> Task {

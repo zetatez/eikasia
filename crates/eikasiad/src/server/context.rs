@@ -193,6 +193,16 @@ impl Daemon {
             report.credentials += self.store.delete_expired_credentials_async(cutoff).await?;
         }
 
+        if let Some(days) = config.events_days {
+            if days > 0 {
+                let cutoff = now.saturating_sub((days as i64).saturating_mul(DAY_MS));
+                report.events += self
+                    .store
+                    .prune_events_async(cutoff, config.event_kinds.clone())
+                    .await?;
+            }
+        }
+
         if config.process_log_days > 0 {
             report.process_logs += retention::sweep_process_logs(
                 &self.data_dir.join("processes"),
@@ -223,7 +233,7 @@ impl Daemon {
         }
 
         // Only pay for a checkpoint when a delete actually freed pages.
-        if report.sessions > 0 || report.credentials > 0 {
+        if report.sessions > 0 || report.credentials > 0 || report.events > 0 {
             self.store.reclaim_space_async().await?;
         }
 

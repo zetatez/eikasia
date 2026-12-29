@@ -779,6 +779,18 @@ listeners on loopback and reach them through an SSH tunnel.
 
 Referenced blobs are never removed by retention.
 
+`[retention]` bounds the SQLite log and on-disk artifacts. Windows are in
+days; `0` disables a category, and `events_days` defaults to unset (off).
+
+| Key                | Meaning                                                                                                                         |
+| ---                | ---                                                                                                                             |
+| `session_days`     | Delete sessions not opened for this many days, with their events/snapshots/logs (`0` keeps all; git worktrees are skipped)     |
+| `events_days`      | Prune old dead events: audit-only kinds (`permission_evaluated`, `status_changed`, `process_*`, `hook_run`), or `tool_call` rows already superseded by `/clear` or a `context_compacted` summary. Undone rows, the newest 200 events per session, policy events and `tool_result` rows are never touched. Unset = off. |
+| `event_kinds`      | Optional list restricting event pruning to those `EventKind` names; unset means every eligible kind                                      |
+| `daemon_log_days`  | Rotate the daemon log daily and delete rotated copies older than this (`7`)                                                     |
+| `process_log_days` | Delete process log files older than this (`14`)                                                                                 |
+| `credential_days`  | Delete revoked tokens and browser shares older than this (`90`); live credentials are never removed                             |
+
 `[math]` is TUI-side rendering of display math; the daemon ignores it:
 
 | Key                      | Meaning                                         |

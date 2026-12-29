@@ -2336,6 +2336,16 @@ pub struct RetentionConfig {
     /// Delete sessions no client opened for this many days, along with their
     /// events, snapshots and logs. 0 keeps every session forever.
     pub session_days: u64,
+    /// Delete events that are older than this many days and provably dead to
+    /// every reader (`undone` rows, audit-only kinds, or anything already
+    /// covered by a `/clear` boundary or a compaction summary). `None` leaves
+    /// the event log untouched.
+    #[serde(default)]
+    pub events_days: Option<u64>,
+    /// Restrict event pruning to these kinds. `None` still only deletes rows
+    /// that are covered by the safety rules above, whatever their kind.
+    #[serde(default)]
+    pub event_kinds: Option<Vec<String>>,
     /// Rotated daemon logs older than this many days are removed. The live
     /// `eikasiad.log` is always kept.
     pub daemon_log_days: u64,
@@ -2351,6 +2361,8 @@ impl Default for RetentionConfig {
     fn default() -> Self {
         Self {
             session_days: 90,
+            events_days: None,
+            event_kinds: None,
             daemon_log_days: 7,
             process_log_days: 14,
             credential_days: 90,
@@ -4409,6 +4421,22 @@ impl Config {
                 return Err(ConfigError::Invalid(format!(
                     "{name} must be at most 36500 (100 years)"
                 )));
+            }
+        }
+        if let Some(days) = self.retention.events_days {
+            if days > 36_500 {
+                return Err(ConfigError::Invalid(
+                    "retention.events_days must be at most 36500 (100 years)".into(),
+                ));
+            }
+        }
+        if let Some(kinds) = &self.retention.event_kinds {
+            for kind in kinds {
+                if kind.parse::<crate::EventKind>().is_err() {
+                    return Err(ConfigError::Invalid(format!(
+                        "retention.event_kinds contains unknown event kind {kind:?}"
+                    )));
+                }
             }
         }
         if !(50..=1200).contains(&self.math.dpi) {
@@ -9113,5 +9141,33 @@ auto_rename = false
         };
         assert!(!off.due(5));
         assert!(!off.due(10));
+    }
+
+    #[test]
+    fn retention_events_default_off_and_parse_kinds() {
+        let default = RetentionConfig::default();
+        assert_eq!(default.events_days, None);
+        assert_eq!(default.event_kinds, None);
+
+        let config: Config = toml::from_str(
+            "[retention]\nevents_days = 30\nevent_kinds = [\"permission_evaluated\"]\n",
+        )
+        .unwrap();
+        assert_eq!(config.retention.events_days, Some(30));
+        assert_eq!(
+            config.retention.event_kinds,
+            Some(vec!["permission_evaluated".to_string()])
+        );
+        config
+            .validate()
+            .expect("known kind and sane days validate");
+
+        let bad: Config = toml::from_str("[retention]\nevent_kinds = [\"not_a_kind\"]\n").unwrap();
+        assert!(bad.validate().is_err(), "unknown kinds are rejected");
+        let huge: Config = toml::from_str("[retention]\nevents_days = 99999\n").unwrap();
+        assert!(
+            huge.validate().is_err(),
+            "days are capped like the other windows"
+        );
     }
 }

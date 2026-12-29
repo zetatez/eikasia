@@ -1318,10 +1318,11 @@ pub async fn run_with_options(
             match retention.sweep_retention().await {
                 Ok(report) if !report.is_empty() => crate::log_info!(
                     "eikasiad: retention removed {} session(s), {} snapshot(s), {} over-cap \
-                     snapshot(s), {} process log(s), {} credential(s), {} rotated log(s)",
+                     snapshot(s), {} event(s), {} process log(s), {} credential(s), {} rotated log(s)",
                     report.sessions,
                     report.snapshots,
                     report.trimmed,
+                    report.events,
                     report.process_logs,
                     report.credentials,
                     report.rotated_logs

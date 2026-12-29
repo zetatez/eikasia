@@ -349,6 +349,12 @@ pi = false                           # $PI_CODING_AGENT_DIR + .pi
 # process_log_days = 14
 # Delete revoked tokens and shares older than this; active credentials are kept.
 # credential_days = 90
+# Delete old events that are provably dead: audit-only kinds, or tool_call rows
+# already superseded by /clear or a compaction summary. Undone rows, policy
+# events, tool_result rows and the newest 200 events per session are kept. Off
+# by default. Optional event_kinds limits pruning to a subset.
+# events_days = 30
+# event_kinds = ["permission_evaluated"]
 # Each sweep also trims each session to its newest 16 pre-edit snapshots (size uncapped).
 
 # --- Math: latex/dvipng images or ASCII fallback; /math off keeps raw TeX; /math status shows mode; cache ~/.cache/eikasia/math (EIKASIA_MATH_CACHE=0) ---

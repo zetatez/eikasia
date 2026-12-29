@@ -23,6 +23,8 @@ pub struct Report {
     pub snapshots: usize,
     /// Snapshots dropped because a session held more than the per-session cap.
     pub trimmed: usize,
+    /// Events removed by `retention.events_days`.
+    pub events: usize,
     pub process_logs: usize,
     pub credentials: usize,
     pub rotated_logs: usize,

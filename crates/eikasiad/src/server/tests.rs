@@ -3282,3 +3282,55 @@ fn daemon_restart_requires_the_full_owner_scope() {
         "restarting the daemon is daemon-wide control"
     );
 }
+
+#[tokio::test]
+async fn sweep_retention_prunes_events_only_when_events_days_is_set() {
+    let mut config = Config::default();
+    let daemon = test_daemon(config.clone()).await.expect("test daemon");
+    let store = Arc::clone(&daemon.store);
+    let session = eikasia_core::Session::new("s1", "events", "/tmp");
+    store.create_session(&session).unwrap();
+    let now = eikasia_core::now_ms();
+    let old = now - 10 * 24 * 60 * 60 * 1000;
+    // One old audit row plus 200 fresh events: the audit row sits just below
+    // the per-session recent floor, so only it is eligible.
+    store
+        .insert_event(&eikasia_core::Event {
+            session_id: "s1".into(),
+            seq: 1,
+            ts: old,
+            kind: EventKind::PermissionEvaluated,
+            payload: serde_json::json!({"tool": "bash"}),
+        })
+        .unwrap();
+    for seq in 2..=201u64 {
+        store
+            .insert_event(&eikasia_core::Event {
+                session_id: "s1".into(),
+                seq,
+                ts: now,
+                kind: EventKind::UserMessage,
+                payload: serde_json::json!({"text": format!("m{seq}")}),
+            })
+            .unwrap();
+    }
+
+    // Default (events_days = None): nothing is pruned.
+    let before = store.events("s1").unwrap().len();
+    daemon.sweep_retention().await.unwrap();
+    assert_eq!(store.events("s1").unwrap().len(), before);
+
+    // Enabled with a short window and the matching kind filter: the audit row
+    // is old and outside the recent floor, so the sweep removes it.
+    config.retention.events_days = Some(1);
+    config.retention.event_kinds = Some(vec!["permission_evaluated".to_string()]);
+    daemon.config.store(Arc::new(config));
+    let report = daemon.sweep_retention().await.unwrap();
+    assert_eq!(report.events, 1);
+    let left = store.events("s1").unwrap();
+    assert_eq!(left.len(), 200);
+    assert!(left
+        .iter()
+        .all(|event| event.kind == EventKind::UserMessage));
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}
