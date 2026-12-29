@@ -12,6 +12,7 @@
 clients/ts/dist/
 node_modules/
 /web/dist/
+/.vite/
 
 # Python
 __pycache__/
