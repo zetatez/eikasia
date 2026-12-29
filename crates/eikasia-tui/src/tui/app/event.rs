@@ -74,6 +74,9 @@ pub(super) fn prune_pasted_images(
 
 /// Two clicks on the same cell within this window count as a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Two `Esc` presses inside this window recall the newest queued prompt while
+/// the composer is empty.
+const RECALL_ESC_WINDOW: Duration = Duration::from_millis(500);
 
 impl App {
     /// Replace the cached catalog and, when the picker is open, its rows.
@@ -585,26 +588,11 @@ impl App {
                             if let Some((text, cancelled)) =
                                 self.take_queued(&session_id, queue_index)
                             {
-                                // Keep anything the user was already typing; the
-                                // recalled prompt joins it as an editable block.
-                                let recalled = if self.input.is_empty() {
-                                    text
-                                } else {
-                                    format!("{}\n{}", self.input.text(), text)
-                                };
-                                self.replace_prompt_text(&recalled);
-                                self.focus = Focus::Input;
-                                self.status = if cancelled {
-                                    "cancelled prompt restored to the input · edit and send again"
-                                        .into()
-                                } else {
-                                    "queued prompt moved to the input · edit and send again".into()
-                                };
-                                let _ = tx.send(Command::DraftSet {
-                                    session_id,
-                                    text: recalled.clone(),
-                                });
-                                self.last_saved_draft = recalled;
+                                self.restore_recalled(&session_id, text, Vec::new(), cancelled, tx);
+                            } else {
+                                // A prompt the daemon accepted lives in its
+                                // queue; ask it to hand that exact entry back.
+                                self.request_recall(&session_id, Some(queue_index), tx);
                             }
                             return;
                         }
@@ -1898,6 +1886,15 @@ impl App {
                 }
                 self.draft_loading = None;
             }
+            Event::RecalledQueued { session_id, result } => {
+                self.recall_inflight = false;
+                self.recall_session = None;
+                self.set_recalled_queue(&session_id, &result.queued);
+                self.restore_recalled(&session_id, result.text, result.images, false, tx);
+            }
+            Event::QueueSynced { session_id, queued } => {
+                self.set_recalled_queue(&session_id, &queued);
+            }
             Event::PatchEdit {
                 session_id,
                 patch_id,
@@ -2106,6 +2103,12 @@ impl App {
                     "attach" => {
                         self.pending_attach = None;
                         self.attach_queue.clear();
+                    }
+                    "recall" => {
+                        self.recall_inflight = false;
+                        if let Some(session_id) = self.recall_session.take() {
+                            let _ = tx.send(Command::SyncQueue { session_id });
+                        }
                     }
                     "history" => {
                         for view in &mut self.views {
@@ -2804,14 +2807,39 @@ impl App {
             if self.input.mode() == Mode::Normal && self.transcript_search.is_some() {
                 self.transcript_search = None;
                 self.reset_esc();
+                self.recall_esc_at = None;
                 self.status = "search cleared".into();
                 return;
             }
+            let session_id = self.focused_session_id();
+            let recallable = self.input.is_empty()
+                && !self.recall_inflight
+                && session_id
+                    .as_deref()
+                    .is_some_and(|id| self.recallable_queued(id).is_some());
             // Plain editing has no mode to leave, so a single Esc does what a
             // non-modal user expects: it hands the keyboard back to the
             // transcript. The turn keeps running; aborting stays the triple-Esc
             // gesture, which the transcript handler still offers.
             if self.input.is_plain() && self.focus == Focus::Input {
+                if recallable {
+                    let now = Instant::now();
+                    let double = self
+                        .recall_esc_at
+                        .is_some_and(|at| now.duration_since(at) <= RECALL_ESC_WINDOW);
+                    self.recall_esc_at = None;
+                    self.reset_esc();
+                    self.command_dismissed = true;
+                    if double {
+                        if let Some(session_id) = session_id {
+                            self.request_recall(&session_id, None, tx);
+                        }
+                    } else {
+                        self.recall_esc_at = Some(now);
+                    }
+                    return;
+                }
+                self.recall_esc_at = None;
                 self.reset_esc();
                 self.command_dismissed = true;
                 self.focus = Focus::Transcript;
@@ -2823,9 +2851,28 @@ impl App {
                 // Do not arm the Esc timer: after leaving insert the user must
                 // still tap Esc three times to abort.
                 self.reset_esc();
+                self.recall_esc_at = recallable.then(Instant::now);
                 self.command_dismissed = true;
                 return;
             }
+            if recallable {
+                let now = Instant::now();
+                let double = self
+                    .recall_esc_at
+                    .is_some_and(|at| now.duration_since(at) <= RECALL_ESC_WINDOW);
+                self.recall_esc_at = None;
+                self.reset_esc();
+                self.command_dismissed = true;
+                if double {
+                    if let Some(session_id) = session_id {
+                        self.request_recall(&session_id, None, tx);
+                    }
+                } else {
+                    self.recall_esc_at = Some(now);
+                }
+                return;
+            }
+            self.recall_esc_at = None;
             if self.note_esc() {
                 if self.focused_session_busy() {
                     self.abort(tx);
@@ -2838,6 +2885,7 @@ impl App {
         }
 
         self.reset_esc();
+        self.recall_esc_at = None;
         self.command_dismissed = false;
         // A pasted screenshot has no text of its own, so Backspace with the
         // cursor before the first character takes the attachment back instead

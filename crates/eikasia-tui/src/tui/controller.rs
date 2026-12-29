@@ -405,6 +405,16 @@ pub enum Command {
         session_id: String,
         text: String,
     },
+    /// Pull one queued prompt back from the daemon's queue so the user can
+    /// edit it in the composer. `index: None` recalls the newest entry.
+    RecallQueued {
+        session_id: String,
+        index: Option<i64>,
+    },
+    /// Refresh a session's daemon-side queue after a recall failed.
+    SyncQueue {
+        session_id: String,
+    },
     PatchGet {
         session_id: String,
         patch_id: String,
@@ -508,6 +518,8 @@ impl Command {
             Self::PickerPreview { .. } => "picker preview",
             Self::DraftGet { .. } => "draft",
             Self::DraftSet { .. } => "draft",
+            Self::RecallQueued { .. } => "recall",
+            Self::SyncQueue { .. } => "recall",
             Self::PatchGet { .. } => "patch",
             Self::PatchRevise { .. } => "patch",
             Self::VoiceStart { .. } => "voice",
@@ -738,6 +750,16 @@ pub enum Event {
     Draft {
         session_id: String,
         text: String,
+    },
+    /// `prompt.recall` returned: `result` carries the recalled text/images and
+    /// the queue the daemon has left for that session.
+    RecalledQueued {
+        session_id: String,
+        result: eikasia_core::RecallPromptResult,
+    },
+    QueueSynced {
+        session_id: String,
+        queued: Vec<String>,
     },
     PatchEdit {
         session_id: String,
@@ -2214,6 +2236,34 @@ async fn dispatch(
                 )
                 .await?;
             Ok(())
+        }
+        Command::RecallQueued { session_id, index } => {
+            let params = match index {
+                Some(index) => json!({ "session_id": session_id, "index": index }),
+                None => json!({ "session_id": session_id }),
+            };
+            let value = requester.request("prompt.recall", params).await?;
+            let result: eikasia_core::RecallPromptResult = decode(value)?;
+            send(
+                events,
+                Event::RecalledQueued {
+                    session_id: result.session_id.clone(),
+                    result,
+                },
+            )
+        }
+        Command::SyncQueue { session_id } => {
+            let value = requester
+                .request("session.attach", json!({ "session_id": session_id }))
+                .await?;
+            let result: AttachResult = decode(value)?;
+            send(
+                events,
+                Event::QueueSynced {
+                    session_id: result.session.id,
+                    queued: result.queued,
+                },
+            )
         }
         Command::PatchGet {
             session_id,

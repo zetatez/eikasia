@@ -355,6 +355,15 @@ impl App {
                     }
                 }
             }
+            "prompt.recalled" => {
+                // Another client (or our own recall response, racing the
+                // notification) removed one daemon-queued prompt: replace the
+                // accepted rows with the list the daemon reports.
+                if let Ok(recalled) = serde_json::from_value::<PromptRecalled>(notification.params)
+                {
+                    self.set_recalled_queue(&recalled.session_id, &recalled.queued);
+                }
+            }
             "session.attention" => {
                 if let Ok(params) = serde_json::from_value::<AttentionParams>(notification.params) {
                     let mut alert = false;

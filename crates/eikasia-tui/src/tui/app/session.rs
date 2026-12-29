@@ -705,6 +705,137 @@ impl App {
         }
     }
 
+    /// Replace a session's daemon-accepted rows with the queue the daemon
+    /// reported after a recall (our own RPC or another client's). Locally
+    /// buffered rows waiting for their submit are kept.
+    pub(super) fn set_recalled_queue(&mut self, session_id: &str, queued: &[String]) {
+        let mut local: Vec<transcript::QueuedPrompt> = self
+            .queues
+            .get(session_id)
+            .map(|queue| {
+                queue
+                    .iter()
+                    .filter(|prompt| !prompt.accepted)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut rows: Vec<transcript::QueuedPrompt> = queued
+            .iter()
+            .map(|text| transcript::QueuedPrompt {
+                text: text.clone(),
+                cancelled: false,
+                accepted: true,
+            })
+            .collect();
+        rows.append(&mut local);
+        if rows.is_empty() {
+            self.queues.remove(session_id);
+        } else {
+            self.queues.insert(session_id.to_string(), rows);
+        }
+    }
+
+    /// The newest daemon-accepted row that a recall can actually ask the
+    /// daemon to give back, with its index in `queues[session_id]`.
+    pub(super) fn recallable_queued(&self, session_id: &str) -> Option<usize> {
+        let queue = self.queues.get(session_id)?;
+        queue
+            .iter()
+            .rposition(|prompt| prompt.accepted && !prompt.cancelled)
+    }
+
+    /// The last accepted prompt at `index` (or the newest accepted one when
+    /// `index` is `None`) is recalled from the daemon.
+    pub(super) fn request_recall(
+        &mut self,
+        session_id: &str,
+        index: Option<usize>,
+        tx: &UnboundedSender<Command>,
+    ) -> bool {
+        if self.recall_inflight {
+            return false;
+        }
+        let queue = self.queues.get(session_id);
+        let Some(queue) = queue else {
+            return false;
+        };
+        let target = match index {
+            Some(index) => {
+                // A cancelled row was dropped by a cancel on the daemon: it
+                // only takes the existing local restoration path.
+                let Some(prompt) = queue.get(index) else {
+                    return false;
+                };
+                if prompt.cancelled {
+                    if let Some((text, true)) = self.take_queued(session_id, index) {
+                        self.restore_recalled(session_id, text, Vec::new(), false, tx);
+                        return true;
+                    }
+                    return false;
+                }
+                if !prompt.accepted {
+                    return false;
+                }
+                index
+            }
+            None => match self.recallable_queued(session_id) {
+                Some(index) => index,
+                None => return false,
+            },
+        };
+        // The daemon's queue index counts only daemon-accepted rows; local
+        // rows still waiting for their submit are not in it.
+        let daemon_index = queue[..target]
+            .iter()
+            .filter(|prompt| prompt.accepted && !prompt.cancelled)
+            .count() as i64;
+        self.recall_inflight = true;
+        self.recall_session = Some(session_id.to_string());
+        self.status = "recalling queued prompt…".into();
+        let _ = tx.send(Command::RecallQueued {
+            session_id: session_id.to_string(),
+            index: Some(daemon_index),
+        });
+        true
+    }
+
+    /// Put a prompt recalled from the daemon back into the composer, keeping
+    /// anything already typed, and persist the draft.
+    pub(super) fn restore_recalled(
+        &mut self,
+        session_id: &str,
+        text: String,
+        images: Vec<String>,
+        cancelled: bool,
+        tx: &UnboundedSender<Command>,
+    ) {
+        for image in images {
+            if !self.pending_images.contains(&image) {
+                self.pending_images.push(image);
+            }
+        }
+        // Keep anything the user was already typing; the recalled prompt joins
+        // it as an editable block.
+        let recalled = if self.input.is_empty() {
+            text
+        } else {
+            format!("{}\n{}", self.input.text(), text)
+        };
+        self.replace_prompt_text(&recalled);
+        self.focus = Focus::Input;
+        self.status = if cancelled {
+            "cancelled prompt restored to the input · edit and send again".into()
+        } else {
+            "queued prompt moved to the input · edit and send again".into()
+        };
+        let _ = tx.send(Command::DraftSet {
+            session_id: session_id.to_string(),
+            text: recalled.clone(),
+        });
+        self.last_saved_draft = recalled;
+    }
+
     /// Drain at most one buffered prompt once no other submit is in flight. It
     /// is sent even while its session is running, where the daemon steers the
     /// active turn with it; entries a cancel discarded are skipped for good.
@@ -752,8 +883,10 @@ impl App {
         let queue = self.queues.get_mut(session_id)?;
         let prompt = queue.get(index)?;
         // A prompt already accepted by the daemon cannot be recalled by
-        // deleting a local row: the daemon would still run it.
-        if prompt.accepted {
+        // deleting a local row: the daemon would still run it. A cancelled
+        // accepted row was already dropped on the daemon side, so restoring
+        // its text locally is right.
+        if prompt.accepted && !prompt.cancelled {
             return None;
         }
         let prompt = (prompt.text.clone(), prompt.cancelled);

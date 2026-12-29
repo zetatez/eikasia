@@ -445,6 +445,7 @@ mod editor;
 mod git;
 mod layout;
 mod misc;
+mod recall;
 mod session;
 mod theme;
 mod transcript;

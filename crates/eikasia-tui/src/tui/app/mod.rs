@@ -3123,6 +3123,15 @@ pub struct App {
     /// Previous plain click `(at, pane, line, column)`, for the double-click
     /// gesture that cancels a queued prompt.
     last_click: Option<(Instant, usize, usize, usize)>,
+    /// When the previous Esc reached the prompt while a queued prompt existed,
+    /// for the double-Esc "recall the last queued prompt" gesture.
+    recall_esc_at: Option<Instant>,
+    /// A queued-prompt recall RPC is in flight; repeated gestures are ignored
+    /// until its result lands.
+    recall_inflight: bool,
+    /// Session whose recall RPC is in flight, used to refresh its queue after a
+    /// failure.
+    recall_session: Option<String>,
     /// Prompt history cursor: `None` is the live draft, `Some(i)` is `i`
     /// entries back from the newest submitted prompt.
     history_index: Option<usize>,
@@ -4142,6 +4151,13 @@ struct PromptCancelled {
     session_id: String,
     #[serde(default)]
     dropped: usize,
+}
+
+#[derive(Deserialize)]
+struct PromptRecalled {
+    session_id: String,
+    #[serde(default)]
+    queued: Vec<String>,
 }
 
 #[derive(Deserialize)]
