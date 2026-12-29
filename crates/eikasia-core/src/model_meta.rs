@@ -59,6 +59,7 @@ const KNOWN: &[ModelMetadata] = &[
     metadata("deepseek-reasoner", 128_000, 0.55, 2.19),
     metadata("deepseek-v3", 128_000, 0.27, 1.10),
     metadata("deepseek-v4", 128_000, 0.27, 1.10),
+    metadata("deepseek-v4.1", 128_000, 0.27, 1.10),
     metadata("deepseek-r1", 128_000, 0.55, 2.19),
     // Meta / Mistral / Qwen families served by OpenAI-compatible hosts.
     metadata("llama-3.3-70b", 128_000, 0.59, 0.79),
@@ -352,6 +353,14 @@ mod tests {
         );
         assert!(metadata_for("GPT-5").is_some());
         assert!(metadata_for("some-new-model").is_none());
+        // OpenCode's DeepSeek 4.1 flash entry has no catalog window of its own;
+        // the prefix entry must supply 128k.
+        let deepseek = metadata_for("deepseek-v4.1-flash").expect("known");
+        assert_eq!(deepseek.context_tokens, 128_000);
+        assert_eq!(
+            metadata_for("opencode/deepseek-v4.1-flash").map(|meta| meta.context_tokens),
+            Some(128_000)
+        );
     }
 
     #[test]

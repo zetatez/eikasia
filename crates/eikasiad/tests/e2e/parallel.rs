@@ -355,7 +355,9 @@ async fn context_length_error_forces_compaction_and_retries_body() -> anyhow::Re
 
     let mut config = Config::default();
     config.default_provider_mut().base_url = format!("http://{addr}/v1");
-    config.default_provider_mut().model = "mock-recovery".to_string();
+    // Real upstream model id so the built-in 128k metadata and the learned
+    // failure budget are exercised together.
+    config.default_provider_mut().model = "deepseek-v4.1-flash".to_string();
     config.default_provider_mut().api_key = None;
     config.provider_runtime.timeout_secs = 30;
     config.context.instructions_files = Vec::new();
@@ -435,6 +437,242 @@ async fn context_length_error_forces_compaction_and_retries_body() -> anyhow::Re
         .unwrap_or_default();
     assert_eq!(answer, "recovered");
     assert!(seen_summary.load(Ordering::SeqCst));
+
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+/// Provider that answers a huge latest tool output with the exact opencode
+/// context-length 400 until the daemon truncates the tool result enough to
+/// fit a small prompt budget. Summary requests also fail, so recovery must
+/// rely on trimming/truncation rather than a summary.
+async fn oversized_tool_recovery_provider(listener: TcpListener) {
+    loop {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        tokio::spawn(async move {
+            let Some(body) = read_http_body(&mut socket).await else {
+                return;
+            };
+            let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let messages = value["messages"].as_array().cloned().unwrap_or_default();
+            let is_summary = messages.iter().any(|message| {
+                message["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Summarize the conversation")
+            });
+            let chars: usize = messages
+                .iter()
+                .map(|message| message["content"].as_str().map(str::len).unwrap_or(0))
+                .sum();
+            let has_tool = messages.iter().any(|message| message["role"] == "tool");
+            let chunk = if is_summary || (has_tool && chars > 32_000) {
+                let error = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+                write_http_error(&mut socket, "400 Bad Request", error).await;
+                return;
+            } else if has_tool {
+                json!({
+                    "model": "deepseek-v4.1-flash",
+                    "choices": [{"delta": {"content": "recovered after truncation"}, "finish_reason": "stop"}],
+                })
+            } else {
+                json!({
+                    "model": "deepseek-v4.1-flash",
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "read_big",
+                                "type": "function",
+                                "function": {"name": "exec_command", "arguments": "{\"cmd\":\"cat big.txt\"}"},
+                            }]
+                        },
+                        "finish_reason": "tool_calls",
+                    }],
+                })
+            };
+            let events = format!("data: {chunk}\n\ndata: [DONE]\n\n");
+            write_sse(&mut socket, &events).await;
+        });
+    }
+}
+
+#[tokio::test]
+async fn oversized_latest_tool_output_is_truncated_and_retried() -> anyhow::Result<()> {
+    run_test(
+        "oversized_latest_tool_output_is_truncated_and_retried",
+        oversized_latest_tool_output_is_truncated_and_retried_body(),
+    )
+    .await
+}
+
+async fn oversized_latest_tool_output_is_truncated_and_retried_body() -> anyhow::Result<()> {
+    let dir = temp_dir("oversized-tool-recovery");
+    std::fs::create_dir_all(&dir)?;
+    // ~120k chars (~30k tokens): a single tool output larger than the learned
+    // budget, kept intact by the per-result cap and trimmed only by recovery.
+    std::fs::write(dir.join("big.txt"), "0123456789abcdef".repeat(7_500))?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let mock = tokio::spawn(oversized_tool_recovery_provider(listener));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "deepseek-v4.1-flash".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+    config.context.instructions_files = Vec::new();
+    config.context.workspace_summary = false;
+    config.context.auto_compact = true;
+    config.context.auto_compact_threshold = 0.99;
+    // Keep the huge result intact in the ledger so only recovery truncation
+    // can bring the request under the learned budget.
+    config.context.tool_output_tokens = 50_000;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request(
+            "session.create",
+            json!({"name": "oversized-tool", "cwd": dir, "mode": "full"}),
+        )
+        .await?;
+    let session_id = created.session.id.clone();
+
+    let submitted: SubmitResult = client
+        .request(
+            "prompt.submit",
+            json!({"session_id": session_id, "text": "show the big file"}),
+        )
+        .await?;
+    let mut saw_context_update = false;
+    loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "context.updated" {
+            saw_context_update = true;
+        }
+        if notification.method == "turn.completed"
+            && notification.params["turn_id"] == submitted.turn_id.as_str()
+        {
+            assert!(
+                notification.params["error"].is_null(),
+                "{}",
+                notification.params["error"]
+            );
+            break;
+        }
+    }
+
+    let attached: AttachResult = client
+        .request("session.attach", json!({"session_id": session_id}))
+        .await?;
+    let answer = attached
+        .events
+        .iter()
+        .rev()
+        .find(|event| event.kind == EventKind::AssistantMessage)
+        .map(|event| {
+            event.payload["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .unwrap_or_default();
+    assert_eq!(answer, "recovered after truncation");
+    assert!(saw_context_update, "recovery should emit context updates");
+
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+/// Provider that always rejects normal requests with the exact opencode 400,
+/// so the daemon exhausts its recovery budget and must return a clear error.
+async fn always_context_length_provider(listener: TcpListener) {
+    loop {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        tokio::spawn(async move {
+            let Some(_body) = read_http_body(&mut socket).await else {
+                return;
+            };
+            let error = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+            write_http_error(&mut socket, "400 Bad Request", error).await;
+        });
+    }
+}
+
+#[tokio::test]
+async fn context_length_recovery_limit_returns_a_clear_error() -> anyhow::Result<()> {
+    run_test(
+        "context_length_recovery_limit_returns_a_clear_error",
+        context_length_recovery_limit_returns_a_clear_error_body(),
+    )
+    .await
+}
+
+async fn context_length_recovery_limit_returns_a_clear_error_body() -> anyhow::Result<()> {
+    let dir = temp_dir("context-recovery-limit");
+    std::fs::create_dir_all(&dir)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let mock = tokio::spawn(always_context_length_provider(listener));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "deepseek-v4.1-flash".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+    config.context.instructions_files = Vec::new();
+    config.context.workspace_summary = false;
+    config.context.auto_compact = true;
+    config.context.auto_compact_threshold = 0.99;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request("session.create", json!({"name": "limit", "cwd": dir}))
+        .await?;
+    let session_id = created.session.id.clone();
+    let submitted: SubmitResult = client
+        .request(
+            "prompt.submit",
+            json!({"session_id": session_id, "text": "hello"}),
+        )
+        .await?;
+    let error = loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "turn.completed"
+            && notification.params["turn_id"] == submitted.turn_id.as_str()
+        {
+            break notification.params["error"].clone();
+        }
+    };
+    let message = error.as_str().unwrap_or_default();
+    assert!(
+        message.contains("context window exceeded after"),
+        "expected a clear context-window error, got: {message}"
+    );
+    assert!(
+        message.contains("compaction attempts") || message.contains("recoveries"),
+        "{message}"
+    );
 
     daemon.abort();
     mock.abort();

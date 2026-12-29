@@ -273,11 +273,30 @@ fn parse_context_limit(body: &str) -> Option<usize> {
     ];
     let lower = body.to_ascii_lowercase();
     for marker in MARKERS {
-        let Some(at) = lower.find(marker) else {
-            continue;
-        };
-        if let Some(tokens) = first_token_number(&lower[at + marker.len()..]) {
-            return Some(tokens);
+        for (at, _) in lower.match_indices(marker) {
+            // Only look inside the clause that follows the marker. A message
+            // like "maximum context length allows. Please reduce ..." has no
+            // number; scanning the rest of a long JSON body could pick up an
+            // unrelated count and learn a bogus window.
+            let rest = &lower[at + marker.len()..];
+            let rest = rest.trim_start_matches(|ch: char| {
+                ch.is_whitespace() || matches!(ch, '"' | ':' | '=' | '`')
+            });
+            // `context_length_exceeded` is an error code, not a numeric limit.
+            if rest.starts_with('_')
+                || rest.starts_with(|ch: char| {
+                    ch.is_ascii_alphabetic() && !rest.starts_with("is ") && !rest.starts_with("of ")
+                })
+            {
+                continue;
+            }
+            let clause_end = rest
+                .find(['.', ';', '\n', ',', '}', ']'])
+                .unwrap_or(rest.len())
+                .min(96);
+            if let Some(tokens) = first_token_number(&rest[..clause_end]) {
+                return Some(tokens);
+            }
         }
     }
     None
@@ -3822,5 +3841,29 @@ mod tests {
         // decides that this is a context-length error worth compacting.
         assert_eq!(err.retry_class(), RetryClass::ContextLength);
         assert_eq!(err.context_limit_hint(), Some(1_048_576));
+    }
+
+    #[test]
+    fn opencode_deepseek_context_length_body_is_recovered_without_a_hint() {
+        let body = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+        let err = ProviderError::Api {
+            status: 400,
+            body: body.into(),
+            retry_after_secs: None,
+        };
+        // `invalid_request_error` + status 400 would otherwise be Fatal; the
+        // context-length markers must win and must not be swallowed by Quota.
+        assert_eq!(err.retry_class(), RetryClass::ContextLength);
+        assert_ne!(err.retry_class(), RetryClass::Quota);
+        // "maximum context length allows." names no number; later numbers in
+        // the JSON body must not be mistaken for a window.
+        assert_eq!(err.context_limit_hint(), None);
+        assert_eq!(parse_context_limit(body), None);
+    }
+
+    #[test]
+    fn parse_context_limit_ignores_following_numbers_in_the_same_body() {
+        let body = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction. Request id 123456.","code":"context_length_exceeded"}}"#;
+        assert_eq!(parse_context_limit(body), None);
     }
 }

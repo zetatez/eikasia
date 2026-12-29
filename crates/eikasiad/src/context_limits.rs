@@ -185,6 +185,12 @@ impl ContextLimits {
             budget: MIN_BUDGET_TOKENS,
             updated_at: now,
         });
+        // Only an already-learned budget counts as the previous ceiling; a
+        // brand-new entry starts at the floor but must not cap the first
+        // failure below `FAILURE_SHARE` of the request that failed.
+        let previous_budget =
+            (limit.fail > 0 || limit.ok > 0 || limit.cap > 0 || limit.budget > MIN_BUDGET_TOKENS)
+                .then_some(limit.budget);
         limit.updated_at = now;
         if prompt_tokens > 0 {
             limit.fail = if limit.fail == 0 {
@@ -203,11 +209,17 @@ impl ContextLimits {
             // grow the budget past what the model actually accepts.
             limit.cap = hint - reserve;
             hint - reserve
-        } else if limit.ok > 0 && limit.ok < observed_fail {
-            // Bisect between the largest success and the smallest failure.
-            ((limit.ok as u128 + observed_fail as u128) / 2) as usize
         } else {
-            (observed_fail as f64 * FAILURE_SHARE) as usize
+            // No numeric limit in the error: fall back to a conservative share
+            // of the request that just failed, and at least halve the previous
+            // budget. Midpoint bisection against `ok` barely shrank a prompt
+            // near the ceiling, so two recoveries still exceeded the real
+            // window; repeated failures therefore guarantee convergence.
+            let share = (observed_fail as f64 * FAILURE_SHARE) as usize;
+            match previous_budget {
+                Some(previous) => share.min(previous / 2),
+                _ => share,
+            }
         };
         let ceiling = observed_fail.saturating_sub(1) as usize;
         let next = next
@@ -389,6 +401,57 @@ mod tests {
         fs::write(dir.join("model_limits.json"), "{not json").expect("write");
         let limits = ContextLimits::load(&dir);
         assert_eq!(limits.budget(&key), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failures_without_a_hint_keep_halving_until_the_floor() {
+        let dir = temp_dir("halve");
+        let limits = ContextLimits::load(&dir);
+        let key = key("http://localhost:1/v1", "deepseek-v4.1-flash");
+        // A gateway advertises 128k, but its real ceiling is lower and it
+        // reports no number. Each failure must shrink the budget, even when
+        // the observed prompt is close to the previous budget.
+        let first = limits
+            .observe_failure(&key, 120_000, None, 16_384)
+            .expect("first budget");
+        assert_eq!(first, 90_000); // 75% of the failed prompt
+        let second = limits
+            .observe_failure(&key, 120_000, None, 16_384)
+            .expect("second budget");
+        assert_eq!(second, 45_000, "repeated failure must halve the budget");
+        let third = limits
+            .observe_failure(&key, 120_000, None, 16_384)
+            .expect("third budget");
+        assert_eq!(third, 22_500);
+        let mut previous = third;
+        for _ in 0..16 {
+            let next = limits
+                .observe_failure(&key, 120_000, None, 16_384)
+                .expect("budget");
+            assert!(next <= previous, "{next} <= {previous}");
+            previous = next;
+        }
+        assert_eq!(previous, MIN_BUDGET_TOKENS);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failure_near_a_previous_budget_still_shrinks() {
+        let dir = temp_dir("near");
+        let limits = ContextLimits::load(&dir);
+        let key = key("http://localhost:1/v1", "deepseek-v4.1-flash");
+        let grown = limits
+            .observe_success(&key, 120_000, 128_000)
+            .expect("growth");
+        assert!(grown >= 128_000);
+        let lowered = limits
+            .observe_failure(&key, 128_000, None, 16_384)
+            .expect("budget");
+        assert!(
+            lowered <= grown / 2,
+            "{lowered} must be at most half of {grown}"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

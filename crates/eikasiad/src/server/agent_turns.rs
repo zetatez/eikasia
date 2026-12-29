@@ -41,6 +41,12 @@ fn rescue_effort(
 /// of spending every retry on the same cut.
 const MAX_RESCUE_OUTPUT_TOKENS: u32 = 65_536;
 
+/// How many compact/trim/rebuilt requests one turn may try after a provider
+/// context-length error. Every failure lowers the learned budget, so the loop
+/// converges quickly; the cap guarantees termination if the provider keeps
+/// rejecting even a tiny request.
+const MAX_CONTEXT_RECOVERIES: u32 = 8;
+
 /// Completion budget for a rescue request after silent reasoning cuts. The
 /// budget doubles for the first three cuts (up to 64k) and stays clamped by
 /// half the known context window so a small model never gets an invalid
@@ -1927,11 +1933,7 @@ impl Daemon {
                         .await?;
                         return Ok(TurnOutcome::Cancelled);
                     }
-                    Err(err)
-                        if err.retry_class() == RetryClass::ContextLength
-                            && context_recoveries < 2 =>
-                    {
-                        context_recoveries += 1;
+                    Err(err) if err.retry_class() == RetryClass::ContextLength => {
                         let reserve = Self::context_reserve(&config, route.max_output_tokens);
                         if let Some(budget) = self.context_limits.observe_failure(
                             &limit_key,
@@ -1943,6 +1945,21 @@ impl Daemon {
                                 "eikasiad: turn {turn_id} context-length error; learned budget {budget} tokens"
                             );
                         }
+                        if context_recoveries >= MAX_CONTEXT_RECOVERIES {
+                            crate::log_error!(
+                                "eikasiad: turn {turn_id} context budget exhausted after \
+                                 {context_recoveries} recoveries"
+                            );
+                            return Err(anyhow::anyhow!(
+                                "context window exceeded after {context_recoveries} compaction \
+                                 attempts; the request still does not fit the learned context \
+                                 budget. Shorten the newest message or tool output, clear old \
+                                 history, or choose a model with a larger window. Provider \
+                                 error: {}",
+                                eikasia_core::truncate_ellipsis(&redact(&err.to_string()), 240)
+                            ));
+                        }
+                        context_recoveries += 1;
                         self.refresh_turn_events(session_id, &mut events, &mut last_seq)
                             .await?;
                         let ledger = self
@@ -1979,6 +1996,28 @@ impl Daemon {
                                     "turn_id": turn_id,
                                 }),
                             );
+                        }
+                        let rebuilt = estimate_messages_tokens_with_images(
+                            &messages,
+                            config.context.image_tokens,
+                        ) + tool_schema_tokens;
+                        let budget = ledger.budget_tokens();
+                        // Never send a request that is still over the learned
+                        // budget: another 400 only repeats the error. Stop with
+                        // an actionable message instead.
+                        if rebuilt > budget {
+                            crate::log_error!(
+                                "eikasiad: turn {turn_id} context budget exhausted: rebuilt request \
+                                 ~{rebuilt} tokens exceeds budget {budget}"
+                            );
+                            return Err(anyhow::anyhow!(
+                                "context window exceeded after {context_recoveries} compaction \
+                                 attempts: the rebuilt request is still ~{rebuilt} tokens against \
+                                 a {budget}-token context budget. The newest message or tool \
+                                 output is too large to fit; shorten it, clear old history, or \
+                                 choose a model with a larger window. Provider error: {}",
+                                eikasia_core::truncate_ellipsis(&redact(&err.to_string()), 240)
+                            ));
                         }
                         // Even when no summary was produced, the rebuilt
                         // ledger is already trimmed to the learned budget. A

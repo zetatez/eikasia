@@ -3837,7 +3837,9 @@ async fn recovery_provider(
                 return;
             };
             if fail_next.swap(false, Ordering::SeqCst) {
-                let error = r#"{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}"#;
+                // Exact body returned by the opencode gateway for
+                // deepseek-v4.1-flash: the message names no numeric window.
+                let error = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
                 write_http_error(&mut socket, "400 Bad Request", error).await;
                 return;
             }
@@ -3858,7 +3860,7 @@ async fn recovery_provider(
                 "ok"
             };
             let chunk = json!({
-                "model": "mock-recovery",
+                "model": "deepseek-v4.1-flash",
                 "choices": [{"delta": {"content": content}, "finish_reason": "stop"}],
             });
             let events = format!("data: {chunk}\n\ndata: [DONE]\n\n");

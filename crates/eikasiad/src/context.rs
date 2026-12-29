@@ -2039,8 +2039,141 @@ fn trim(entries: &mut [Entry], budget: usize) -> (usize, usize) {
         total = total.saturating_sub(dropped);
     }
 
+    // Everything droppable is gone, yet the newest tool output, a single huge
+    // turn or the newest user message can still exceed the whole budget. Trim
+    // their text (head + tail, with an elision marker) so the rebuilt request
+    // actually fits instead of repeating the provider's context-length error.
+    truncate_entries_to_fit(entries, budget, &mut total);
+
     let trimmed = entries.iter().filter(|entry| entry.info.auto).count();
     (trimmed, untrimmed)
+}
+
+/// Smallest text budget a single truncated message keeps.
+const MIN_RECOVERY_MESSAGE_TOKENS: usize = 32;
+
+fn truncate_entries_to_fit(entries: &mut [Entry], budget: usize, total: &mut usize) {
+    for _ in 0..64 {
+        if *total <= budget {
+            return;
+        }
+        // Shorten the largest trimmable entry that still has text.
+        let candidate = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.trimmable
+                    && !entry.info.dropped
+                    && !entry.info.compacted
+                    && !entry.summary
+                    && !entry.info.pinned
+                    && entry.info.kind != "tool_schema"
+                    // The current user instruction is the task itself; never
+                    // silently rewrite it. Oversized input surfaces a clear
+                    // budget error instead.
+                    && entry.info.kind != "user"
+                    && entry.messages.iter().any(|message| {
+                        estimate_tokens(&message.content) > MIN_RECOVERY_MESSAGE_TOKENS
+                            || message
+                                .reasoning
+                                .as_deref()
+                                .is_some_and(|text| estimate_tokens(text) > MIN_RECOVERY_MESSAGE_TOKENS)
+                    })
+            })
+            .max_by_key(|(_, entry)| entry.info.tokens)
+            .map(|(index, _)| index);
+        let Some(index) = candidate else {
+            return;
+        };
+        let before = entries[index].info.tokens;
+        if !truncate_entry_messages(&mut entries[index]) {
+            return;
+        }
+        let after = entries[index].info.tokens;
+        if after >= before {
+            return;
+        }
+        *total = total.saturating_sub(before - after);
+    }
+}
+
+/// Halve the largest message of one entry and refresh its token accounting.
+fn truncate_entry_messages(entry: &mut Entry) -> bool {
+    let mut changed = false;
+    for message in &mut entry.messages {
+        let tokens = estimate_message_tokens_with_images(message, IMAGE_TOKEN_ESTIMATE);
+        if tokens <= MIN_RECOVERY_MESSAGE_TOKENS {
+            continue;
+        }
+        let target = (tokens / 2).max(MIN_RECOVERY_MESSAGE_TOKENS);
+        if estimate_tokens(&message.content) > target {
+            message.content = truncate_text_for_recovery(&message.content, target);
+            changed = true;
+        }
+        if let Some(reasoning) = &message.reasoning {
+            if estimate_tokens(reasoning) > target {
+                message.reasoning = Some(truncate_text_for_recovery(reasoning, target));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let mut tokens = 0;
+        let mut chars = 0;
+        for message in &entry.messages {
+            tokens += estimate_message_tokens_with_images(message, IMAGE_TOKEN_ESTIMATE);
+            chars += message.content.chars().count();
+        }
+        entry.info.tokens = tokens;
+        entry.base_tokens = tokens;
+        entry.info.chars = chars;
+        entry.info.auto = true;
+    }
+    changed
+}
+
+/// Keep the head (three quarters) and tail (one quarter) of an oversized
+/// message, replacing the middle with a marker naming the omitted bytes.
+fn truncate_text_for_recovery(text: &str, max_tokens: usize) -> String {
+    if estimate_tokens(text) <= max_tokens {
+        return text.to_string();
+    }
+    let max_quarters = max_tokens.saturating_mul(4);
+    let head_quarters = max_quarters.saturating_mul(3) / 4;
+    let tail_quarters = max_quarters.saturating_sub(head_quarters + 24).max(1);
+    let mut head_end = 0;
+    let mut used = 0;
+    for (index, ch) in text.char_indices() {
+        let cost = char_quarters(ch);
+        if used + cost > head_quarters {
+            break;
+        }
+        used += cost;
+        head_end = index + ch.len_utf8();
+    }
+    let mut tail_start = text.len();
+    let mut used = 0;
+    for (index, ch) in text.char_indices().rev() {
+        let cost = char_quarters(ch);
+        if used + cost > tail_quarters {
+            break;
+        }
+        used += cost;
+        tail_start = index;
+    }
+    if tail_start <= head_end {
+        let mut out: String = text.chars().take(max_tokens.saturating_mul(4)).collect();
+        out.push_str("\n… [message truncated to fit context budget] …");
+        return out;
+    }
+    let omitted = &text[head_end..tail_start];
+    format!(
+        "{}\n\n… [message truncated: {} chars ({} bytes) elided to fit the context budget] …\n\n{}",
+        &text[..head_end],
+        omitted.chars().count(),
+        omitted.len(),
+        &text[tail_start..]
+    )
 }
 
 fn latest_user_seq(entries: &[Entry]) -> Option<u64> {
@@ -4428,5 +4561,59 @@ mod tests {
             .collect();
         assert_eq!(tools, vec!["first result", "second result"]);
         assert_eq!(messages.last().unwrap().content, "second result");
+    }
+
+    #[test]
+    fn an_oversized_latest_tool_output_is_truncated_to_the_budget() {
+        // A single huge tool result in the newest turn exceeds the whole
+        // budget; trimming must elide its middle instead of letting every
+        // retry repeat the provider's context-length error.
+        let huge = "0123456789abcdef".repeat(12_000); // ~48k tokens
+        let events = vec![
+            user(1, "do the task"),
+            tool_step(2, "", vec![call("c1")]),
+            tool_result(3, "c1", &huge),
+        ];
+        // The per-result cap (400 tokens) still exceeds this whole budget, so
+        // the normal trim/emergency pass cannot drop the newest tool output;
+        // recovery truncation is the only way to fit the request.
+        let budget = 300;
+        let ledger = Ledger::assemble_full(
+            "sys".into(),
+            vec![],
+            Sections::default(),
+            &events,
+            budget,
+            // The per-result cap (50k) is larger than this learned budget, so
+            // the entry is built intact and must be truncated by the recovery
+            // trimmer to fit the request.
+            50_000,
+            IMAGE_TOKEN_ESTIMATE,
+            &HashMap::new(),
+            &[],
+            1.0,
+        );
+        let info = ledger.info();
+        assert!(
+            info.total_tokens <= info.budget_tokens,
+            "trimmed request {} exceeds budget {}",
+            info.total_tokens,
+            info.budget_tokens
+        );
+        let tool = ledger
+            .messages()
+            .into_iter()
+            .find(|message| message.role == Role::Tool)
+            .expect("tool message kept");
+        assert!(
+            tool.content.contains("elided to fit the context budget")
+                || tool
+                    .content
+                    .contains("message truncated to fit context budget"),
+            "expected an elision marker, got: {}",
+            tool.content.chars().take(200).collect::<String>()
+        );
+        assert!(tool.content.len() < huge.len(), "tool output must shrink");
+        assert!(tool.content.starts_with("0123456789abcdef"));
     }
 }
