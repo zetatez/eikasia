@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -212,6 +214,12 @@ impl Response {
 pub struct Notification {
     pub method: String,
     pub params: Value,
+    /// JSON encoding shared by every subscriber of this broadcast. `None`
+    /// until the broadcaster (or a one-off caller) encodes it; cloned
+    /// notifications share the same slot, so the second subscriber reads the
+    /// bytes instead of serializing the payload again.
+    #[serde(skip)]
+    encoded: Arc<OnceLock<Option<Arc<Vec<u8>>>>>,
 }
 
 impl Notification {
@@ -226,8 +234,36 @@ impl Notification {
         Self {
             method: method.into(),
             params,
+            encoded: Arc::new(OnceLock::new()),
         }
     }
+
+    /// Serialize this notification once and share the bytes with every clone.
+    /// A failure is cached too, so a malformed payload does not re-attempt the
+    /// encoder on each subscriber.
+    pub fn shared_json(&self) -> Option<Arc<Vec<u8>>> {
+        self.encoded
+            .get_or_init(|| {
+                SHARED_ENCODES.fetch_add(1, Ordering::Relaxed);
+                serde_json::to_vec(self).ok().map(Arc::new)
+            })
+            .clone()
+    }
+
+    /// Whether this notification already carries a cached encoding.
+    pub fn has_shared_json(&self) -> bool {
+        self.encoded.get().is_some()
+    }
+}
+
+/// Counts how many notifications were actually serialized for shared fan-out.
+/// Process-wide and monotonic; used by tests to prove one broadcast encodes
+/// once no matter how many subscribers receive it.
+static SHARED_ENCODES: AtomicUsize = AtomicUsize::new(0);
+
+/// Number of shared notification encodings performed so far.
+pub fn shared_json_encodes() -> usize {
+    SHARED_ENCODES.load(Ordering::Relaxed)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1760,6 +1796,28 @@ mod tests {
         let line = serde_json::to_string(&note).unwrap();
         let back: ServerMessage = serde_json::from_str(&line).unwrap();
         assert!(matches!(back, ServerMessage::Notification(n) if n.method == "session.updated"));
+    }
+
+    #[test]
+    fn notification_shared_encoding_is_computed_once_for_all_clones() {
+        let note = Notification::new("session.updated", json!({"id": "s", "n": 1}));
+        let clone = note.clone();
+        let before = shared_json_encodes();
+        let first = note.shared_json().expect("encoded");
+        assert_eq!(shared_json_encodes(), before + 1);
+        let second = clone.shared_json().expect("encoded from the shared slot");
+        assert_eq!(
+            shared_json_encodes(),
+            before + 1,
+            "a clone must reuse the encoded bytes"
+        );
+        assert_eq!(first.as_slice(), second.as_slice());
+        let value: Value = serde_json::from_slice(&first).unwrap();
+        assert_eq!(value["method"], "session.updated");
+        assert_eq!(value["params"]["id"], "s");
+        // Decoding a wire notification starts with an empty cache.
+        let wire: Notification = serde_json::from_slice(&first).unwrap();
+        assert!(!wire.has_shared_json());
     }
 
     #[test]

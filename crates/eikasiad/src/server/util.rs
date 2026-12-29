@@ -13,6 +13,9 @@ pub(super) fn spawn_bus(
         loop {
             match rx.recv().await {
                 Ok(notification) => {
+                    // Serialize once at the broadcast edge: every allowed
+                    // subscriber then writes the same bytes.
+                    let _ = notification.shared_json();
                     let allowed = {
                         let filter = filter.read().await;
                         match filter.as_ref() {
@@ -34,9 +37,19 @@ pub(super) fn spawn_bus(
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     BUS_LAG.lagged(skipped as usize);
-                    let note = Notification::new("stream.lagged", json!({ "skipped": skipped }));
-                    if tx.send(ServerMessage::Notification(note)).await.is_err() {
-                        break;
+                    // A connection filtered to specific sessions only cares
+                    // that its own stream may have holes. A global lag notice
+                    // would make every single-session subscriber resync for
+                    // another session's traffic, so only unfiltered
+                    // connections receive it.
+                    let filtered = filter.read().await.is_some();
+                    if !filtered {
+                        let note =
+                            Notification::new("stream.lagged", json!({ "skipped": skipped }));
+                        let _ = note.shared_json();
+                        if tx.send(ServerMessage::Notification(note)).await.is_err() {
+                            break;
+                        }
                     }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
@@ -55,6 +68,76 @@ pub(super) fn notification_session_id(notification: &Notification) -> Option<Ses
         .and_then(Value::as_str)
         .or_else(|| notification.params.get("id").and_then(Value::as_str))
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eikasia_core::shared_json_encodes;
+
+    #[tokio::test]
+    async fn one_broadcast_encodes_once_for_many_subscribers() {
+        let (bus, _) = broadcast::channel(16);
+        let (tx1, mut rx1) = mpsc::channel(8);
+        let (tx2, mut rx2) = mpsc::channel(8);
+        let f1 = Arc::new(RwLock::new(None));
+        let f2 = Arc::new(RwLock::new(None));
+        let h1 = spawn_bus(bus.clone(), tx1, f1);
+        let h2 = spawn_bus(bus.clone(), tx2, f2);
+        let before = shared_json_encodes();
+        let _ = bus.send(Notification::new(
+            "test.ping",
+            json!({"session_id": "s1", "n": 1}),
+        ));
+        let a = match rx1.recv().await.expect("first subscriber") {
+            ServerMessage::Notification(note) => note,
+            _ => panic!("expected notification"),
+        };
+        let b = match rx2.recv().await.expect("second subscriber") {
+            ServerMessage::Notification(note) => note,
+            _ => panic!("expected notification"),
+        };
+        assert_eq!(a.method, "test.ping");
+        assert_eq!(b.method, "test.ping");
+        assert_eq!(
+            shared_json_encodes(),
+            before + 1,
+            "one broadcast must serialize the notification once, not per subscriber"
+        );
+        assert!(a.has_shared_json());
+        assert!(b.has_shared_json());
+        assert_eq!(
+            a.shared_json().as_deref(),
+            b.shared_json().as_deref(),
+            "clones share the same bytes"
+        );
+        drop(h1);
+        drop(h2);
+        let _ = tokio::task::yield_now().await;
+    }
+
+    #[tokio::test]
+    async fn filtered_subscriber_does_not_receive_unrelated_stream_lagged() {
+        let (bus, _) = broadcast::channel(1);
+        let (tx, mut rx) = mpsc::channel(1);
+        let filter = Arc::new(RwLock::new(Some(HashSet::from(["s1".to_string()]))));
+        let handle = spawn_bus(bus.clone(), tx, filter);
+        // Park the forwarder on a blocked send, then overflow the one-slot
+        // bus so `Lagged` fires.
+        for index in 0..8 {
+            let _ = bus.send(Notification::new("test.ping", json!({ "n": index })));
+        }
+        // Drain what got through (if any); no `stream.lagged` may appear.
+        while let Ok(Some(ServerMessage::Notification(note))) =
+            tokio::time::timeout(Duration::from_millis(200), rx.recv()).await
+        {
+            assert_ne!(
+                note.method, "stream.lagged",
+                "a single-session subscriber must not resync for other sessions"
+            );
+        }
+        handle.abort();
+    }
 }
 
 /// Turn one stored event into the narrow shape a guest may see. Tool calls,

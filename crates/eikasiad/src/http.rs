@@ -2770,6 +2770,11 @@ fn notification_matches(notification: &Notification, filter: Option<&HashSet<Str
     let Some(filter) = filter else {
         return true;
     };
+    if notification.method == "stream.lagged" {
+        // A filtered SSE stream must not trigger resyncs for sessions it is
+        // not subscribed to; the lag may belong to another session entirely.
+        return false;
+    }
     let id = notification
         .params
         .get("session_id")
@@ -2840,12 +2845,15 @@ async fn write_event(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     notification: &Notification,
 ) -> Result<()> {
-    // Encode the whole SSE frame into one buffer: the previous version built a
-    // JSON String and then formatted it into another String, doubling the
-    // allocation for every streamed token.
-    let mut frame = Vec::with_capacity(256);
+    // The JSON payload is encoded once at the broadcast edge and shared by
+    // every subscriber; SSE framing only adds the prefix and terminator around
+    // those bytes.
+    let shared = notification
+        .shared_json()
+        .context("cannot encode notification")?;
+    let mut frame = Vec::with_capacity(shared.len() + 8);
     frame.extend_from_slice(b"data: ");
-    serde_json::to_writer(&mut frame, notification).context("cannot encode notification")?;
+    frame.extend_from_slice(&shared);
     frame.extend_from_slice(b"\n\n");
     write_bytes(writer, &frame).await
 }
@@ -4088,6 +4096,56 @@ mod tests {
         assert_eq!(image_mime(b"BM...."), Some("image/bmp"));
         assert_eq!(image_mime(b"\x00\x00\x00\x20ftypavif"), Some("image/avif"));
         assert_eq!(image_mime(b"<html>not an image</html>"), None);
+    }
+
+    #[test]
+    fn stream_lagged_is_filtered_out_of_a_session_scoped_sse_stream() {
+        let filter: HashSet<String> = HashSet::from(["s1".to_string()]);
+        let lagged = Notification::new("stream.lagged", json!({ "skipped": 3 }));
+        // An unfiltered stream (`all=1` or no session filter) still receives
+        // the lag notice so it knows to resync.
+        assert!(notification_matches(&lagged, None));
+        // A stream scoped to specific sessions drops it: the lag may belong
+        // to another session entirely.
+        assert!(!notification_matches(&lagged, Some(&filter)));
+
+        // Normal session-scoped notifications keep filtering by session id.
+        let mine = Notification::new("session.event", json!({ "session_id": "s1" }));
+        let other = Notification::new("session.event", json!({ "session_id": "s2" }));
+        assert!(notification_matches(&mine, Some(&filter)));
+        assert!(!notification_matches(&other, Some(&filter)));
+        assert!(notification_matches(&other, None));
+
+        // Global notifications without a session stay visible to everyone.
+        let global = Notification::new("config.warning", json!({ "message": "x" }));
+        assert!(notification_matches(&global, Some(&filter)));
+    }
+
+    #[tokio::test]
+    async fn write_event_frames_the_shared_json_bytes_as_sse() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client =
+            tokio::spawn(async move { tokio::net::TcpStream::connect(addr).await.unwrap() });
+        let (server, _) = listener.accept().await.unwrap();
+        let mut client = client.await.unwrap();
+        let (_read, mut write) = server.into_split();
+
+        let note = Notification::new("session.event", json!({ "session_id": "s1", "n": 1 }));
+        let shared = note.shared_json().expect("encoded");
+        write_event(&mut write, &note).await.unwrap();
+
+        let mut buf = vec![0u8; shared.len() + 16];
+        use tokio::io::AsyncReadExt;
+        let mut got = Vec::new();
+        while got.len() < shared.len() + 7 {
+            let n = client.read(&mut buf).await.unwrap();
+            assert!(n > 0, "stream closed early");
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert_eq!(got[..6], *b"data: ");
+        assert_eq!(&got[6..6 + shared.len()], shared.as_slice());
+        assert_eq!(&got[6 + shared.len()..], b"\n\n");
     }
 
     #[test]

@@ -612,13 +612,38 @@ where
     W: AsyncWrite + Unpin,
 {
     while let Some(message) = rx.recv().await {
-        let mut bytes = match serde_json::to_vec(&message) {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
+        // Broadcast notifications already carry one shared JSON encoding; all
+        // subscribers write those bytes (plus the frame newline) without
+        // copying or re-serializing. Only this connection's responses are
+        // encoded here.
+        let shared = match &message {
+            ServerMessage::Notification(notification) => notification.shared_json(),
+            ServerMessage::Response(_) => None,
         };
-        bytes.push(b'\n');
+        if matches!(message, ServerMessage::Notification(_)) && shared.is_none() {
+            continue;
+        }
+        let response = if shared.is_none() {
+            match serde_json::to_vec(&message) {
+                Ok(mut bytes) => {
+                    bytes.push(b'\n');
+                    Some(bytes)
+                }
+                Err(_) => continue,
+            }
+        } else {
+            None
+        };
         let write = async {
-            write.write_all(&bytes).await?;
+            let result = match (&shared, &response) {
+                (Some(shared), _) => {
+                    write.write_all(shared).await?;
+                    write.write_all(b"\n").await
+                }
+                (None, Some(bytes)) => write.write_all(bytes).await,
+                (None, None) => Ok(()),
+            };
+            result?;
             write.flush().await
         };
         if !matches!(tokio::time::timeout(WRITE_TIMEOUT, write).await, Ok(Ok(()))) {
