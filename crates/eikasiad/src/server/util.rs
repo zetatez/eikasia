@@ -1,4 +1,5 @@
 use super::*;
+use eikasia_core::{paths_overlap, ranges_overlap};
 
 /// Forward every daemon event to one connection. Unix clients subscribe at
 /// connect time; TCP clients subscribe only after `auth`, so `spawn_bus` is
@@ -203,34 +204,11 @@ pub(super) fn share_images(share_id: &str, images: &[ImageAttachment]) -> Vec<Sh
         .collect()
 }
 
-/// Whether two write-set entries name the same file or one contains the other.
-///
-/// A directory entry covers everything beneath it, exactly like the permission
-/// check: `crates/eikasiad/src/` overlaps `crates/eikasiad/src/server.rs`, never the
-/// sibling `crates/eikasiad/src2/foo.rs`.
-pub(super) fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left == right || left.starts_with(right) || right.starts_with(left)
-}
-
-/// Whether two declared line ranges intersect. `None` means the whole file, so
-/// an unknown range overlaps everything.
-pub(super) fn ranges_overlap(
-    mine: &Option<Vec<(u32, u32)>>,
-    theirs: &Option<Vec<(u32, u32)>>,
-) -> bool {
-    match (mine, theirs) {
-        (Some(mine), Some(theirs)) => mine
-            .iter()
-            .any(|a| theirs.iter().any(|b| a.0 <= b.1 && b.0 <= a.1)),
-        _ => true,
-    }
-}
-
 /// Whether `task` and `other` would write the same bytes.
 ///
-/// Mirrors [`eikasia_core::Task::conflicts_with`], with the one difference that
-/// matters for placement: entries are compared as paths, so a directory entry
-/// overlaps the files beneath it instead of only an identical string.
+/// Shares the path and range rules with [`eikasia_core::Task::conflicts_with`],
+/// so task-level and placement-level decisions cannot disagree: directory
+/// entries cover the files beneath them, and unrelated string prefixes do not.
 pub(super) fn placement_conflict(task: &eikasia_core::Task, other: &eikasia_core::Task) -> bool {
     if let (Some(mine), Some(theirs)) = (&task.conflict_group, &other.conflict_group) {
         if mine == theirs {

@@ -112,8 +112,8 @@ pub use plugin_package::{
 };
 pub use process::{ProcessInfo, ProcessKillResult, ProcessList, ProcessOutput, ProcessStatus};
 pub use projects::{
-    rank_candidates, resolve_task_mode, ModeSource, Project, ProjectConventions, ProjectRole,
-    RouteCandidate, Task, TaskState, WriteIntent,
+    paths_overlap, ranges_overlap, rank_candidates, resolve_task_mode, ModeSource, Project,
+    ProjectConventions, ProjectRole, RouteCandidate, Task, TaskState, WriteIntent,
 };
 pub use protocol::{
     shared_json_encodes, AgentListResult, AgentMessageParams, AgentMessageResult, AgentStopParams,

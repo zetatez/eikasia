@@ -5,7 +5,7 @@
 //! session without a project behaves exactly as it did before projects existed.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -156,18 +156,28 @@ impl WriteIntent {
             ranges: None,
         }
     }
+}
 
-    /// Whether two intents for the same path overlap. Unknown ranges conflict:
-    /// guessing would let two writers into the same bytes.
-    fn overlaps(&self, other: &Self) -> bool {
-        match (&self.ranges, &other.ranges) {
-            (Some(mine), Some(theirs)) => mine
-                .iter()
-                .any(|a| theirs.iter().any(|b| a.0 <= b.1 && b.0 <= a.1)),
-            // Either side is the whole file, or did not declare ranges.
-            _ => true,
-        }
+/// Whether two declared line ranges intersect. `None` means the whole file, so
+/// an unknown range overlaps everything.
+pub fn ranges_overlap(mine: &Option<Vec<(u32, u32)>>, theirs: &Option<Vec<(u32, u32)>>) -> bool {
+    match (mine, theirs) {
+        (Some(mine), Some(theirs)) => mine
+            .iter()
+            .any(|a| theirs.iter().any(|b| a.0 <= b.1 && b.0 <= a.1)),
+        // Either side is the whole file, or did not declare ranges.
+        _ => true,
     }
+}
+
+/// Whether two write-set entries name the same file or one contains the other.
+///
+/// A directory entry covers everything beneath it, exactly like the permission
+/// check: `crates/eikasiad/src/` overlaps `crates/eikasiad/src/server.rs`, never
+/// the sibling `crates/eikasiad/src2/foo.rs`. Comparison is by path component,
+/// so a string prefix like `crates/x` vs `crates/xa` is not an overlap.
+pub fn paths_overlap(left: &Path, right: &Path) -> bool {
+    left == right || left.starts_with(right) || right.starts_with(left)
 }
 
 /// One session considered for a task, with the facts routing ranks on.
@@ -436,10 +446,10 @@ impl Task {
             return true;
         }
         self.write_set.iter().any(|mine| {
-            other
-                .write_set
-                .iter()
-                .any(|theirs| mine.path == theirs.path && mine.overlaps(theirs))
+            other.write_set.iter().any(|theirs| {
+                paths_overlap(&mine.path, &theirs.path)
+                    && ranges_overlap(&mine.ranges, &theirs.ranges)
+            })
         })
     }
 
@@ -594,6 +604,68 @@ mod tests {
             None,
         );
         assert!(unknown.conflicts_with(&ranged_task));
+    }
+
+    #[test]
+    fn paths_overlap_uses_path_components_not_string_prefixes() {
+        // Same path and directory containment both overlap.
+        assert!(paths_overlap(Path::new("crates/x"), Path::new("crates/x")));
+        assert!(paths_overlap(
+            Path::new("crates/x"),
+            Path::new("crates/x/a.rs")
+        ));
+        assert!(paths_overlap(
+            Path::new("crates/x/"),
+            Path::new("crates/x/a.rs")
+        ));
+        assert!(paths_overlap(
+            Path::new("crates/x/a.rs"),
+            Path::new("crates/x")
+        ));
+        // A string prefix is not a directory containment.
+        assert!(!paths_overlap(
+            Path::new("crates/x"),
+            Path::new("crates/xa")
+        ));
+        assert!(!paths_overlap(
+            Path::new("crates/x"),
+            Path::new("crates/xa/a.rs")
+        ));
+        assert!(!paths_overlap(
+            Path::new("crates/x/a.rs"),
+            Path::new("crates/xa/a.rs")
+        ));
+    }
+
+    #[test]
+    fn ranges_overlap_reports_intersection_and_unknown_as_overlap() {
+        let a = Some(vec![(10, 20)]);
+        let b = Some(vec![(20, 30)]);
+        let c = Some(vec![(40, 60)]);
+        assert!(ranges_overlap(&a, &b), "touching bounds intersect");
+        assert!(ranges_overlap(&b, &a));
+        assert!(!ranges_overlap(&a, &c));
+        assert!(!ranges_overlap(&c, &a));
+        // A missing range means the whole file.
+        assert!(ranges_overlap(&a, &None));
+        assert!(ranges_overlap(&None, &a));
+    }
+
+    #[test]
+    fn directory_write_set_conflicts_with_files_beneath_it() {
+        let directory = task(vec![WriteIntent::whole("crates/x")], None);
+        let nested = task(vec![WriteIntent::whole("crates/x/a.rs")], None);
+        let prefixed = task(vec![WriteIntent::whole("crates/xa/a.rs")], None);
+        // Old code compared paths for equality only, so this pair was falsely
+        // judged disjoint and could run in parallel.
+        assert!(
+            directory.conflicts_with(&nested),
+            "a directory write set must cover files beneath it"
+        );
+        assert!(nested.conflicts_with(&directory));
+        // String prefixes must not be mistaken for containment.
+        assert!(!directory.conflicts_with(&prefixed));
+        assert!(!prefixed.conflicts_with(&directory));
     }
 
     #[test]

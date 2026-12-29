@@ -2822,3 +2822,124 @@ async fn project_open_creates_the_launch_directorys_coordinator_body() -> anyhow
     let _ = tokio::fs::remove_dir_all(&dir).await;
     Ok(())
 }
+
+/// A directory write set covers the files beneath it for routing, not only for
+/// placement: the task editing `src/` and the task editing `src/a.rs` must
+/// never be `running` at the same time. A sibling string prefix such as
+/// `src2/` is disjoint and may run alongside.
+#[tokio::test]
+async fn directory_and_nested_file_write_sets_never_run_together() -> anyhow::Result<()> {
+    run_test(
+        "directory_and_nested_file_write_sets_never_run_together",
+        directory_and_nested_file_write_sets_never_run_together_body(),
+    )
+    .await
+}
+
+async fn directory_and_nested_file_write_sets_never_run_together_body() -> anyhow::Result<()> {
+    let dir = temp_dir("project-directory-write-set");
+    std::fs::create_dir_all(&dir)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mock = tokio::spawn(mock_provider_gated(
+        listener,
+        Arc::clone(&bodies),
+        Arc::clone(&release),
+    ));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+
+    let created: SessionResult = client
+        .request("session.create", json!({"name": "worker", "cwd": dir}))
+        .await?;
+    let project_id = created.session.project_id.clone().expect("project");
+
+    let directory: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "rewrite the src directory",
+                "write_set": [{"path": "src"}],
+            }),
+        )
+        .await?;
+    let nested: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "edit a file under src",
+                "write_set": [{"path": "src/a.rs"}],
+            }),
+        )
+        .await?;
+    let prefixed: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "edit a sibling with a shared string prefix",
+                "write_set": [{"path": "src2/a.rs"}],
+            }),
+        )
+        .await?;
+
+    // The first task keeps its turn open on the gated mock provider.
+    let assigned: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": directory.task.id}))
+        .await?;
+    assert_eq!(assigned.task.state, eikasia_core::TaskState::Running);
+
+    // The nested file conflicts with the directory, so it must not start.
+    let queued: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": nested.task.id}))
+        .await?;
+    assert_eq!(
+        queued.task.state,
+        eikasia_core::TaskState::Queued,
+        "a file beneath a running directory write set must wait, not run"
+    );
+
+    // The sibling whose name merely shares a string prefix is disjoint.
+    let parallel: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": prefixed.task.id}))
+        .await?;
+    assert_eq!(parallel.task.state, eikasia_core::TaskState::Running);
+
+    let listed: eikasia_core::TaskList = client
+        .request("task.list", json!({"project_id": project_id}))
+        .await?;
+    let running: Vec<&str> = listed
+        .tasks
+        .iter()
+        .filter(|task| task.state == eikasia_core::TaskState::Running)
+        .map(|task| task.id.as_str())
+        .collect();
+    assert!(running.contains(&directory.task.id.as_str()));
+    assert!(running.contains(&prefixed.task.id.as_str()));
+    assert!(
+        !running.contains(&nested.task.id.as_str()),
+        "directory and nested file must never both be running: {running:?}"
+    );
+
+    release.notify_waiters();
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
