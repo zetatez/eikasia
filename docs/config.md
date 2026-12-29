@@ -576,22 +576,25 @@ this order; the first entry is also the layout a fresh launch starts in:
 
 ```toml
 [layout]
-enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-vert", "hacker", "tabby", "columns"]
+enabled = ["stack-up", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-down", "hacker", "tabby", "columns"]
 ```
 
 `fibonacci` and `fibonacci-diagonal` are the two tilings: the first spirals the panes inward,
 the second gives every pane the top-left half of what remains. `grid` lays panes out as a centred
 grid, `rows` stacks panes vertically (master on top; two split the height evenly, three or more
 give the first row half the height and shrink the rest geometrically, like `columns` transposed),
-`stack-vert` puts one master pane across the top and splits the rest of the body into columns,
-`buttom` flips that stack so the master stays pane 1 but sits below a single row of the other
+`stack-down` puts one master pane across the top and splits the rest of the body into columns,
+`stack-up` flips that stack so the master stays pane 1 but sits below a single row of the other
 sessions, `hacker` cascades overlapping cards, `tabby` shows one session below a tab strip, and
 `columns` (also `/layout-columns`) puts panes side by side at full height. One visible pane takes
 the full width, two split it evenly, and three or more give the first column up to half the width.
 The remaining columns shrink from left to right while keeping at least 16 terminal cells per pane.
 If not all panes fit, the visible range follows the focus and keeps the first pane when there is
 room for two or more. Legacy spellings `horizontal`, `stack-hori` and `stack-horizontal` still
-parse to `rows` and are rewritten as `rows` when saved.
+parse to `rows` and are rewritten as `rows` when saved. Legacy layout names `buttom`, `bottom`,
+`main-bottom` and `bottom-master` parse to `stack-up`, and `stack-vert`/`stack-vertical` parse to
+`stack-down`; saved workspaces and `[layout] enabled` entries written with those names keep
+working and are rewritten with the new canonical names.
 
 Remove entries to disable those layouts. For example, this keeps only tabby and rows:
 
@@ -602,9 +605,9 @@ enabled = ["tabby", "rows"]
 
 The direct leader keys (`Space v` / `t` / `r` / `d`) only switch to an enabled layout; selecting a
 disabled one shows a message instead. The other layouts (`fibonacci-diagonal`, `grid`,
-`stack-vert`, `buttom`) have no direct key and are reached with `Space l` or by configuring the
+`stack-down`, `stack-up`) have no direct key and are reached with `Space l` or by configuring the
 list. Leaving the list out, or giving an empty or all-unknown list, keeps every layout in the
-default order `buttom, fibonacci, fibonacci-diagonal, grid, rows, stack-vert, hacker, tabby,
+default order `stack-up, fibonacci, fibonacci-diagonal, grid, rows, stack-down, hacker, tabby,
 columns`. The first enabled entry is the startup default; a saved workspace
 layout wins over it, and a saved layout that is disabled falls back to the first enabled entry.
 Unknown names are ignored with a warning.

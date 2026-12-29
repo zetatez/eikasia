@@ -39,7 +39,7 @@
 | Web 布局 | 完整复用 TUI 的 10 种 `PaneLayout`、`[layout] enabled` 顺序与 workspace 持久化 |
 | 认证方式 | 密码登录 + HttpOnly cookie session；Web UI 不提供 pairing-code 流程 |
 | 传输 | 沿用 HTTP `/rpc`、`/api/v1`、`/events`(SSE)；浏览器带 cookie 访问 |
-| 多布局 | 即 TUI 的 `Buttom` / `Fibonacci` / `FibonacciDiagonal` / `Grid` / `Rows` / `StackVert` / `Hacker` / `Tabby` / `Columns`；默认顺序首项 `buttom` |
+| 多布局 | 即 TUI 的 `StackUp` / `Fibonacci` / `FibonacciDiagonal` / `Grid` / `Rows` / `StackDown` / `Hacker` / `Tabby` / `Columns`；默认顺序首项 `stack-up` |
 
 ## 3. 总体架构
 
@@ -485,12 +485,12 @@ TUI/daemon 主要面板：
 
 - 可用布局列表来自配置 `[layout] enabled`（`Config::layout.enabled`），大小写不敏感，
   `_` 可换 `-`；缺省顺序为：
-  `buttom, fibonacci, fibonacci-diagonal, grid, rows, stack-vert, hacker, tabby,
+  `stack-up, fibonacci, fibonacci-diagonal, grid, rows, stack-down, hacker, tabby,
   columns`，默认启动使用第一项。
 - 名称、别名与 TUI 一致：`fibonacci-diagonal` 接受 `dwindle`/`fibonacci-dwindle`；
-  `buttom` 接受 `main-bottom`/`bottom-master`；`columns` 接受 `column`/`columns-only`/`col`；
+  `stack-up` 接受旧名 `buttom`/`bottom`/`main-bottom`/`bottom-master`；`columns` 接受 `column`/`columns-only`/`col`；
   `rows` 接受旧名 `horizontal`/`stack-hori`/`stack-horizontal`（旧 `workspaces.json` 也读作
-  `rows`，写回用 `rows`）；`stack-vert` 接受 `stack-vertical`。
+  `rows`，写回用 `rows`）；`stack-down` 接受旧名 `stack-vert`/`stack-vertical`。
 - 每个 workspace 持久化 `{sessions, focused, layout}` 到 `<data_dir>/workspaces.json`
   （schema 1），与 TUI 共享：
   - workspace key：Git 仓库根（linked worktree 归主 worktree 根）/ 非仓库目录的规范路径；
@@ -507,11 +507,11 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
 `layout_pane_rects` 及辅助函数）。Web 在容器像素坐标上使用相同约束与比例，用 JS 计算
 每个 pane 的矩形并绝对定位（`ResizeObserver` 触发重算）：
 
-- **Buttom**：master pane（pane 0）占底部 50% 高度、全宽；其余 pane 在其上方的
+- **StackUp**：master pane（pane 0）占底部 50% 高度、全宽；其余 pane 在其上方的
   50% 区域内**横向并排**，等分宽度，余数给最后一个 pane。master 仍排在 pane 序第 0。
 - **Rows**：`columns` 的转置对偶：2 个 pane 沿高度均分；3 个及以上首行约一半高度，
   其余按 `2 的幂` 权重递减（累计取整，与 `columns` 同公式），Web 可带最小行高并允许纵向滚动。
-- **StackVert**：master 顶部 50% 全宽；其余 pane 在下方**横向并排**，等分宽度。
+- **StackDown**：master 顶部 50% 全宽；其余 pane 在下方**横向并排**，等分宽度。
 - **Fibonacci**：从剩余矩形反复切 50/50，切割方向按 pane 序号循环
   `左(竖切) → 上(横切) → 右(竖切) → 下(横切)`，pane 依次取各次切割的一半，最后一片填满
   剩余矩形（形成螺旋，pane 0 为左侧全高一半）。
@@ -589,7 +589,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
   数量超限拒绝；`blob:` 在 Remote origin 被拒；图片 blob 读取受 session 引用约束。
 - `fs.browse`：目录/文件标记、隐藏文件、排序、截断、不存在路径错误、`places`。
 - `workspace.get/set`：与 `eikasia-tui` 共享格式迁移（旧 `grid` → `fibonacci`、别名
-  `dwindle`/`main-bottom`）、空列表清除、去重与 focused 校验、禁用布局回退。
+  `dwindle`/`main-bottom` → `stack-up`）、空列表清除、去重与 focused 校验、禁用布局回退。
 - `api_catalog` / OpenAPI：新方法注册、scope、REST/文档一致；现有守卫测试通过。
 - `cargo fmt --all -- --check`、`cargo test`（至少 eikasia-core/eikasiad/eikasia-tui 相关包）。
 
