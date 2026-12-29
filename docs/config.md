@@ -571,38 +571,41 @@ with your terminal, check `[theme] preset` first and switch to a `dark-*` preset
 
 `[layout] enabled` chooses which pane layouts are available and the order `Space l` cycles
 through them. The list is both the enabled set and the walk order; names are matched
-case-insensitively and `_` works in place of `-`. All ten layouts are enabled by default, in
+case-insensitively and `_` works in place of `-`. All nine layouts are enabled by default, in
 this order; the first entry is also the layout a fresh launch starts in:
 
 ```toml
 [layout]
-enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "stack-hori", "stack-vert", "hacker", "tabby", "horizontal", "columns"]
+enabled = ["buttom", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-vert", "hacker", "tabby", "columns"]
 ```
 
 `fibonacci` and `fibonacci-diagonal` are the two tilings: the first spirals the panes inward,
 the second gives every pane the top-left half of what remains. `grid` lays panes out as a centred
-grid, `stack-hori` and `stack-vert` put one master pane across the top and split the rest of the
-body into rows or columns, `buttom` flips that stack so the master stays pane 1 but sits below
-a single row of the other sessions, `hacker` cascades overlapping cards, `tabby` shows one session
-below a tab strip, `horizontal` is a single column, and `columns` (also `/layout-columns`) puts
-panes side by side at full height. One visible pane takes the full width, two split it evenly,
-and three or more give the first column up to half the width. The remaining columns shrink
-from left to right while keeping at least 16 terminal cells per pane. If not all panes fit,
-the visible range follows the focus and keeps the first pane when there is room for two or more.
+grid, `rows` stacks panes vertically (master on top; two split the height evenly, three or more
+give the first row half the height and shrink the rest geometrically, like `columns` transposed),
+`stack-vert` puts one master pane across the top and splits the rest of the body into columns,
+`buttom` flips that stack so the master stays pane 1 but sits below a single row of the other
+sessions, `hacker` cascades overlapping cards, `tabby` shows one session below a tab strip, and
+`columns` (also `/layout-columns`) puts panes side by side at full height. One visible pane takes
+the full width, two split it evenly, and three or more give the first column up to half the width.
+The remaining columns shrink from left to right while keeping at least 16 terminal cells per pane.
+If not all panes fit, the visible range follows the focus and keeps the first pane when there is
+room for two or more. Legacy spellings `horizontal`, `stack-hori` and `stack-horizontal` still
+parse to `rows` and are rewritten as `rows` when saved.
 
-Remove entries to disable those layouts. For example, this keeps only tabby and horizontal:
+Remove entries to disable those layouts. For example, this keeps only tabby and rows:
 
 ```toml
 [layout]
-enabled = ["tabby", "horizontal"]
+enabled = ["tabby", "rows"]
 ```
 
 The direct leader keys (`Space v` / `t` / `r` / `d`) only switch to an enabled layout; selecting a
 disabled one shows a message instead. The other layouts (`fibonacci-diagonal`, `grid`,
-`stack-hori`, `stack-vert`, `buttom`) have no direct key and are reached with `Space l` or by
-configuring the list. Leaving the list out, or giving an empty or all-unknown list, keeps every
-layout in the default order `buttom, fibonacci, fibonacci-diagonal, grid, stack-hori, stack-vert,
-hacker, tabby, horizontal, columns`. The first enabled entry is the startup default; a saved workspace
+`stack-vert`, `buttom`) have no direct key and are reached with `Space l` or by configuring the
+list. Leaving the list out, or giving an empty or all-unknown list, keeps every layout in the
+default order `buttom, fibonacci, fibonacci-diagonal, grid, rows, stack-vert, hacker, tabby,
+columns`. The first enabled entry is the startup default; a saved workspace
 layout wins over it, and a saved layout that is disabled falls back to the first enabled entry.
 Unknown names are ignored with a warning.
 

@@ -346,19 +346,20 @@ eikasia 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Ne
 ## 6. 布局与焦点
 
 - pane 树：水平/垂直分割，每个 leaf 显示一个 session 的转录。
-- 布局模式：`horizontal`（单列，第一个 pane 固定占 55% 高度；pane 超过 5 个
-  时只渲染第一个 pane + 后续 4 个，其余隐藏，焦点移入隐藏 pane 时窗口滑动；空间不足时压缩为
-  标题行/单行内容，不退回 tabby）、`tabby`（输入框
+- 布局模式：`rows`（单列纵向排列：2 个 pane 均分高度，pane 达到 3 个及以上时主 pane 约占一半高度，
+  其余按 `columns` 相同的 2 的幂递减比例纵向排列，与 `columns` 宽高对偶；pane 超过 5 个时只渲染
+  第一个 pane + 后续 4 个，其余隐藏，焦点移入隐藏 pane 时窗口滑动；空间不足时压缩为标题行/单行
+  内容，不退回 tabby）、`tabby`（输入框
   上方显示 tab，只渲染当前 session；每个 tab 前带该 session 的状态图标，运行中的 tab 显示
   旋转 spinner，所以后台 session 的进度不用切过去也能看到）、`fibonacci`（默认；左/上/右/下循环切分的螺旋分屏，每次按 50% 对半切分，不显示 tab）、
   `fibonacci-diagonal`（另一种 fibonacci 分屏：每刀取剩余矩形的左上 50%，pane 向右下收缩）、
   `grid`（居中网格：`ceil(sqrt(n))` 列，最后一行不足时整体右移居中）、
-  `stack-hori` / `stack-vert`（顶部一个 master pane 占 50% 高度，其余 pane 在下方按行 / 列均分）、
+  `stack-vert`（顶部一个 master pane 占 50% 高度，其余 pane 在下方按列排列）、
   `buttom`（`stack-vert` 的上下翻转：master 仍为 pane 1，但占据底部 50% 高度，其余 pane 在上方排成一行）、
   `hacker`（dwm 风格的层叠卡片：每块占窗口 4/5 宽高，最新 pane 在左上偏移处，其余向后下方逐级错开，
   放不下的卡片落到中央；focused pane 始终画在最上层）。用 leader
-  `<Space>v/t/r/d` 切换，`<Space>l` 按 fibonacci → fibonacci-diagonal → grid → stack-hori → stack-vert →
-  buttom → hacker → tabby → horizontal 循环；`fibonacci-diagonal` / `grid` / stack 布局没有直接快捷键。`Ctrl-1` … `Ctrl-9` 聚焦第 N 个已打开 session，
+  `<Space>v/t/r/d` 切换，`<Space>l` 按 fibonacci → fibonacci-diagonal → grid → rows → stack-vert →
+  buttom → hacker → tabby → columns 循环；`fibonacci-diagonal` / `grid` / `stack-vert` / `buttom` 布局没有直接快捷键。`Ctrl-1` … `Ctrl-9` 聚焦第 N 个已打开 session，
   在 `tabby` 下即切换到第 N 个 tab。TUI 启动时请求 kitty 键盘协议（CSI-u），否则传统终端
   会把 `Ctrl-2`/`Ctrl-3` 等编码成 NUL/Esc，也分不清 `Shift-Enter` 和 `Enter`（tmux 里需要
   `set -s extended-keys on` 才会转发 CSI-u）；不支持该协议时用 `<` / `>` 或 `Ctrl-W Ctrl-W`
@@ -414,8 +415,8 @@ eikasia 不内置 Vim/Neovim 前端，也不管理 buffer、窗口或键位。Ne
 | `q` | 转录区 / 输入框 normal：关闭当前 pane（最后一个 pane 保持打开） |
 | `Z` | normal / 转录区：退出 |
 | `Ctrl-C` / `Ctrl-D` | 任意模式：保存草稿并退出 |
-| `<Space>v` / `t` / `r` / `d` | horizontal / tabby / fibonacci / hacker 布局 |
-| `<Space>l` | 循环 fibonacci → fibonacci-diagonal → grid → stack-hori → stack-vert → buttom → hacker → tabby → horizontal |
+| `<Space>v` / `t` / `r` / `d` | rows / tabby / fibonacci / hacker 布局 |
+| `<Space>l` | 循环 fibonacci → fibonacci-diagonal → grid → rows → stack-vert → buttom → hacker → tabby → columns |
 | `<Space>c` | colorscheme picker（实时预览；`Enter` 应用，`Esc` 还原） |
 | `<Space>x` | 取消当前 turn |
 | `<Space>a` | 跨 session 审批收件箱 |
