@@ -632,7 +632,8 @@ rebind by pressing the new key.
 The git window has its own table: `git_<action>` moves a key shared by every panel, and
 `git_<panel>_<action>` moves one inside that panel only (`git_files_commit`, `git_branches_rebase`,
 `git_commits_rebase_todo`). An entry replaces the built-in key, so the old key stops running that
-action. The panel is one of `files`, `worktrees`, `submodules`, `branches`, `remote` (remote
+action. Diff context keys are shared too: `{`/`}` remove or add context lines and `&` toggles the
+whole file (`git_decrease_context`, `git_increase_context`, `git_whole_file_context`). The panel is one of `files`, `worktrees`, `submodules`, `branches`, `remote` (remote
 branches), `tags`, `commits`, `reflog` or `stash`; the action names are the ones listed in
 `config.tmpl.toml`.
 

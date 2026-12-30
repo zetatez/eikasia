@@ -1,6 +1,26 @@
 use super::*;
 
+fn diff_change_action(key: KeyEvent) -> Option<DiffAction> {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('{') => Some(DiffAction::Decrease),
+        KeyCode::Char('}') => Some(DiffAction::Increase),
+        KeyCode::Char('&') => Some(DiffAction::ToggleWholeFile),
+        _ => None,
+    }
+}
+
 impl App {
+    pub(in crate::tui::app) fn git_diff_change_action(&self, key: KeyEvent) -> Option<DiffAction> {
+        let mapped = match self.keybinds.git_remap(key, self.git_changes.panel.label()) {
+            crate::tui::keys::GitKey::Act(default) => default,
+            crate::tui::keys::GitKey::Blocked => return None,
+        };
+        diff_change_action(mapped)
+    }
+
     pub(in crate::tui::app) fn handle_git_changes_key(
         &mut self,
         key: KeyEvent,
@@ -92,6 +112,10 @@ impl App {
             // The action moved to another key, so this one no longer runs it.
             crate::tui::keys::GitKey::Blocked => return,
         };
+        if let Some(action) = diff_change_action(key) {
+            self.change_diff_context(action);
+            return;
+        }
         // `1`–`5` focus a band, the way lazygit numbers its left column.
         if let KeyCode::Char(character @ '1'..='5') = key.code {
             let section = Section::ALL[(character as u8 - b'1') as usize];

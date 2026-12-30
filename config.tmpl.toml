@@ -569,9 +569,12 @@ git_changes = "Ctrl-g"
 # git_files_ignore = "i"
 # git_branches_rebase = "r"
 # git_commits_rebase_todo = "i"
+# git_increase_context = "}"
+# git_decrease_context = "{"
+# git_whole_file_context = "&"
 # git_close = "q"
 
-# --- Git changes: lazygit-like left dock (percent 10-60 or width 16-80); preview keys j/k, Ctrl-f/b, Enter/o, Esc/i; files s/u/d/c/Tab/z//p, branches Enter/n/d, stash a/x/d, F/L/P/r ---
+# --- Git changes: lazygit-like left dock (percent 10-60 or width 16-80); preview keys j/k, Ctrl-f/b, Enter/o, Esc/i, { } & diff context; files s/u/d/c/Tab/z//p, branches Enter/n/d, stash a/x/d, F/L/P/r ---
 [git_changes]
 position = "left"
 # percent = 25

@@ -469,6 +469,207 @@ fn split_diff_marks_changed_cells_with_ink_only_on_a_light_preset() {
 }
 
 #[test]
+fn split_diff_emphasizes_only_the_words_that_changed_between_similar_lines() {
+    let light = preset("light-eikasia");
+    let lines = vec![
+        "@@ -1 +1 @@".to_string(),
+        "-fn greet(name: &str) {}".to_string(),
+        "+fn greet(who: &str) {}".to_string(),
+    ];
+    theme::with_depth(theme::Depth::TrueColor, || {
+        let rows = split_diff_rows(&lines, 60, light);
+        let pair = &rows[1];
+        let changed: Vec<_> = pair
+            .spans
+            .iter()
+            .filter(|span| span.style.add_modifier.contains(Modifier::BOLD))
+            .collect();
+        assert!(
+            changed.iter().any(|span| span.content.contains("name")),
+            "the replaced argument on the old side is emphasized: {pair:?}"
+        );
+        assert!(
+            changed.iter().any(|span| span.content.contains("who")),
+            "the replacement on the new side is emphasized: {pair:?}"
+        );
+        for span in changed {
+            let content = span.content.as_ref();
+            let ink = if content.contains("name") {
+                composer_danger(light)
+            } else {
+                composer_success(light)
+            };
+            assert_eq!(span.style.fg, Some(ink), "emphasis keeps the side ink");
+            assert!(
+                matches!(span.style.bg, None | Some(Color::Reset)),
+                "word emphasis paints no background: {:?}",
+                span.style.bg
+            );
+        }
+        // Unrelated lines are not paired, so they get no emphasis at all.
+        let unrelated = vec![
+            "-alpha beta gamma".to_string(),
+            "+zeta theta omega".to_string(),
+        ];
+        let rows = split_diff_rows(&unrelated, 60, light);
+        assert!(
+            rows.iter()
+                .flat_map(|row| &row.spans)
+                .all(|span| !span.style.add_modifier.contains(Modifier::BOLD)),
+            "unrelated lines keep one plain span per cell"
+        );
+    });
+    theme::with_depth(theme::Depth::Plain, || {
+        let rows = split_diff_rows(&lines, 60, light);
+        for span in rows
+            .iter()
+            .flat_map(|row| &row.spans)
+            .filter(|span| !span.content.is_empty())
+        {
+            assert!(matches!(span.style.fg, None | Some(Color::Reset)));
+            assert!(matches!(span.style.bg, None | Some(Color::Reset)));
+            assert!(!span.style.add_modifier.contains(Modifier::BOLD));
+        }
+    });
+}
+
+#[test]
+fn context_keys_keep_the_line_cursor_selection_and_scroll() {
+    let dir = scratch_repo();
+    let base: String = (1..=20).map(|index| format!("line{index}\n")).collect();
+    std::fs::write(dir.join("a.txt"), &base).unwrap();
+    commit_all(&dir, "base");
+    std::fs::write(
+        dir.join("a.txt"),
+        base.replace("line10\n", "line10 changed\n"),
+    )
+    .unwrap();
+    let mut app = App::new(None);
+    app.git_changes.cwd = Some(dir.clone());
+    app.git_changes.changes = scan_changes(&dir).changes;
+    app.rebuild_git_changes_rows();
+    app.git_changes.enabled = true;
+    app.focus_git_changes();
+    let tx = tx();
+    app.git_changes.selected = app
+        .git_changes
+        .entries
+        .iter()
+        .position(|row| matches!(row, ChangeRow::File { .. }))
+        .expect("the changed file");
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &tx);
+
+    let lines = preview_lines(&mut app);
+    let cursor = lines
+        .iter()
+        .position(|line| line == "+line10 changed")
+        .expect("the changed line");
+    let anchor = lines
+        .iter()
+        .position(|line| line == " line11")
+        .expect("context below the change");
+    let scroll = lines
+        .iter()
+        .position(|line| line == " line8")
+        .expect("context above the change");
+    let view = app.git_changes.stage_view.as_mut().expect("line cursor");
+    view.cursor = cursor;
+    view.anchor = Some(anchor);
+    view.scroll = scroll;
+
+    // `}` grows the context, moving every line down without moving the cursor
+    // off the logical line it was on.
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('}'), KeyModifiers::NONE), &tx);
+    assert_eq!(app.git_changes.diff.context(), 4);
+    let lines = preview_lines(&mut app);
+    assert!(lines.iter().any(|line| line == " line6"));
+    let view = app.git_changes.stage_view.as_ref().unwrap();
+    assert_eq!(lines[view.cursor], "+line10 changed");
+    assert_eq!(lines[view.anchor.unwrap()], " line11");
+    assert_eq!(lines[view.scroll], " line8");
+
+    // `&` shows the whole file as one hunk, and the selection follows too.
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('&'), KeyModifiers::NONE), &tx);
+    assert!(app.git_changes.diff.whole_file());
+    let lines = preview_lines(&mut app);
+    assert!(lines.iter().any(|line| line == " line1"));
+    assert_eq!(
+        lines.iter().filter(|line| line.starts_with("@@")).count(),
+        1
+    );
+    let view = app.git_changes.stage_view.as_ref().unwrap();
+    assert_eq!(lines[view.cursor], "+line10 changed");
+    assert_eq!(lines[view.anchor.unwrap()], " line11");
+    assert_eq!(lines[view.scroll], " line8");
+    assert!(
+        app.status.contains("diff context: whole file"),
+        "{}",
+        app.status
+    );
+
+    // Staging from whole-file context still applies just the selected line.
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), &tx);
+    finish_git_op(&mut app);
+    let staged = git_capture(&dir, &["diff", "--cached", "--", "a.txt"]).expect("staged diff");
+    assert!(staged.contains("+line10 changed"), "{staged}");
+    assert!(!staged.contains("-line10"), "{staged}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zero_context_keeps_two_hunks_and_stages_only_the_picked_line() {
+    let dir = scratch_repo();
+    let base: String = (1..=40).map(|index| format!("line{index}\n")).collect();
+    std::fs::write(dir.join("a.txt"), &base).unwrap();
+    commit_all(&dir, "base");
+    std::fs::write(
+        dir.join("a.txt"),
+        base.replace("line3\n", "line3 changed\n")
+            .replace("line30\n", "line30 changed\n"),
+    )
+    .unwrap();
+    let mut app = App::new(None);
+    app.git_changes.cwd = Some(dir.clone());
+    app.git_changes.changes = scan_changes(&dir).changes;
+    app.rebuild_git_changes_rows();
+    app.git_changes.enabled = true;
+    app.focus_git_changes();
+    let tx = tx();
+    app.git_changes.selected = app
+        .git_changes
+        .entries
+        .iter()
+        .position(|row| matches!(row, ChangeRow::File { .. }))
+        .expect("the changed file");
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &tx);
+    for _ in 0..3 {
+        app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('{'), KeyModifiers::NONE), &tx);
+    }
+    assert_eq!(app.git_changes.diff.context(), 0);
+    assert!(!app.git_changes.diff.whole_file());
+    let lines = preview_lines(&mut app);
+    assert_eq!(
+        lines.iter().filter(|line| line.starts_with("@@")).count(),
+        2
+    );
+    assert!(
+        !lines.iter().any(|line| line.starts_with(' ')),
+        "zero context drops every context line: {lines:?}"
+    );
+    let cursor = lines
+        .iter()
+        .position(|line| line == "+line3 changed")
+        .expect("the first hunk's addition");
+    app.git_changes.stage_view.as_mut().unwrap().cursor = cursor;
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE), &tx);
+    finish_git_op(&mut app);
+    let staged = git_capture(&dir, &["diff", "--cached", "--", "a.txt"]).expect("staged diff");
+    assert!(staged.contains("+line3 changed"), "{staged}");
+    assert!(!staged.contains("line30 changed"), "{staged}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn sequence_editor_copy_quotes_a_todo_path_with_spaces_and_quotes() {
     let dir = std::env::temp_dir().join(format!(
         "eikasia todo's copy-{}-{}",

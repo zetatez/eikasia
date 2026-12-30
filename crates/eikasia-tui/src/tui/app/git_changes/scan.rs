@@ -782,11 +782,11 @@ pub(super) fn attach_counts(
 
 /// The text shown for one file: its diff in the right stage, or the whole file
 /// when it is untracked (git has nothing to diff against).
-pub(super) fn diff_text(cwd: &Path, change: &FileChange) -> String {
+pub(super) fn diff_text(cwd: &Path, change: &FileChange, diff: DiffOptions) -> String {
     if change.stage == Stage::Untracked {
         return untracked_text(cwd, &change.path);
     }
-    match run_diff(cwd, change.stage, &change.path) {
+    match run_diff(cwd, change.stage, &change.path, diff) {
         Some(text) if !text.is_empty() => text,
         Some(_) => "no textual changes (the file may be binary)".into(),
         None => "git diff failed".into(),
@@ -801,9 +801,10 @@ pub(super) fn directory_diff_text(
     path: &str,
     stage: Stage,
     changes: &[FileChange],
+    diff: DiffOptions,
 ) -> String {
     if stage != Stage::Untracked {
-        return match run_diff(cwd, stage, path) {
+        return match run_diff(cwd, stage, path, diff) {
             Some(text) if !text.is_empty() => text,
             Some(_) => "no textual changes in this directory".into(),
             None => "git diff failed".into(),
@@ -832,13 +833,13 @@ pub(super) fn directory_diff_text(
 
 /// Run `git diff` for one path in one stage and return its stdout, or `None`
 /// when git fails.
-pub(super) fn run_diff(cwd: &Path, stage: Stage, path: &str) -> Option<String> {
-    let mut args = vec!["diff"];
+pub(super) fn run_diff(cwd: &Path, stage: Stage, path: &str, diff: DiffOptions) -> Option<String> {
+    let mut args = vec!["diff".to_string(), diff.unified_arg()];
     if stage == Stage::Staged {
-        args.push("--cached");
+        args.push("--cached".into());
     }
-    args.push("--");
-    args.push(path);
+    args.push("--".into());
+    args.push(path.to_string());
     let output = std::process::Command::new("git")
         .args(&args)
         .current_dir(cwd)

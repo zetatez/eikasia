@@ -470,7 +470,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
   box-shadow: var(--shadow-2);
   border-color: var(--border-pane, var(--border-strong));
 }
-.pane-slot.hacker.focused .pane-session { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-border), var(--shadow-pop); }
+.pane-slot.hacker.focused .pane-session { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-border), inset 0 0 0 1px var(--accent), var(--shadow-pop); }
 
 .pane-session {
   width: 100%;
@@ -485,9 +485,20 @@ button.workspace-title:hover { background: var(--bg-hover); }
   overflow: hidden;
   outline: none;
 }
-.pane-session.focused { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.pane-session.focused {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px var(--accent-border);
+}
 .pane-session:not(.focused) { border-color: var(--border-pane, var(--border)); }
-.pane-session.focused .pane-head { border-bottom-color: var(--accent-border); }
+.pane-session.focused .pane-head {
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-elev-2));
+}
+.pane-session.focused .pane-title h2 {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .pane-session:not(.focused):hover { border-color: color-mix(in srgb, var(--border-pane, var(--border)) 70%, var(--text)); }
 .pane-head {
   flex: none;
@@ -557,7 +568,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
   padding: 3px 5px;
   overflow-x: auto;
   background: var(--bg-elev-2);
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   scrollbar-width: none;
 }
 .tabby-tabs::-webkit-scrollbar { display: none; }
@@ -979,6 +990,6 @@ button.workspace-title:hover { background: var(--bg-hover); }
   .palette-item-meta kbd, .palette-item-meta .mono { display: none; }
   .slash-menu { left: 4px; right: 4px; max-height: 44dvh; }
   .slash-item { padding: 10px 9px; }
-  .tabby-tabs { padding: 4px 5px; padding-top: calc(4px + env(safe-area-inset-top)); }
+  .tabby-tabs { padding: 4px 5px; }
   .tabby-tab-main { padding: 7px 8px; }
 }

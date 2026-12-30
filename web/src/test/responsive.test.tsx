@@ -122,6 +122,9 @@ describe("PaneGrid responsive layout fallback", () => {
     expect(screen.getAllByTestId("session-pane")).toHaveLength(1);
     expect(screen.getByTestId("session-pane")).toHaveAttribute("data-compact", "yes");
     expect(document.querySelector(".pane-stage")).toBeNull();
+    // The strip sits below the active pane, directly above the composer.
+    const layout = document.querySelector(".tabby-layout");
+    expect(layout?.lastElementChild).toHaveTextContent("2 tabs");
 
     // The measuring root stays mounted in the fallback branch, so a resize
     // observer callback can bring back the two-pane grid layout.

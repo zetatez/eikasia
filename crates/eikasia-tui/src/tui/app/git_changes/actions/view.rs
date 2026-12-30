@@ -159,12 +159,11 @@ impl App {
     pub(in crate::tui::app) fn refresh_git_changes_preview(&mut self) {
         let (key, cwd) = self.git_changes_preview_key();
         let panel = self.git_changes.panel;
+        let diff = self.git_changes.diff;
         if !self.git_changes.preview_stale
-            && self
-                .git_changes
-                .preview
-                .as_ref()
-                .is_some_and(|preview| preview.key == key && preview.cwd == cwd)
+            && self.git_changes.preview.as_ref().is_some_and(|preview| {
+                preview.key == key && preview.cwd == cwd && preview.diff == diff
+            })
         {
             return;
         }
@@ -175,7 +174,7 @@ impl App {
                     .entries
                     .get(self.git_changes.selected)
                     .cloned();
-                match change_preview(Some(cwd), row.as_ref(), &self.git_changes.changes) {
+                match change_preview(Some(cwd), row.as_ref(), &self.git_changes.changes, diff) {
                     Some((title, text, hint)) => TextView::new(title, &text).with_diff(hint),
                     // A stage header owns no diff of its own; say so instead of
                     // leaving the panes blank.
@@ -205,7 +204,7 @@ impl App {
                     .get(self.git_changes.cursor(Panel::Commits).selected)
                 {
                     Some(row) => {
-                        let (title, text, hint) = commit_preview(cwd, row);
+                        let (title, text, hint) = commit_preview(cwd, row, diff);
                         TextView::new(title, &text).with_diff(hint)
                     }
                     None => TextView::new("commits", "no commits yet"),
@@ -218,7 +217,7 @@ impl App {
                     .get(self.git_changes.cursor(Panel::Stash).selected)
                 {
                     Some(row) => {
-                        let (title, text, hint) = stash_preview(cwd, row);
+                        let (title, text, hint) = stash_preview(cwd, row, diff);
                         TextView::new(title, &text).with_diff(hint)
                     }
                     None => TextView::new("stash", "nothing stashed"),
@@ -236,6 +235,7 @@ impl App {
         self.git_changes.preview = Some(GitChangesPreview {
             key,
             cwd,
+            diff,
             view,
             split: None,
         });

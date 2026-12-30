@@ -435,7 +435,8 @@ impl App {
                     .entries
                     .get(self.git_changes.selected)
                     .cloned();
-                match change_preview(Some(&cwd), row.as_ref(), &self.git_changes.changes) {
+                let diff = self.git_changes.diff;
+                match change_preview(Some(&cwd), row.as_ref(), &self.git_changes.changes, diff) {
                     Some(preview) => preview,
                     None => return,
                 }
@@ -456,7 +457,7 @@ impl App {
                     .commit_rows
                     .get(self.git_changes.cursor(Panel::Commits).selected)
                 {
-                    Some(row) => commit_preview(&cwd, row),
+                    Some(row) => commit_preview(&cwd, row, self.git_changes.diff),
                     None => return,
                 }
             }
@@ -466,7 +467,7 @@ impl App {
                     .stash_rows
                     .get(self.git_changes.cursor(Panel::Stash).selected)
                 {
-                    Some(row) => stash_preview(&cwd, row),
+                    Some(row) => stash_preview(&cwd, row, self.git_changes.diff),
                     None => return,
                 }
             }
@@ -476,6 +477,58 @@ impl App {
             },
         };
         self.open_highlighted_diff(title, &text, hint);
+    }
+
+    /// Apply a `{`, `}` or `&` context change, rebuilding the preview and
+    /// keeping the line cursor, selection and scroll on the same diff lines.
+    pub(in crate::tui::app) fn change_diff_context(&mut self, action: DiffAction) {
+        let old_lines = self
+            .git_changes
+            .preview
+            .as_ref()
+            .map(|preview| preview.view.lines.clone());
+        let old_stage = self
+            .git_changes
+            .stage_view
+            .as_ref()
+            .map(|view| (view.cursor, view.scroll, view.anchor));
+        let old_commit = self
+            .git_changes
+            .commit_view
+            .as_ref()
+            .map(|view| (view.cursor, view.scroll));
+        match action {
+            DiffAction::Increase => self.git_changes.diff.increase(),
+            DiffAction::Decrease => self.git_changes.diff.decrease(),
+            DiffAction::ToggleWholeFile => self.git_changes.diff.toggle_whole_file(),
+        }
+        self.git_changes.preview_due = None;
+        self.refresh_git_changes_preview();
+        let mut stage = None;
+        let mut commit = None;
+        if let (Some(old), Some(preview)) =
+            (old_lines.as_deref(), self.git_changes.preview.as_ref())
+        {
+            let new = &preview.view.lines;
+            let map = |index: usize| map_diff_line_index(old, new, index);
+            stage = old_stage
+                .map(|(cursor, scroll, anchor)| (map(cursor), map(scroll), anchor.map(map)));
+            commit = old_commit.map(|(cursor, scroll)| (map(cursor), map(scroll)));
+        }
+        if let (Some((cursor, scroll, anchor)), Some(view)) =
+            (stage, self.git_changes.stage_view.as_mut())
+        {
+            view.cursor = cursor;
+            view.scroll = scroll;
+            view.anchor = anchor;
+        }
+        if let (Some((cursor, scroll)), Some(view)) =
+            (commit, self.git_changes.commit_view.as_mut())
+        {
+            view.cursor = cursor;
+            view.scroll = scroll;
+        }
+        self.status = self.git_changes.diff.summary();
     }
 
     /// `Enter` on a change: turn the panes from a preview into a line cursor
@@ -550,6 +603,10 @@ impl App {
     /// reaches the commit list behind it.
     pub(in crate::tui::app) fn handle_commit_view_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(action) = self.git_diff_change_action(key) {
+            self.change_diff_context(action);
+            return true;
+        }
         // Every other Ctrl chord (`Ctrl-g` included) belongs to the window:
         // reading a commit must never trap the toggle that opened it.
         const PAGE: usize = 10;
@@ -606,6 +663,10 @@ impl App {
     /// Keys of the line cursor. It is modal: everything that is not navigation
     /// stays here instead of reaching the file list behind it.
     pub(in crate::tui::app) fn handle_stage_view_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(action) = self.git_diff_change_action(key) {
+            self.change_diff_context(action);
+            return true;
+        }
         // Ctrl chords still page the file list; everything else, `Space`
         // included, stays with the line cursor.
         if key.modifiers.contains(KeyModifiers::CONTROL) {

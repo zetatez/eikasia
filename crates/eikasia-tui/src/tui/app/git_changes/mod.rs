@@ -14,7 +14,7 @@
 use super::*;
 use crate::tui::glyphs;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
@@ -39,6 +39,94 @@ const MAX_FILES: usize = 2000;
 const COMMIT_LIMIT: usize = 200;
 /// Read at most this much of an untracked file for its diff view.
 const MAX_UNTRACKED_BYTES: u64 = 256 * 1024;
+/// git's usual context around a change: three lines on each side.
+const DEFAULT_DIFF_CONTEXT: usize = 3;
+/// The context size that shows a whole file in one hunk. Git diffs text files
+/// only up to 512 MiB, which cannot have more than 2^29 lines, and staying
+/// below 2^30 keeps git's own hunk arithmetic from overflowing.
+const WHOLE_FILE_CONTEXT: usize = 1 << 29;
+
+/// How much of a file git includes around each change. Display only: line
+/// staging still asks git to apply only the selected changed lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DiffOptions {
+    context: usize,
+    whole_file: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiffAction {
+    Increase,
+    Decrease,
+    ToggleWholeFile,
+}
+
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self {
+            context: DEFAULT_DIFF_CONTEXT,
+            whole_file: false,
+        }
+    }
+}
+
+impl DiffOptions {
+    /// The `-U<n>` argument handed to git for these options.
+    pub(super) fn unified_arg(self) -> String {
+        let context = if self.whole_file {
+            WHOLE_FILE_CONTEXT
+        } else {
+            self.context
+        };
+        format!("-U{context}")
+    }
+
+    /// `}`: one more context line. While a whole file is shown this first
+    /// steps back to the previous context size, as lazygit's does.
+    pub(super) fn increase(&mut self) {
+        if self.whole_file {
+            self.whole_file = false;
+        } else {
+            self.context = self.context.saturating_add(1).min(WHOLE_FILE_CONTEXT);
+        }
+    }
+
+    /// `{`: one less context line, down to the changed lines themselves.
+    pub(super) fn decrease(&mut self) {
+        if self.whole_file {
+            self.whole_file = false;
+        } else {
+            self.context = self.context.saturating_sub(1);
+        }
+    }
+
+    /// `&`: show whole files, or return to the previous context size.
+    pub(super) fn toggle_whole_file(&mut self) {
+        self.whole_file = !self.whole_file;
+    }
+
+    pub(super) fn whole_file(self) -> bool {
+        self.whole_file
+    }
+
+    pub(super) fn context(self) -> usize {
+        self.context
+    }
+
+    /// What the status line says after `{`, `}` or `&`.
+    pub(super) fn summary(self) -> String {
+        if self.whole_file() {
+            "diff context: whole file · { } change · & toggles".into()
+        } else if self.context() == 1 {
+            "diff context: 1 line · { } change · & whole file".into()
+        } else {
+            format!(
+                "diff context: {} lines · {{ }} change · & whole file",
+                self.context()
+            )
+        }
+    }
+}
 
 /// Where the checkout stands: the branch it is on and how it relates to its
 /// upstream, read from the `--branch` header of `git status`.
@@ -186,6 +274,221 @@ fn parse_hunk_start(header: &str) -> Option<(usize, usize)> {
         range.split(',').next().and_then(|value| value.parse().ok())
     };
     Some((start(old)?, start(new)?))
+}
+
+/// One line of a unified diff, identified by what it says rather than where it
+/// sits: a context change moves lines but leaves these coordinates alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DiffLineMeta {
+    /// Line before the first file header (`git show` metadata, stats).
+    Top(usize),
+    /// Header between `diff --git` and the first hunk of a file.
+    FileHeader { file: usize, offset: usize },
+    /// Hunk header; mapped through its first surviving body line instead of by
+    /// ordinal, because adding context can merge hunks and removing it splits
+    /// them.
+    HunkHeader { file: usize },
+    /// A line inside a hunk with its invariant old/new line numbers.
+    Body {
+        file: usize,
+        sign: char,
+        old: usize,
+        new: usize,
+    },
+    /// Anything the parser did not recognize; falls back to its neighbours.
+    Other,
+}
+
+/// Describe every line of a diff with coordinates that survive a context change.
+fn diff_line_metas(lines: &[String]) -> Vec<DiffLineMeta> {
+    let mut metas = vec![DiffLineMeta::Other; lines.len()];
+    let mut file = 0usize;
+    let mut in_hunk = false;
+    let mut in_file_hunk = false;
+    let mut header_offset = 0usize;
+    let mut old_no = 0usize;
+    let mut new_no = 0usize;
+    for (index, line) in lines.iter().enumerate() {
+        if line.starts_with("diff --git ") {
+            file += 1;
+            in_hunk = false;
+            in_file_hunk = false;
+            header_offset = 1;
+            metas[index] = DiffLineMeta::FileHeader { file, offset: 0 };
+            continue;
+        }
+        if line.starts_with("@@") {
+            if let Some((old_start, new_start)) = parse_hunk_start(line) {
+                old_no = old_start;
+                new_no = new_start;
+                in_hunk = true;
+                in_file_hunk = true;
+                metas[index] = DiffLineMeta::HunkHeader { file };
+                continue;
+            }
+        }
+        if in_hunk {
+            match line.chars().next() {
+                Some(' ') => {
+                    metas[index] = DiffLineMeta::Body {
+                        file,
+                        sign: ' ',
+                        old: old_no,
+                        new: new_no,
+                    };
+                    old_no += 1;
+                    new_no += 1;
+                    continue;
+                }
+                Some('-') => {
+                    metas[index] = DiffLineMeta::Body {
+                        file,
+                        sign: '-',
+                        old: old_no,
+                        new: new_no,
+                    };
+                    old_no += 1;
+                    continue;
+                }
+                Some('+') => {
+                    metas[index] = DiffLineMeta::Body {
+                        file,
+                        sign: '+',
+                        old: old_no,
+                        new: new_no,
+                    };
+                    new_no += 1;
+                    continue;
+                }
+                Some('\\') => {
+                    metas[index] = DiffLineMeta::Body {
+                        file,
+                        sign: '\\',
+                        old: old_no,
+                        new: new_no,
+                    };
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if file == 0 {
+            metas[index] = DiffLineMeta::Top(index);
+        } else if !in_file_hunk {
+            metas[index] = DiffLineMeta::FileHeader {
+                file,
+                offset: header_offset,
+            };
+            header_offset += 1;
+        }
+    }
+    metas
+}
+
+fn diff_stamp_map(metas: &[DiffLineMeta]) -> HashMap<DiffLineMeta, usize> {
+    let mut map = HashMap::new();
+    for (index, meta) in metas.iter().enumerate() {
+        if matches!(
+            meta,
+            DiffLineMeta::Top(_) | DiffLineMeta::FileHeader { .. } | DiffLineMeta::Body { .. }
+        ) {
+            map.entry(*meta).or_insert(index);
+        }
+    }
+    map
+}
+
+fn nearest_surviving_body(
+    old_metas: &[DiffLineMeta],
+    old_index: usize,
+    new_map: &HashMap<DiffLineMeta, usize>,
+) -> Option<usize> {
+    let wanted = match old_metas.get(old_index)? {
+        DiffLineMeta::Body { file, .. } | DiffLineMeta::HunkHeader { file } => Some(*file),
+        _ => None,
+    }?;
+    let find = |probe: usize| -> Option<usize> {
+        match old_metas[probe] {
+            DiffLineMeta::Body { file, .. } if file == wanted => {
+                new_map.get(&old_metas[probe]).copied()
+            }
+            _ => None,
+        }
+    };
+    // Prefer the next surviving line: a context line that shrank away moves to
+    // the nearest line still shown in its hunk.
+    for probe in old_index + 1..old_metas.len() {
+        if let Some(index) = find(probe) {
+            return Some(index);
+        }
+    }
+    for probe in (0..old_index).rev() {
+        if let Some(index) = find(probe) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn hunk_header_before(lines: &[String], body_index: usize) -> Option<usize> {
+    let mut index = body_index;
+    while index > 0 {
+        index -= 1;
+        if lines[index].starts_with("@@") {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Where an index into the old diff lands in the rebuilt one. Body lines keep
+/// their old/new line numbers, headers keep their file and offset, and a line
+/// that the new context no longer includes maps to its nearest surviving
+/// neighbour instead of a raw array index.
+fn map_diff_line_index(old_lines: &[String], new_lines: &[String], old_index: usize) -> usize {
+    if new_lines.is_empty() {
+        return 0;
+    }
+    if old_lines.is_empty() {
+        return old_index.min(new_lines.len() - 1);
+    }
+    let old_index = old_index.min(old_lines.len() - 1);
+    let old_metas = diff_line_metas(old_lines);
+    let new_metas = diff_line_metas(new_lines);
+    let new_map = diff_stamp_map(&new_metas);
+    let meta = old_metas[old_index];
+    if let Some(&index) = new_map.get(&meta) {
+        return index;
+    }
+    match meta {
+        DiffLineMeta::HunkHeader { .. } | DiffLineMeta::Body { .. } => {
+            if let Some(body) = nearest_surviving_body(&old_metas, old_index, &new_map) {
+                if matches!(meta, DiffLineMeta::HunkHeader { .. }) {
+                    if let Some(header) = hunk_header_before(new_lines, body) {
+                        return header;
+                    }
+                }
+                return body;
+            }
+        }
+        _ => {}
+    }
+    for distance in 1..old_lines.len() {
+        if let Some(probe) = old_index.checked_sub(distance) {
+            if let Some(&index) = new_map.get(&old_metas[probe]) {
+                return index;
+            }
+        }
+        if let Some(probe) = old_index
+            .checked_add(distance)
+            .filter(|probe| *probe < old_lines.len())
+        {
+            if let Some(&index) = new_map.get(&old_metas[probe]) {
+                return index;
+            }
+        }
+    }
+    old_index.min(new_lines.len() - 1)
 }
 
 /// The share of the body each band asks for, in percent. The working tree and
@@ -813,6 +1116,8 @@ pub(super) struct GitChanges {
     hscroll: usize,
     /// `W`: old and new lines side by side instead of one column.
     split_diff: bool,
+    /// How much context git includes around each change (`{`, `}`, `&`).
+    diff: DiffOptions,
     /// The interactive rebase being edited in the window.
     todo: Option<TodoEdit>,
     /// `w`: the commit dialog that is open skips the pre-commit hooks.
@@ -846,6 +1151,9 @@ struct GitChangesTab {
 struct GitChangesPreview {
     key: Option<PreviewKey>,
     cwd: Option<std::path::PathBuf>,
+    /// Context size and whole-file mode the text was built with, part of the
+    /// cache key so toggling `{`/`}`/`&` never reuses an old rendering.
+    diff: DiffOptions,
     view: TextView,
     /// Split (`W`) rows, built once per width and theme. A big diff otherwise
     /// re-paired and re-styled every line on every frame just to draw the
@@ -974,6 +1282,7 @@ impl Default for GitChanges {
             half: false,
             hscroll: 0,
             split_diff: false,
+            diff: DiffOptions::default(),
             todo: None,
             skip_hooks: false,
             undo: Vec::new(),

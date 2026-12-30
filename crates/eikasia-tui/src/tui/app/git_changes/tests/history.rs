@@ -1477,7 +1477,11 @@ fn an_empty_commit_says_so_instead_of_showing_a_blank_pane() {
         .expect("HEAD")
         .trim()
         .to_string();
-    let (_, text, _) = commit_preview(&dir, &commit_row(&head, "nothing at all"));
+    let (_, text, _) = commit_preview(
+        &dir,
+        &commit_row(&head, "nothing at all"),
+        DiffOptions::default(),
+    );
     assert!(
         text.contains("changes no files"),
         "an empty commit says so: {text}"

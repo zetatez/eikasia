@@ -76,6 +76,9 @@ fn build_git_key_defaults() -> BTreeMap<String, KeyChord> {
         ("scroll_left", "H"),
         ("scroll_right", "L"),
         ("split_diff", "W"),
+        ("increase_context", "}"),
+        ("decrease_context", "{"),
+        ("whole_file_context", "&"),
         ("files.commit", "c"),
         ("files.amend", "A"),
         ("files.stage_all", "a"),
@@ -531,6 +534,28 @@ mod tests {
         assert_eq!(
             binds.git_remap(key(KeyCode::Char('u'), KeyModifiers::NONE), "commits"),
             GitKey::Act(key(KeyCode::Char('z'), KeyModifiers::NONE))
+        );
+        // Diff context keys can move too, and stop running on their old key.
+        let binds = Keybinds::from_config(&config(&[
+            ("git_increase_context", "+"),
+            ("git_decrease_context", ","),
+            ("git_whole_file_context", "*"),
+        ]));
+        assert_eq!(
+            binds.git_remap(key(KeyCode::Char('+'), KeyModifiers::NONE), "files"),
+            GitKey::Act(key(KeyCode::Char('}'), KeyModifiers::NONE))
+        );
+        assert_eq!(
+            binds.git_remap(key(KeyCode::Char('}'), KeyModifiers::NONE), "files"),
+            GitKey::Blocked
+        );
+        assert_eq!(
+            binds.git_remap(key(KeyCode::Char(','), KeyModifiers::NONE), "files"),
+            GitKey::Act(key(KeyCode::Char('{'), KeyModifiers::NONE))
+        );
+        assert_eq!(
+            binds.git_remap(key(KeyCode::Char('*'), KeyModifiers::NONE), "files"),
+            GitKey::Act(key(KeyCode::Char('&'), KeyModifiers::NONE))
         );
         // With no git overrides the window keeps its own table.
         let binds = Keybinds::default();

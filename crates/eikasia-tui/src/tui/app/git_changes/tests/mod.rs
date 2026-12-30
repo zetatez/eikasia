@@ -152,6 +152,25 @@ fn scratch_repo() -> std::path::PathBuf {
     dir
 }
 
+/// Commit the whole working tree in a scratch checkout with deterministic
+/// author and committer identities.
+fn commit_all(dir: &std::path::Path, message: &str) {
+    let output = std::process::Command::new("git")
+        .args(["commit", "-qam", message])
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git commit failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// A scan result the panel can be handed without running git.
 fn scan_result(cwd: &std::path::Path, changes: Vec<FileChange>) -> Scan {
     let (tx, rx) = std::sync::mpsc::channel();

@@ -110,12 +110,6 @@ export const PaneGrid = memo(function PaneGrid({
         </div>
       ) : tabby ? (
         <div className="tabby-layout">
-          <TabbyTabs
-            sessions={sessions}
-            focusedId={activeId}
-            onFocus={focusPane}
-            onClose={removePane}
-          />
           {activeTab ? (
             <div className="tabby-body">
               <SessionPane
@@ -126,6 +120,13 @@ export const PaneGrid = memo(function PaneGrid({
               />
             </div>
           ) : null}
+          {/* Tabs sit directly above the shared composer, like the TUI strip. */}
+          <TabbyTabs
+            sessions={sessions}
+            focusedId={activeId}
+            onFocus={focusPane}
+            onClose={removePane}
+          />
         </div>
       ) : (
         <div className={`pane-grid-scroll ${scrollable ? "scroll-x" : ""}`}>
