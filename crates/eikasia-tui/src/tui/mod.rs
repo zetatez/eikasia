@@ -81,6 +81,83 @@ const ANIMATION_INTERVAL: Duration = Duration::from_millis(100);
 /// paints the notice away, and keeps activity-spawned auto-folds in sync.
 const NOTICE_SETTLE: Duration = Duration::from_millis(3200);
 
+/// Input coalescing window: key/mouse/paste events arriving inside this window
+/// are handled immediately but share one frame at its end, capping the redraw
+/// rate at about 60 fps while a key is held down or a paste streams in.
+const INPUT_DEBOUNCE: Duration = Duration::from_millis(16);
+
+/// Environment override for reduced motion (`EIKASIA_REDUCE_MOTION=1`).
+const REDUCE_MOTION_ENV: &str = "EIKASIA_REDUCE_MOTION";
+
+/// Reduced motion: the env var wins, otherwise `[ui] reduce_motion`.
+fn resolve_reduce_motion(config_value: bool, env_value: Option<&str>) -> bool {
+    match env_value.map(str::trim).map(str::to_ascii_lowercase) {
+        Some(value) if matches!(value.as_str(), "1" | "true" | "yes" | "on") => true,
+        Some(value) if matches!(value.as_str(), "0" | "false" | "no" | "off" | "") => false,
+        _ => config_value,
+    }
+}
+
+/// Earliest of the periodic deadlines: the periodic tick, the notice settle
+/// window and a pending coalesced-input flush. Recomputing this once and
+/// sleeping until it replaces waking every tick just to compare clocks.
+fn next_deadline(
+    periodic: tokio::time::Instant,
+    settle: tokio::time::Instant,
+    input: Option<tokio::time::Instant>,
+) -> tokio::time::Instant {
+    let mut deadline = periodic.min(settle);
+    if let Some(input) = input {
+        deadline = deadline.min(input);
+    }
+    deadline
+}
+
+/// Coalesces a burst of terminal input events into at most one frame per
+/// [`INPUT_DEBOUNCE`] window. The first event draws immediately, later events
+/// in the same window are handled at once but only owe a frame at the window's
+/// end.
+#[derive(Debug, Default)]
+struct InputCoalescer {
+    /// When the current burst's frame is due, if one is open.
+    due: Option<tokio::time::Instant>,
+    /// Number of input events handled in the current burst.
+    events: usize,
+}
+
+impl InputCoalescer {
+    /// Record one handled event. Returns whether this event owes an immediate
+    /// frame (the first event of a burst does; later ones share its frame).
+    fn accept(&mut self, now: tokio::time::Instant) -> bool {
+        self.events += 1;
+        match self.due {
+            Some(due) if now < due => false,
+            _ => {
+                self.due = Some(now + INPUT_DEBOUNCE);
+                true
+            }
+        }
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.due
+    }
+
+    /// Close the burst when its deadline has arrived; returns whether a final
+    /// frame is owed. A solo event was already drawn by its immediate frame,
+    /// so only a burst with coalesced events needs the extra frame.
+    fn flush(&mut self, now: tokio::time::Instant) -> bool {
+        if self.due.is_some_and(|due| now >= due) {
+            let coalesced = self.events > 1;
+            self.due = None;
+            self.events = 0;
+            coalesced
+        } else {
+            false
+        }
+    }
+}
+
 /// Everything [`next_repaint`] needs, so the decision stays a pure function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RepaintState {
@@ -140,6 +217,13 @@ impl RepaintClock {
     /// An incoming event may have raised a toast, so restart the window.
     fn arm(&mut self, now: tokio::time::Instant) {
         self.settle_at = now + NOTICE_SETTLE;
+    }
+
+    /// When the settle window expiring owes a frame, if it ever does. A very
+    /// recent `arm` may already have had its frame painted, so a settle only
+    /// matters while it is in the future.
+    fn deadline(&self) -> tokio::time::Instant {
+        self.settle_at
     }
 
     /// One housekeeping tick. Returns whether this tick owes a frame.
@@ -239,6 +323,10 @@ pub async fn run(
     // starts in that key map before the first frame is drawn.
     app.set_plain_editor(saved_prefs.plain_editor());
     app.set_layout_order(&loaded.layout.enabled);
+    app.reduce_motion = resolve_reduce_motion(
+        loaded.ui.reduce_motion,
+        std::env::var(REDUCE_MOTION_ENV).ok().as_deref(),
+    );
     app.set_launch_cwd(&cli_cwd);
     let saved_workspace = workspace::load(&data_dir, &cli_cwd);
     let mut saved_workspaces = BTreeMap::new();
@@ -277,6 +365,7 @@ pub async fn run(
     // incoming event. One frame at the end of this window paints that away;
     // it is the only periodic repaint an idle TUI keeps.
     let mut clock = RepaintClock::new(tokio::time::Instant::now());
+    let mut input = InputCoalescer::default();
     // The first frame must always paint; after that only a reason does.
     let mut redraw = true;
     let mut outcome = Ok(());
@@ -313,33 +402,77 @@ pub async fn run(
             break;
         }
 
+        let animating = app.animating();
+        let periodic = next_tick;
+        let settle = clock.deadline();
+        let deadline = next_deadline(periodic, settle, input.deadline());
         tokio::select! {
             _ = math_image::image_ready() => redraw = true,
             maybe = events.next() => match maybe {
-                Some(Ok(TermEvent::Key(key))) => {
-                    redraw = true;
-                    // Local input can raise a toast too (a copy that
-                    // succeeded), so it arms the same settle window.
-                    clock.arm(tokio::time::Instant::now());
-                    app.handle_key(key, &cmd_tx);
+                Some(Ok(event)) => {
+                    // Handle the first event of a burst at once; later events
+                    // inside the 16 ms window share its frame.
+                    let at = tokio::time::Instant::now();
+                    if input.accept(at) {
+                        redraw = true;
+                    }
+                    clock.arm(at);
+                    match event {
+                        TermEvent::Key(key) => {
+                            app.handle_key(key, &cmd_tx);
+                            if let Some(text) = app.take_clipboard() {
+                                copy_to_clipboard(&text);
+                            }
+                        }
+                        TermEvent::Paste(text) => app.handle_paste(&text),
+                        TermEvent::Mouse(mouse) => {
+                            app.handle_mouse(mouse, &cmd_tx);
+                            if let Some(text) = app.take_clipboard() {
+                                copy_to_clipboard(&text);
+                            }
+                        }
+                        other => {
+                            let _ = other;
+                            redraw = true;
+                        }
+                    }
+                    // A paste can arrive as a burst of events in the same
+                    // poll window; drain whatever is already queued like the
+                    // daemon-event path does, so one frame covers the burst.
+                    let mut drained = 1;
+                    while drained < 512 {
+                        match tokio::time::timeout(Duration::ZERO, events.next()).await {
+                            Ok(Some(Ok(TermEvent::Key(key)))) => {
+                                input.accept(at);
+                                app.handle_key(key, &cmd_tx);
+                                drained += 1;
+                            }
+                            Ok(Some(Ok(TermEvent::Paste(text)))) => {
+                                input.accept(at);
+                                app.handle_paste(&text);
+                                drained += 1;
+                            }
+                            Ok(Some(Ok(TermEvent::Mouse(mouse)))) => {
+                                input.accept(at);
+                                app.handle_mouse(mouse, &cmd_tx);
+                                drained += 1;
+                            }
+                            Ok(Some(Ok(_))) => {}
+                            Ok(Some(Err(err))) => {
+                                outcome = Err(err).context("terminal input error");
+                                break;
+                            }
+                            Ok(None) => {
+                                daemon_gone = true;
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
                     if let Some(text) = app.take_clipboard() {
                         copy_to_clipboard(&text);
                     }
                 }
-                Some(Ok(TermEvent::Paste(text))) => {
-                    redraw = true;
-                    clock.arm(tokio::time::Instant::now());
-                    app.handle_paste(&text);
-                }
-                Some(Ok(TermEvent::Mouse(mouse))) => {
-                    redraw = true;
-                    clock.arm(tokio::time::Instant::now());
-                    app.handle_mouse(mouse, &cmd_tx);
-                    if let Some(text) = app.take_clipboard() {
-                        copy_to_clipboard(&text);
-                    }
-                }
-                Some(Ok(_)) => redraw = true,
                 Some(Err(err)) => {
                     outcome = Err(err).context("terminal input error");
                     break;
@@ -391,35 +524,46 @@ pub async fn run(
                     break;
                 }
             },
-            _ = tokio::time::sleep_until(next_tick) => {
-                app.tick(&cmd_tx);
-                // Persist the open panes as they change under each session's
-                // own workspace. A clean quit writes the same state again, but
-                // a crash, power loss or forced shutdown otherwise leaves a
-                // stale file and the next launch cannot reopen (and resume)
-                // the sessions that were running.
-                let snapshots = app.workspace_snapshots();
-                let current: BTreeMap<String, workspace::ActiveWorkspace> = snapshots
-                    .iter()
-                    .map(|(dir, active)| (workspace::key(dir), active.clone()))
-                    .collect();
-                let has_sessions = snapshots
-                    .iter()
-                    .any(|(_, active)| !active.sessions.is_empty());
-                if has_sessions && current != saved_workspaces {
-                    let mut saved = true;
-                    for (dir, active) in &snapshots {
-                        if let Err(err) = workspace::save(&data_dir, dir, active) {
-                            eprintln!("eikasia: cannot save active sessions: {err:#}");
-                            saved = false;
+            _ = tokio::time::sleep_until(deadline) => {
+                let now = tokio::time::Instant::now();
+                // The periodic branch runs only when its own deadline was the
+                // one that fired; a settle or input-flush wake must not shift
+                // the housekeeping schedule.
+                if now >= next_tick {
+                    app.tick(&cmd_tx);
+                    next_tick = now
+                        + if animating {
+                            app::SPINNER_FRAME
+                        } else {
+                            housekeeping
+                        };
+                    // Persist the open panes as they change under each
+                    // session's own workspace, but only while something is
+                    // visibly animating: an idle tick scanning every pane
+                    // directory is pure work. The exit path saves once more.
+                    if animating {
+                        let snapshots = app.workspace_snapshots();
+                        let current: BTreeMap<String, workspace::ActiveWorkspace> = snapshots
+                            .iter()
+                            .map(|(dir, active)| (workspace::key(dir), active.clone()))
+                            .collect();
+                        let has_sessions = snapshots
+                            .iter()
+                            .any(|(_, active)| !active.sessions.is_empty());
+                        if has_sessions && current != saved_workspaces {
+                            let mut saved = true;
+                            for (dir, active) in &snapshots {
+                                if let Err(err) = workspace::save(&data_dir, dir, active) {
+                                    eprintln!("eikasia: cannot save active sessions: {err:#}");
+                                    saved = false;
+                                }
+                            }
+                            if saved {
+                                saved_workspaces = current;
+                            }
                         }
                     }
-                    if saved {
-                        saved_workspaces = current;
-                    }
                 }
-                let now = tokio::time::Instant::now();
-                let animating = app.animating();
                 // A toast or an auto-fold expires without an incoming event, so
                 // one frame is owed at the end of the settle window. Everything
                 // else in this branch is a check: a check that changes nothing
@@ -427,12 +571,15 @@ pub async fn run(
                 if clock.on_tick(now, animating) {
                     redraw = true;
                 }
-                next_tick = now
-                    + if animating {
-                        app::SPINNER_FRAME
-                    } else {
-                        housekeeping
-                    };
+                // A wake on the periodic tick while something animates draws
+                // the moved spinner; an idle tick draws nothing.
+                if animating && now >= periodic {
+                    redraw = true;
+                }
+                // Close an input burst and paint its single frame.
+                if input.flush(now) {
+                    redraw = true;
+                }
             }
         }
     }
@@ -990,5 +1137,93 @@ mod tests {
         let after = start + NOTICE_SETTLE;
         assert!(clock.on_tick(after, false));
         assert!(!clock.on_tick(after + Duration::from_millis(200), false));
+    }
+
+    /// Input coalescing: the first event of a burst draws at once; later
+    /// events inside the 16 ms window are handled but share that burst's
+    /// frame, and only a burst with coalesced events owes a closing frame.
+    #[test]
+    fn input_events_coalesce_into_one_frame_per_debounce_window() {
+        let start = tokio::time::Instant::now();
+        let mut input = InputCoalescer::default();
+        assert_eq!(input.deadline(), None, "no burst is open yet");
+
+        // First key: immediate frame and an armed window.
+        assert!(input.accept(start), "the first key draws right away");
+        assert_eq!(input.deadline(), Some(start + INPUT_DEBOUNCE));
+
+        // Four more keys inside the window: handled, but no extra frames.
+        for step in 1..=4u32 {
+            let at = start + Duration::from_millis(u64::from(step) * 2);
+            assert!(!input.accept(at), "key {step} shares the burst frame");
+        }
+        assert_eq!(
+            input.deadline(),
+            Some(start + INPUT_DEBOUNCE),
+            "the window does not restart on each key"
+        );
+
+        // Flushing before the deadline draws nothing; at the deadline one
+        // closing frame paints everything the burst changed.
+        assert!(!input.flush(start + Duration::from_millis(10)));
+        assert!(input.flush(start + INPUT_DEBOUNCE));
+        assert_eq!(input.deadline(), None);
+        assert!(!input.flush(start + INPUT_DEBOUNCE + Duration::from_millis(50)));
+
+        // A solo event was already painted by its immediate frame, so its
+        // closing flush must not draw a second one.
+        let solo = start + Duration::from_millis(100);
+        assert!(input.accept(solo));
+        assert!(!input.flush(solo + INPUT_DEBOUNCE));
+
+        // A new key after the window opens a fresh immediate frame.
+        let later = solo + INPUT_DEBOUNCE + INPUT_DEBOUNCE;
+        assert!(input.accept(later));
+    }
+
+    /// The loop sleeps until the earliest of the periodic tick, the settle
+    /// window and a pending coalesced-input flush.
+    #[test]
+    fn the_sleep_deadline_is_the_earliest_pending_event() {
+        let start = tokio::time::Instant::now();
+        let tick = start + Duration::from_millis(200);
+        let settle = start + Duration::from_millis(500);
+        let input = start + Duration::from_millis(16);
+        assert_eq!(
+            next_deadline(tick, settle, Some(input)),
+            input,
+            "a pending input flush wakes first"
+        );
+        assert_eq!(
+            next_deadline(tick, settle, None),
+            tick,
+            "without input the tick is sooner than the settle"
+        );
+        assert_eq!(
+            next_deadline(settle, tick, None),
+            tick,
+            "the earlier of tick and settle wins"
+        );
+        assert_eq!(
+            next_deadline(settle, settle + Duration::from_millis(1), None),
+            settle
+        );
+    }
+
+    /// Reduced motion: the config setting turns animation off; the env var
+    /// overrides it in both directions; unknown values fall back to config.
+    #[test]
+    fn reduce_motion_resolution_prefers_the_environment_then_config() {
+        assert!(!resolve_reduce_motion(false, None));
+        assert!(resolve_reduce_motion(true, None));
+        assert!(resolve_reduce_motion(false, Some("1")));
+        assert!(resolve_reduce_motion(false, Some("TRUE")));
+        assert!(resolve_reduce_motion(false, Some(" on ")));
+        assert!(!resolve_reduce_motion(true, Some("0")));
+        assert!(!resolve_reduce_motion(true, Some("false")));
+        assert_eq!(REDUCE_MOTION_ENV, "EIKASIA_REDUCE_MOTION");
+        // An unrecognised value keeps the config choice.
+        assert!(resolve_reduce_motion(true, Some("maybe")));
+        assert!(!resolve_reduce_motion(false, Some("")));
     }
 }

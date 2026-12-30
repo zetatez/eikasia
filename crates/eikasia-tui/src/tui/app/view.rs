@@ -173,8 +173,11 @@ impl App {
         self.draw_toasts(frame, area);
         // One last pass so a private-use or emoji cell can never reach the
         // terminal, and the ASCII set stays 7-bit even on chrome this module
-        // does not own yet.
-        glyphs::sanitize(frame.buffer_mut());
+        // does not own yet. Incremental: only cells whose symbol changed
+        // since the previous frame are inspected.
+        self.sanitizer.run(frame.buffer_mut());
+        self.draw_count = self.draw_count.wrapping_add(1);
+        self.sanitize_inspected = self.sanitizer.inspected;
     }
 
     /// Compact status icon shared by the pane title and the prompt header.
@@ -191,6 +194,11 @@ impl App {
     /// Whether an open pane is showing the running spinner. The event loop
     /// ticks faster while this is true so the animation advances smoothly.
     pub fn animating(&self) -> bool {
+        if self.reduce_motion {
+            // Reduced motion disables the periodic animation tick entirely: a
+            // spinner frozen on one frame and a still waveform need no frames.
+            return false;
+        }
         // An open microphone animates the dictation waveform, so it needs the
         // fast tick even while every session is idle.
         self.voice.is_some()

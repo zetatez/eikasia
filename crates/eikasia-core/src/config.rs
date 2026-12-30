@@ -113,6 +113,8 @@ pub struct Config {
     pub git_changes: GitChangesConfig,
     /// Pane layouts offered by the TUI, in the order they cycle.
     pub layout: LayoutConfig,
+    /// TUI presentation toggles.
+    pub ui: UiConfig,
     /// Transcript-mode key overrides (`action = "C-x"`). Empty keeps defaults.
     pub keys: std::collections::BTreeMap<String, String>,
     /// Speech-to-text: local helper process or a cloud websocket.
@@ -162,6 +164,7 @@ impl Default for Config {
             theme: ThemeConfig::default(),
             git_changes: GitChangesConfig::default(),
             layout: LayoutConfig::default(),
+            ui: UiConfig::default(),
             keys: std::collections::BTreeMap::new(),
             voice: crate::asr::VoiceConfig::default(),
             explicit_path: None,
@@ -2609,6 +2612,15 @@ impl Default for LayoutConfig {
             ],
         }
     }
+}
+
+/// TUI presentation toggles. `reduce_motion` freezes the spinner waveform and
+/// countdown so the terminal stops animating; `EIKASIA_REDUCE_MOTION=1`
+/// overrides it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    pub reduce_motion: bool,
 }
 
 /// Language servers keyed by display name, e.g. `[lsp.servers.rust]`.
@@ -9141,6 +9153,15 @@ auto_rename = false
         };
         assert!(!off.due(5));
         assert!(!off.due(10));
+    }
+
+    #[test]
+    fn ui_reduce_motion_defaults_off_and_parses() {
+        let default = UiConfig::default();
+        assert!(!default.reduce_motion, "motion is on by default");
+        let config: Config = toml::from_str("[ui]\nreduce_motion = true\n").unwrap();
+        assert!(config.ui.reduce_motion);
+        config.validate().expect("ui section validates");
     }
 
     #[test]

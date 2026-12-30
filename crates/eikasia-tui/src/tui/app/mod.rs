@@ -3072,6 +3072,16 @@ pub struct App {
     /// rotation down.
     spinner: u64,
     spinner_at: Instant,
+    /// Incremental glyph sanitizer: only cells whose symbol changed since the
+    /// previous frame are classified again.
+    sanitizer: glyphs::Sanitizer,
+    /// Frames drawn so far, and cells the sanitizer inspected in the last
+    /// frame. Tests assert that unchanged frames touch few cells.
+    pub draw_count: u64,
+    pub sanitize_inspected: usize,
+    /// Reduced-motion mode: the spinner holds its first frame instead of
+    /// rotating, so the event loop does not need to tick for animation.
+    pub reduce_motion: bool,
     /// Cached branch of the focused session's cwd for the prompt header.
     git_cwd: Option<std::path::PathBuf>,
     git_branch: Option<String>,

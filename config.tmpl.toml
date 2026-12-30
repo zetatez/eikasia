@@ -508,6 +508,12 @@ preset = "inherit"
 [layout]
 enabled = ["stack-up", "fibonacci", "fibonacci-diagonal", "grid", "rows", "stack-down", "hacker", "tabby", "columns"]
 
+# --- TUI: presentation toggles ---
+# Freeze the spinner and waveform and skip the animation tick for reduced
+# motion. EIKASIA_REDUCE_MOTION=1 overrides this.
+# [ui]
+# reduce_motion = false
+
 # --- Keys: overrides replace action defaults (comma-separated binds several); leader chords use "leader X" ---
 [keys]
 leader = "Space"

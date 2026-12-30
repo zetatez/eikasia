@@ -129,6 +129,10 @@ impl App {
             tick: 0,
             spinner: 0,
             spinner_at: Instant::now(),
+            sanitizer: glyphs::Sanitizer::default(),
+            draw_count: 0,
+            sanitize_inspected: 0,
+            reduce_motion: false,
             git_cwd: None,
             git_branch: None,
             git_checked: None,
@@ -507,6 +511,11 @@ impl App {
     /// tick that arrives late (a burst of streaming deltas, a slow draw) then
     /// jumps the right number of frames instead of slowing the spinner down.
     fn advance_spinner(&mut self) {
+        if self.reduce_motion {
+            // Reduced motion: the spinner stays on its first frame, so no
+            // animation tick is needed and the screen stays still.
+            return;
+        }
         let frame = SPINNER_FRAME.as_millis().max(1) as u64;
         let elapsed = self.spinner_at.elapsed().as_millis() as u64;
         if elapsed < frame {

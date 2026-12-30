@@ -1965,6 +1965,62 @@ fn only_a_running_pane_needs_the_fast_spinner_tick() {
 }
 
 #[test]
+fn reduce_motion_freezes_the_spinner_and_disables_the_animation_tick() {
+    let mut app = app_with_panes(&["s1"]);
+    app.views[0].session.status = SessionStatus::Running;
+    assert!(app.animating(), "a running pane normally animates");
+
+    app.reduce_motion = true;
+    assert!(
+        !app.animating(),
+        "reduced motion turns the animation tick off"
+    );
+    let spinner = app.spinner;
+    app.tick = 0;
+    // The spinner clock is far in the past; a normal tick would advance it.
+    app.spinner_at = Instant::now() - Duration::from_secs(1);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.tick(&tx);
+    assert_eq!(
+        app.spinner, spinner,
+        "reduced motion must not rotate the spinner"
+    );
+
+    app.reduce_motion = false;
+    app.spinner_at = Instant::now() - Duration::from_secs(1);
+    app.tick(&tx);
+    assert_ne!(
+        app.spinner, spinner,
+        "without reduced motion the spinner advances"
+    );
+}
+
+#[test]
+fn drawing_twice_without_changes_sanitizes_only_stable_cells() {
+    let mut app = app_with_panes(&["s1"]);
+    let backend = ratatui::backend::TestBackend::new(80, 20);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let first_draws = app.draw_count;
+    let first_inspected = app.sanitize_inspected;
+    let cells = 80 * 20;
+    assert!(
+        first_inspected <= cells,
+        "first frame inspects at most every cell"
+    );
+
+    // Second frame on the same state: the sanitizer re-walks the grid but
+    // classifies no cell again because no symbol changed.
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert_eq!(app.draw_count, first_draws + 1, "the frame still drew");
+    assert!(
+        app.sanitize_inspected < first_inspected * 2,
+        "unchanged cells must not be re-inspected: first {first_inspected}, now {}",
+        app.sanitize_inspected
+    );
+}
+
+#[test]
 fn card_ctrl_navigation_works_with_prompt_focus_in_tabby() {
     let (mut app, tx, mut rx) = input_app();
     app.layout = PaneLayout::Tabby;

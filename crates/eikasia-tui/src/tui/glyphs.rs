@@ -515,37 +515,93 @@ const KITTY_PLACEHOLDER: char = '\u{10EEEE}';
 /// the terminal: a codepoint the font does not carry is exactly the `.notdef`
 /// box. In the ASCII set every decorative rune is transliterated, so chrome
 /// stays readable even on a site this module does not own yet.
+/// One-shot wrapper for tests; the live loop keeps a [`Sanitizer`] instead.
+#[cfg(test)]
 pub fn sanitize(buffer: &mut ratatui::buffer::Buffer) {
-    let unicode = is_unicode();
-    let area = buffer.area;
-    for y in area.y..area.y.saturating_add(area.height) {
-        for x in area.x..area.x.saturating_add(area.width) {
-            let symbol = buffer[(x, y)].symbol();
-            let Some(ch) = symbol.chars().next() else {
-                continue;
-            };
-            if ch == KITTY_PLACEHOLDER {
-                // A graphics placeholder, with or without row/column
-                // diacritics: the terminal owns this cell.
-                continue;
-            }
-            if symbol.chars().count() != 1 {
-                // A grapheme cluster: leave it alone.
-                continue;
-            }
-            if is_private_use(ch) {
-                buffer[(x, y)].set_symbol(" ");
-                continue;
-            }
-            if unicode || ch.is_ascii() {
-                continue;
-            }
-            // Only runes this module owns are transliterated. Session text is
-            // the user's: CJK, accents and math must survive in ASCII mode.
-            if let Some(replacement) = ascii_for(ch) {
-                buffer[(x, y)].set_symbol(replacement);
+    let mut fresh = Sanitizer::default();
+    fresh.run(buffer);
+}
+
+/// Incremental last-line-of-defence pass: only cells whose symbol changed
+/// since the previous frame are inspected again. A streaming TUI redraws the
+/// whole buffer each frame but changes only a handful of cells; re-walking
+/// every cell every frame was pure waste.
+#[derive(Default)]
+pub struct Sanitizer {
+    /// Last symbol seen at each cell, row-major for `area`. `None` when the
+    /// area changed and the cache has to be rebuilt.
+    last: Vec<String>,
+    area: Option<ratatui::layout::Rect>,
+    /// Cells whose symbol was examined this frame (changed or first frame).
+    pub inspected: usize,
+    /// Cells that needed the full glyph classification (non-ASCII or private
+    /// use). Plain ASCII cells skip the classification entirely.
+    pub classified: usize,
+}
+
+impl Sanitizer {
+    pub fn run(&mut self, buffer: &mut ratatui::buffer::Buffer) {
+        let unicode = is_unicode();
+        let area = buffer.area;
+        if self.area != Some(area) || self.last.len() != area.area() as usize {
+            self.last = vec![String::new(); area.area() as usize];
+            self.area = Some(area);
+        }
+        for y in area.y..area.y.saturating_add(area.height) {
+            for x in area.x..area.x.saturating_add(area.width) {
+                let index = ((y - area.y) * area.width + (x - area.x)) as usize;
+                let symbol = buffer[(x, y)].symbol().to_string();
+                if self.last.get(index).is_some_and(|prev| prev == &symbol) {
+                    continue;
+                }
+                self.inspected += 1;
+                sanitize_cell(buffer, x, y, &symbol, unicode, &mut self.classified);
+                // Remember the symbol actually left in the buffer: a glyph
+                // this pass transliterates is stored rewritten, so the next
+                // frame that paints the raw glyph again is re-inspected
+                // instead of being skipped as "unchanged".
+                self.last[index] = buffer[(x, y)].symbol().to_string();
             }
         }
+    }
+}
+
+fn sanitize_cell(
+    buffer: &mut ratatui::buffer::Buffer,
+    x: u16,
+    y: u16,
+    symbol: &str,
+    unicode: bool,
+    classified: &mut usize,
+) {
+    if symbol.len() == 1 && symbol.as_bytes()[0] < 0x80 {
+        // One plain ASCII byte: nothing to classify or transliterate.
+        return;
+    }
+    *classified += 1;
+    let Some(ch) = symbol.chars().next() else {
+        return;
+    };
+    if ch == KITTY_PLACEHOLDER {
+        // A graphics placeholder, with or without row/column diacritics: the
+        // terminal owns this cell.
+        return;
+    }
+    if symbol.chars().count() != 1 {
+        // A grapheme cluster: leave it alone.
+        return;
+    }
+    if is_private_use(ch) {
+        buffer[(x, y)].set_symbol(" ");
+        return;
+    }
+    if unicode || ch.is_ascii() {
+        return;
+    }
+    // Only runes this module owns are transliterated. Session text is the
+    // user's: CJK, accents and math must survive in ASCII mode.
+    if let Some(replacement) = ascii_for(ch) {
+        buffer[(x, y)].set_symbol(replacement);
     }
 }
 
@@ -830,5 +886,63 @@ mod tests {
         );
         assert_eq!(buffer[(2, 0)].symbol(), " ");
         assert_eq!(buffer[(3, 0)].symbol(), "x");
+    }
+
+    #[test]
+    fn incremental_sanitizer_only_inspects_changed_cells() {
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 8, 2));
+        for x in 0..8u16 {
+            buffer[(x, 0)].set_symbol("a");
+            buffer[(x, 1)].set_symbol("b");
+        }
+        let mut pass = Sanitizer::default();
+        pass.run(&mut buffer);
+        // First frame: every cell is new to the cache (16 cells, all ASCII so
+        // none needs glyph classification).
+        assert_eq!(pass.inspected, 16);
+        assert_eq!(pass.classified, 0);
+
+        // An unchanged buffer inspects zero cells and classifies zero.
+        pass.run(&mut buffer);
+        assert_eq!(pass.inspected, 16, "counters accumulate across runs");
+        assert_eq!(pass.classified, 0);
+
+        // Touch one cell: only it is inspected again.
+        let before = pass.inspected;
+        buffer[(3, 0)].set_symbol("z");
+        pass.run(&mut buffer);
+        assert_eq!(pass.inspected, before + 1);
+        assert_eq!(pass.classified, 0);
+
+        // A private-use glyph is blanked; the next frame that repaints the raw
+        // glyph inspects it again rather than skipping it as unchanged.
+        buffer[(2, 1)].set_symbol("\u{f09d1}");
+        let before = pass.inspected;
+        pass.run(&mut buffer);
+        assert_eq!(buffer[(2, 1)].symbol(), " ");
+        assert_eq!(pass.inspected, before + 1);
+        assert_eq!(pass.classified, 1);
+        buffer[(2, 1)].set_symbol("\u{f09d1}");
+        pass.run(&mut buffer);
+        assert_eq!(
+            pass.inspected,
+            before + 2,
+            "re-painted raw glyph re-checked"
+        );
+        assert_eq!(pass.classified, 2);
+        assert_eq!(buffer[(2, 1)].symbol(), " ");
+    }
+
+    #[test]
+    fn incremental_sanitizer_resets_when_the_area_changes() {
+        let mut buffer = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 1));
+        buffer[(0, 0)].set_symbol("a");
+        let mut pass = Sanitizer::default();
+        pass.run(&mut buffer);
+        assert_eq!(pass.inspected, 4);
+        // Wider buffer: cache invalidated, all cells newly inspected.
+        let mut wide = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 6, 1));
+        pass.run(&mut wide);
+        assert_eq!(pass.inspected, 10);
     }
 }
