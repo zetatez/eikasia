@@ -130,6 +130,17 @@ impl ContextLimits {
                 limit.updated_at = now;
                 migrated = true;
             }
+            // Older builds grew a route past its advertised window (probing
+            // only knew `PROBE_MAX_TOKENS` as a ceiling), which made the next
+            // request exceed the model limit. Bring any such entry back inside
+            // the window that the route itself reported.
+            if let Some(window) = window {
+                if limit.budget > window {
+                    limit.budget = window;
+                    limit.updated_at = now;
+                    migrated = true;
+                }
+            }
         }
         let written = file
             .models
@@ -224,24 +235,32 @@ impl ContextLimits {
         if let Some(window) = window {
             limit.window = window;
         }
-        let floor = Self::floor_for_window((limit.window > 0).then_some(limit.window).or(window));
+        let known_window = (limit.window > 0).then_some(limit.window).or(window);
+        let floor = Self::floor_for_window(known_window);
         limit.updated_at = now;
         limit.ok = limit.ok.max(demand);
         if limit.budget < floor {
             limit.budget = floor;
         }
-        // A prior failure and a provider-reported window are both hard
-        // ceilings: never grow past either.
-        let ceiling = if limit.fail > 0 {
+        // A prior failure, a provider-reported cap and a known model window
+        // are all hard ceilings: never grow past any of them. The window is
+        // the model's real limit, so a route that succeeds near the current
+        // budget must stay inside it instead of probing toward
+        // `PROBE_MAX_TOKENS`.
+        let mut ceiling = if limit.fail > 0 {
             limit.fail.saturating_sub(1) as usize
         } else {
             PROBE_MAX_TOKENS
         };
-        let ceiling = if limit.cap > 0 {
-            ceiling.min(limit.cap)
-        } else {
-            ceiling
-        };
+        if limit.cap > 0 {
+            ceiling = ceiling.min(limit.cap);
+        }
+        if let Some(window) = known_window.filter(|window| *window > 0) {
+            ceiling = ceiling.min(window);
+            if limit.budget > ceiling {
+                limit.budget = ceiling;
+            }
+        }
         let wanted = (limit.budget as f64 * GROWTH) as usize;
         // One step per successful request, never a jump straight to `demand`.
         // `demand` is the prompt that actually fit; a backlog larger than the
@@ -608,7 +627,7 @@ mod tests {
         let limits = ContextLimits::load(&dir);
         let key = key("http://localhost:1/v1", "deepseek-v4.1-flash");
         let grown = limits
-            .observe_success(&key, 120_000, 128_000, Some(128_000))
+            .observe_success(&key, 120_000, 110_000, Some(128_000))
             .expect("growth");
         assert!(grown >= 128_000);
         let lowered = limits
@@ -636,6 +655,69 @@ mod tests {
         assert_eq!(limits.budget(&key), Some(64_000));
         let saved = fs::read_to_string(dir.join("model_limits.json")).expect("read");
         assert!(saved.contains("64000"), "{saved}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn success_never_learns_a_budget_past_the_known_window() {
+        let dir = temp_dir("window-cap");
+        let limits = ContextLimits::load(&dir);
+        let route_key = key(
+            "https://llmstack.eikasia.space/v1/chat/completions",
+            "deepseek/deepseek-v4.1-flash",
+        );
+        // Repeated near-full successes on a known 128k route: the budget may
+        // grow up to the window but must never cross it, no matter how much
+        // demand each success reports.
+        let mut budget = 32_000usize;
+        let mut steps = 0;
+        while let Some(next) = limits.observe_success(&route_key, 4_194_304, budget, Some(128_000))
+        {
+            assert!(next <= 128_000, "growth past the window: {next} > 128000");
+            assert!(next > budget, "growth {next} must exceed {budget}");
+            budget = next;
+            steps += 1;
+            assert!(steps < 32, "growth did not converge: {budget}");
+        }
+        assert_eq!(budget, 128_000, "the budget stops at the window");
+        assert_eq!(limits.budget(&route_key), Some(128_000));
+        // A persisted entry whose window is known keeps that ceiling even when
+        // a later success does not pass the window argument again.
+        assert_eq!(
+            limits.observe_success(&route_key, 4_194_304, 128_000, None),
+            None
+        );
+        // A lower provider-reported cap still wins over the window.
+        let capped_key = super::key("http://localhost:1/v1", "other-model");
+        limits
+            .observe_failure(&capped_key, 200_000, Some(100_000), 16_384, Some(128_000))
+            .expect("cap");
+        assert_eq!(
+            limits.observe_success(&capped_key, 100_000, 83_616, Some(128_000)),
+            None
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_legacy_budget_above_the_window_is_clamped_on_load() {
+        let dir = temp_dir("migrate-down");
+        let route_key = key(
+            "https://llmstack.eikasia.space/v1/chat/completions",
+            "deepseek/deepseek-v4.1-flash",
+        );
+        // The incident shape: 727k successes grew the budget to the probe
+        // ceiling while the entry's own window stayed at 128k.
+        fs::write(
+            dir.join("model_limits.json"),
+            r#"{"version":1,"models":{"https://llmstack.eikasia.space/v1/chat/completions|deepseek/deepseek-v4.1-flash":{"ok":727369,"fail":0,"cap":0,"budget":4194304,"window":128000,"updated_at":1}}}"#,
+        )
+        .expect("write");
+        let limits = ContextLimits::load(&dir);
+        assert_eq!(limits.budget(&route_key), Some(128_000));
+        let saved = fs::read_to_string(dir.join("model_limits.json")).expect("read");
+        assert!(saved.contains("128000"), "{saved}");
+        assert!(!saved.contains("4194304"), "{saved}");
         let _ = fs::remove_dir_all(dir);
     }
 

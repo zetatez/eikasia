@@ -3508,3 +3508,80 @@ async fn raw_attach_and_events_skip_payload_parses_and_respect_the_byte_budget()
 
     let _ = std::fs::remove_dir_all(&daemon.data_dir);
 }
+
+fn catalog_model(id: &str, context_tokens: Option<usize>) -> eikasia_core::ModelInfo {
+    eikasia_core::ModelInfo {
+        id: id.to_string(),
+        api_model: None,
+        name: id.to_string(),
+        provider: "opencode".to_string(),
+        default: false,
+        variants: Vec::new(),
+        input_cost: None,
+        output_cost: None,
+        context_tokens,
+    }
+}
+
+#[tokio::test]
+async fn context_window_falls_back_to_model_metadata_when_the_catalog_is_cold() {
+    let daemon = test_daemon(Config::default())
+        .await
+        .expect("test daemon builds");
+    // No catalog crawl yet: the configured default `deepseek/deepseek-v4.1-flash`
+    // is still known from the built-in metadata (128k), so budgeting is not
+    // treated as an unknown window.
+    assert_eq!(
+        daemon
+            .context_window_for("deepseek/deepseek-v4.1-flash", None)
+            .await,
+        Some(128_000)
+    );
+    // Aggregator prefixes and thinking variants do not hide the family.
+    assert_eq!(
+        daemon
+            .context_window_for("opencode/deepseek-v4.1-flash#thinking", None)
+            .await,
+        Some(128_000)
+    );
+    // A genuinely unknown model still has no window when the catalog is cold.
+    assert_eq!(
+        daemon
+            .context_window_for("private-endpoint-model", None)
+            .await,
+        None
+    );
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}
+
+#[tokio::test]
+async fn context_window_prefers_the_catalog_then_explicit_config_over_metadata() {
+    let daemon = test_daemon(Config::default())
+        .await
+        .expect("test daemon builds");
+    daemon.model_catalog.lock().await.models = vec![
+        catalog_model("deepseek/deepseek-v4.1-flash", None),
+        catalog_model("opencode/gpt-5", Some(300_000)),
+    ];
+    // A catalog row with no window falls through to metadata instead of
+    // forcing the "window unknown" branch.
+    assert_eq!(
+        daemon
+            .context_window_for("deepseek/deepseek-v4.1-flash", None)
+            .await,
+        Some(128_000)
+    );
+    // A catalog window wins over the built-in metadata.
+    assert_eq!(
+        daemon.context_window_for("opencode/gpt-5", None).await,
+        Some(300_000)
+    );
+    // Explicit config wins over both the catalog and metadata.
+    assert_eq!(
+        daemon
+            .context_window_for("deepseek/deepseek-v4.1-flash", Some(200_000))
+            .await,
+        Some(200_000)
+    );
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}

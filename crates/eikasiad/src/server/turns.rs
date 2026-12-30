@@ -709,8 +709,10 @@ impl Daemon {
     }
 
     /// Context window used for budgeting. Explicit model/provider config wins;
-    /// otherwise reuse an already-fetched catalog entry. Never fetch here: a
-    /// turn must not wait on the network just to size its prompt budget.
+    /// otherwise reuse an already-fetched catalog entry, then fall back to the
+    /// built-in model metadata when the catalog is cold or names the model
+    /// without a window. Never fetch here: a turn must not wait on the network
+    /// just to size its prompt budget.
     pub(super) async fn context_window_for(
         &self,
         model: &str,
@@ -723,12 +725,22 @@ impl Daemon {
             .rsplit_once('#')
             .filter(|(_, variant)| !variant.trim().is_empty())
             .map_or(model, |(id, _)| id);
-        let cache = self.model_catalog.lock().await;
-        cache
-            .models
-            .iter()
-            .find(|info| info.id == base)
-            .and_then(|info| info.context_tokens)
+        let from_catalog = {
+            let cache = self.model_catalog.lock().await;
+            cache
+                .models
+                .iter()
+                .find(|info| info.id == base)
+                .and_then(|info| info.context_tokens)
+        };
+        from_catalog.or_else(|| {
+            // A configured default model often has no catalog hit yet (cache
+            // not refreshed, or listed by a different id). The built-in
+            // metadata still knows the window of well-known families without
+            // touching the network, so a known-window route is not treated as
+            // unbounded when sizing its budget.
+            eikasia_core::model_meta::metadata_for(base).map(|meta| meta.context_tokens)
+        })
     }
 
     /// Budget for one request. An explicit window or `context.budget_tokens`
