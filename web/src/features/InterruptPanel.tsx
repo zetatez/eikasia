@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { InterruptPolicy, Session } from "../../../clients/ts/src/index.ts";
 import { ErrorNote, useActiveSession } from "./common";
 
@@ -11,7 +11,11 @@ const POLICIES: Array<{ policy: InterruptPolicy; label: string; description: str
 ];
 
 export function InterruptPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, closePanel, toast, notifyError, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;

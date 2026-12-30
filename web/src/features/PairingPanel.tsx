@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, relativeTime, useRpcData } from "./common";
 
 interface ClientTokenRow {
@@ -27,7 +28,7 @@ const SCOPES: Array<{ value: string; label: string; hint: string }> = [
 ];
 
 export function PairingPanel() {
-  const { rpc, closePanel, toast, notifyError } = useRuntime();
+  const { rpc, closePanel, toast, notifyError } = useRuntimeActions();
   const { data, error, loading, reload } = useRpcData<{ clients: ClientTokenRow[] }>(
     () => rpc("pair.list", {}),
     [],
@@ -56,7 +57,7 @@ export function PairingPanel() {
   };
 
   const revoke = async (row: ClientTokenRow) => {
-    if (!window.confirm(`Revoke paired client “${row.name}”? It will lose access immediately.`)) return;
+    if (!(await confirmAction({ message: `Revoke paired client “${row.name}”? It will lose access immediately.` }))) return;
     setBusy(`revoke:${row.id}`);
     try {
       const result = await rpc<{ revoked: boolean }>("pair.revoke", { id: row.id });

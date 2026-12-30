@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useMemo, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, relativeTime, useActiveSession, useRpcData } from "./common";
 
 interface ShareRow {
@@ -43,7 +44,11 @@ async function copyText(value: string): Promise<boolean> {
 }
 
 export function SharesPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, closePanel, toast, notifyError, openSession } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, closePanel, toast, notifyError, openSession } = useRuntimeActions();
   const active = useActiveSession();
   const initial = typeof context.sessionId === "string" ? context.sessionId : active.sessionId;
   const [sessionId, setSessionId] = useState<string>(initial ?? "");
@@ -82,7 +87,7 @@ export function SharesPanel({ context }: { context: Record<string, unknown> }) {
   };
 
   const stop = async (row: ShareRow) => {
-    if (!window.confirm(`Revoke share ${row.id}? Anyone using this link will lose access.`)) return;
+    if (!(await confirmAction({ message: `Revoke share ${row.id}? Anyone using this link will lose access.` }))) return;
     setBusy(`stop:${row.id}`);
     try {
       const result = await rpc<{ revoked: number }>("share.stop", { share_id: row.id });
@@ -97,7 +102,7 @@ export function SharesPanel({ context }: { context: Record<string, unknown> }) {
   };
 
   const stopSession = async (sid: string) => {
-    if (!window.confirm(`Revoke every active share for “${sessionName(sid)}”?`)) return;
+    if (!(await confirmAction({ message: `Revoke every active share for “${sessionName(sid)}”?` }))) return;
     setBusy(`stop-session:${sid}`);
     try {
       const result = await rpc<{ revoked: number }>("share.stop", { session_id: sid });

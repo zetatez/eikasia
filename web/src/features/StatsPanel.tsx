@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatBytes, formatDuration, useRpcData } from "./common";
 
 interface StatsResult {
@@ -19,7 +19,11 @@ interface StatsResult {
 }
 
 export function StatsPanel() {
-  const { rpc, closePanel, dispatch, toast, notifyError, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ connection: s.connection }),
+    shallowEqual,
+  );
+  const { rpc, closePanel, dispatch, toast, notifyError } = useRuntimeActions();
   const { data, error, loading, reload } = useRpcData<StatsResult>(() => rpc("stats", {}), []);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

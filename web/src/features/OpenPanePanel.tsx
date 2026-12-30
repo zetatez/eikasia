@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import { workspaceKeyForSession, useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 
 function baseName(path: string): string {
@@ -9,7 +9,11 @@ function baseName(path: string): string {
 }
 
 export function OpenPanePanel({ context }: { context: Record<string, unknown> }) {
-  const { state, closePanel, openSession, createSession, openPanel } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ activeCwd: s.activeCwd, projects: s.projects, sessions: s.sessions, workspaces: s.workspaces }),
+    shallowEqual,
+  );
+  const { closePanel, openSession, createSession, openPanel } = useRuntimeActions();
   const key = state.activeCwd;
   const openIds = new Set(state.workspaces[key]?.sessions ?? []);
   const sessions = useMemo(

@@ -1,10 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { EikasiaError } from "../../../clients/ts/src/index.ts";
 import { WebLoginError } from "../api/web";
-import { useRuntime, errorMessage } from "../state/runtime";
+import { errorMessage, useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 
 export function LoginPage() {
-  const { login, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ probeVersion: s.probeVersion }),
+    shallowEqual,
+  );
+  const { login } = useRuntimeActions();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,10 +64,11 @@ export function LoginPage() {
             onChange={(event) => setPassword(event.target.value)}
             placeholder="Enter server.web_password"
             aria-invalid={Boolean(error)}
+            aria-describedby={error ? "login-error" : undefined}
           />
         </label>
         {error ? (
-          <p className="form-error" role="alert">
+          <p id="login-error" className="form-error" role="alert">
             {error}
           </p>
         ) : null}

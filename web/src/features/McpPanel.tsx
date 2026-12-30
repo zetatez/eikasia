@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { Badge, ErrorNote, useRpcData } from "./common";
 
 interface McpServerRow {
@@ -14,7 +14,7 @@ interface McpServerRow {
 }
 
 export function McpPanel() {
-  const { rpc, closePanel, toast, notifyError } = useRuntime();
+  const { rpc, closePanel, toast, notifyError } = useRuntimeActions();
   const { data, error, loading, reload } = useRpcData<{ servers: McpServerRow[] }>(
     () => rpc("mcp.list", {}),
     [],

@@ -363,6 +363,8 @@ const EventRow = memo(function EventRow({
  * only these two small subscribers re-render on each streamed frame; the
  * historical EventRow list and the rest of the workbench stay untouched.
  */
+const STREAM_RENDER_INTERVAL_MS = 120;
+
 const LiveTranscript = memo(function LiveTranscript({
   sessionId,
   running,
@@ -373,14 +375,42 @@ const LiveTranscript = memo(function LiveTranscript({
   onGrow: () => void;
 }) {
   const streaming = useStreaming(sessionId);
+  // Throttle UI updates to ~8fps while streaming (instead of every rAF), and
+  // collapse immediately to the final value when the turn stops.
+  const [shown, setShown] = useState(() => streaming);
+  const latestRef = useRef(streaming);
+  latestRef.current = streaming;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!running) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      return;
+    }
+    if (timerRef.current !== null) return;
+    setShown(latestRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setShown(latestRef.current);
+    }, STREAM_RENDER_INTERVAL_MS);
+  }, [running, streaming]);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  const displayed = running ? shown : streaming;
   useEffect(() => {
     onGrow();
-  }, [streaming.text, streaming.reasoning, onGrow]);
+  }, [displayed.text, displayed.reasoning, onGrow]);
   return (
     <LiveAssistant
       sessionId={sessionId}
-      text={streaming.text}
-      reasoning={streaming.reasoning}
+      text={displayed.text}
+      reasoning={displayed.reasoning}
       running={running}
     />
   );
@@ -432,41 +462,35 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   const [memoryBusy, setMemoryBusy] = useState(false);
 
   const events = transcript?.events ?? [];
-  const toolResults = useMemo(() => {
-    const map = new Map<string, Record<string, any>>();
-    for (const event of events) {
-      if (event.kind !== "tool_result") continue;
-      const payload = event.payload as Record<string, any>;
-      if (typeof payload.call_id === "string") map.set(payload.call_id, payload);
-    }
-    return map;
-  }, [events]);
-
-  const matchedResultSeq = useMemo(() => {
-    const set = new Set<number>();
+  // One pass over the event list builds every tool lookup instead of scanning
+  // the whole transcript three times on each append.
+  const { toolResults, matchedResultSeq, toolCallsById } = useMemo(() => {
+    const results = new Map<string, Record<string, any>>();
+    const calls = new Map<string, SessionEvent>();
     const callIds = new Set<string>();
+    const resultRefs: Array<{ seq: number; callId: string }> = [];
     for (const event of events) {
-      if (event.kind !== "tool_call") continue;
-      const callId = (event.payload as Record<string, any>).call_id;
-      if (typeof callId === "string") callIds.add(callId);
+      if (event.kind === "tool_result") {
+        const payload = event.payload as Record<string, any>;
+        const callId = payload.call_id;
+        if (typeof callId === "string") {
+          results.set(callId, payload);
+          resultRefs.push({ seq: event.seq, callId });
+        }
+      } else if (event.kind === "tool_call") {
+        const callId = (event.payload as Record<string, any>).call_id;
+        if (typeof callId === "string") {
+          callIds.add(callId);
+          // First match wins, mirroring the previous `events.find(...)` lookup.
+          if (!calls.has(callId)) calls.set(callId, event);
+        }
+      }
     }
-    for (const event of events) {
-      if (event.kind !== "tool_result") continue;
-      const callId = (event.payload as Record<string, any>).call_id;
-      if (typeof callId === "string" && callIds.has(callId)) set.add(event.seq);
+    const matched = new Set<number>();
+    for (const { seq, callId } of resultRefs) {
+      if (callIds.has(callId)) matched.add(seq);
     }
-    return set;
-  }, [events]);
-
-  const toolCallsById = useMemo(() => {
-    const map = new Map<string, SessionEvent>();
-    for (const event of events) {
-      if (event.kind !== "tool_call") continue;
-      const callId = (event.payload as Record<string, any>).call_id;
-      // First match wins, mirroring the previous `events.find(...)` lookup.
-      if (typeof callId === "string" && !map.has(callId)) map.set(callId, event);
-    }
-    return map;
+    return { toolResults: results, matchedResultSeq: matched, toolCallsById: calls };
   }, [events]);
 
   const visibleEvents = useMemo(() => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { PendingApproval } from "../api/web";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { HunkPreview, DiffView } from "./DiffView";
 import { TranscriptIcon } from "./icons";
 import { prettyJson } from "./utils";
@@ -31,7 +31,7 @@ export function ApprovalCard({
   approval: PendingApproval;
   sessionId: string;
 }) {
-  const { rpc, dispatch, refreshApprovals, toast, notifyError } = useRuntime();
+  const { rpc, dispatch, refreshApprovals, toast, notifyError } = useRuntimeActions();
   const patch = isPatchApproval(approval);
   const patchId = approval.patch_id ?? approval.approval_id;
   const hunks = Array.isArray(approval.hunks) ? approval.hunks : [];

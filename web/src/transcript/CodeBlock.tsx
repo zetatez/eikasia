@@ -68,6 +68,8 @@ type CoreHighlighter = {
 let highlighterPromise: Promise<CoreHighlighter> | null = null;
 const loadedLanguages = new Set<string>();
 const loadedThemes = new Set<string>();
+const languageLoads = new Map<string, Promise<void>>();
+const themeLoads = new Map<string, Promise<void>>();
 /** Highlighted HTML by theme/lang/code so re-renders and theme toggles reuse work. */
 const highlightCache = new Map<string, { html: string; bytes: number }>();
 const HIGHLIGHT_CACHE_LIMIT = 200;
@@ -168,8 +170,11 @@ function loadHighlighter(): Promise<CoreHighlighter> {
   if (!highlighterPromise) {
     highlighterPromise = import("shiki/core")
       .then(async (shiki) => {
-        const engine = await import("shiki/engine/oniguruma").then((mod) =>
-          mod.createOnigurumaEngine(() => import("shiki/wasm")),
+        // The pure-JS regex engine avoids shipping/initialising the ~600KB
+        // Oniguruma WASM module; forgiving mode keeps grammars that use a few
+        // Oniguruma-only constructs from failing the whole snippet.
+        const engine = await import("shiki/engine/javascript").then((mod) =>
+          mod.createJavaScriptRegexEngine({ forgiving: true }),
         );
         return (await shiki.createHighlighterCore({
           themes: [],
@@ -193,15 +198,37 @@ async function highlightCode(code: string, lang: string, theme: string): Promise
   const canonical = normalizeLang(lang);
   const loader = CANONICAL_SUPPORTED.has(canonical) ? LANGUAGE_LOADERS[canonical] : undefined;
   if (loader && !loadedLanguages.has(canonical)) {
-    const module = await loader();
-    await highlighter.loadLanguage(module.default);
-    loadedLanguages.add(canonical);
+    // Several code blocks can mount together in one transcript; share one
+    // in-flight grammar load instead of importing/registering it repeatedly.
+    let pending = languageLoads.get(canonical);
+    if (!pending) {
+      pending = loader()
+        .then(async (module) => {
+          await highlighter.loadLanguage(module.default);
+          loadedLanguages.add(canonical);
+        })
+        .finally(() => {
+          languageLoads.delete(canonical);
+        });
+      languageLoads.set(canonical, pending);
+    }
+    await pending;
   }
   const themeLoader = THEME_LOADERS[theme];
   if (themeLoader && !loadedThemes.has(theme)) {
-    const module = await themeLoader();
-    await highlighter.loadTheme(module.default);
-    loadedThemes.add(theme);
+    let pending = themeLoads.get(theme);
+    if (!pending) {
+      pending = themeLoader()
+        .then(async (module) => {
+          await highlighter.loadTheme(module.default);
+          loadedThemes.add(theme);
+        })
+        .finally(() => {
+          themeLoads.delete(theme);
+        });
+      themeLoads.set(theme, pending);
+    }
+    await pending;
   }
   const html = highlighter.codeToHtml(code, {
     lang: loader ? canonical : "text",

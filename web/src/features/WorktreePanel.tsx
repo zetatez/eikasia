@@ -1,11 +1,16 @@
+import { confirmAction } from "../components/confirm";
 import { useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { ErrorNote, useActiveSession } from "./common";
 
 export function WorktreePanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, state, closePanel, toast, notifyError, refreshSessions } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, toast, notifyError, refreshSessions } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
@@ -42,7 +47,7 @@ export function WorktreePanel({ context }: { context: Record<string, unknown> })
   };
 
   const remove = async () => {
-    if (!window.confirm("Remove this thread's git worktree?" + (force ? " Uncommitted changes will be discarded." : ""))) return;
+    if (!(await confirmAction({ message: "Remove this thread's git worktree?" + (force ? " Uncommitted changes will be discarded." : "") }))) return;
     setBusy("remove");
     setError(null);
     try {

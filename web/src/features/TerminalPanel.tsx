@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { formatDuration, useActiveSession } from "./common";
 
 interface TerminalRun {
@@ -32,11 +32,16 @@ function saveHistory(sessionId: string, runs: TerminalRun[]) {
 }
 
 export function TerminalPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, closePanel, notifyError, toast } = useRuntime();
+  const { rpc, closePanel, notifyError, toast } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
-  const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
-  const transcript = sessionId ? state.transcripts[sessionId] : undefined;
+  const { session, transcript } = useRuntimeSelector(
+    (s) => ({
+      session: s.sessions.find((item) => item.id === sessionId) ?? active.session,
+      transcript: sessionId ? s.transcripts[sessionId] : undefined,
+    }),
+    shallowEqual,
+  );
   const [command, setCommand] = useState("");
   const [runs, setRuns] = useState<TerminalRun[]>(() => (sessionId ? loadHistory(sessionId) : []));
   const [running, setRunning] = useState(false);

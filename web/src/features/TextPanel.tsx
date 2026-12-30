@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Panel } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 
 export function TextPanel({ context }: { context: Record<string, unknown> }) {
-  const { dispatch } = useRuntime();
+  const { dispatch } = useRuntimeActions();
   const title = typeof context.title === "string" ? context.title : "Output";
   const subtitle = typeof context.subtitle === "string" ? context.subtitle : undefined;
   const body = typeof context.body === "string" ? context.body : "";

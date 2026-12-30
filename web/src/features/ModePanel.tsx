@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { SessionMode, Session } from "../../../clients/ts/src/index.ts";
 import { ErrorNote, useActiveSession } from "./common";
 
@@ -13,7 +13,11 @@ const MODES: Array<{ mode: SessionMode; label: string; description: string }> = 
 ];
 
 export function ModePanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, closePanel, toast, notifyError, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;

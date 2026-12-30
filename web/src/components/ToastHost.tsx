@@ -1,10 +1,10 @@
 import { useEffect } from "react";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import type { Toast } from "../state/store";
 import { TranscriptIcon } from "../transcript/icons";
 
 function ToastRow({ toast }: { toast: Toast }) {
-  const { dispatch } = useRuntime();
+  const { dispatch } = useRuntimeActions();
   useEffect(() => {
     const timer = setTimeout(() => {
       dispatch({ type: "toast/dismiss", id: toast.id });
@@ -39,11 +39,11 @@ function ToastRow({ toast }: { toast: Toast }) {
 }
 
 export function ToastHost() {
-  const { state } = useRuntime();
-  if (state.toasts.length === 0) return null;
+  const toasts = useRuntimeSelector((state) => state.toasts);
+  if (toasts.length === 0) return null;
   return (
     <div className="toast-host" aria-live="polite">
-      {state.toasts.map((toast) => (
+      {toasts.map((toast) => (
         <ToastRow key={toast.id} toast={toast} />
       ))}
     </div>

@@ -11,9 +11,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { Session, SessionMode } from "../../../clients/ts/src/index.ts";
+import { flushDraftKeepalive } from "../api/web";
 import { parseSlashInCatalog, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
-import { shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
+import {
+  shallowEqual,
+  useRuntimeActions,
+  useRuntimeSelector,
+  useRuntimeStateGetter,
+} from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 
 interface Attachment {
@@ -77,29 +83,34 @@ export function Composer({ session }: { session: Session }) {
     toast,
     openPanel,
   } = useRuntimeActions();
-  const { transcript, storeDraft, maxImages, maxImageBytes, composerSignal, draftForSession, queued } =
+  const { streamingTurnId, maxImages, maxImageBytes, composerSignal, queued } =
     useRuntimeSelector(
       (state) => ({
-        transcript: state.transcripts[session.id],
-        storeDraft: state.drafts[session.id] ?? "",
+        streamingTurnId: state.transcripts[session.id]?.streaming.turnId ?? null,
         maxImages: state.config?.images.max_prompt_images ?? 4,
         maxImageBytes: state.config?.images.max_image_bytes ?? 8 * 1024 * 1024,
         composerSignal: state.composerSignal,
-        draftForSession: state.drafts[session.id] ?? "",
         queued: state.transcripts[session.id]?.queued ?? [],
       }),
       shallowEqual,
     );
+  const getState = useRuntimeStateGetter();
   const { catalog, runSlash } = useCommandRunner();
   const sessionId = session.id;
 
-  const [text, setText] = useState(storeDraft);
+  const [text, setText] = useState(() => getState().drafts[sessionId] ?? "");
+  const [draftSyncVersion, setDraftSyncVersion] = useState(0);
   const textRef = useRef(text);
   textRef.current = text;
   const lastSessionRef = useRef(sessionId);
   const draftsRef = useRef<Map<string, string>>(new Map());
+  const draftCacheRef = useRef<Map<string, string>>(new Map());
+  const historyCacheRef = useRef<Map<string, string[]>>(new Map());
+  const pendingDraftRef = useRef<{ sessionId: string; text: string } | null>(null);
   const serverDraftRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
+  const rpcRef = useRef(rpc);
+  rpcRef.current = rpc;
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -125,11 +136,33 @@ export function Composer({ session }: { session: Session }) {
   const lastEscapeRef = useRef(0);
 
 
+  const flushPendingDraft = useCallback((onlySession?: string, keepalive = false) => {
+    let pending = pendingDraftRef.current;
+    // The debounced effect only arms `pendingDraftRef` after `draft.get`
+    // resolves; if the user typed before that (or unmounted), fall back to the
+    // current local text so the keystrokes still reach the server.
+    if (!pending && dirtyRef.current) {
+      pending = { sessionId: lastSessionRef.current, text: textRef.current };
+    }
+    if (!pending) return;
+    if (onlySession !== undefined && pending.sessionId !== onlySession) return;
+    pendingDraftRef.current = null;
+    draftCacheRef.current.set(pending.sessionId, pending.text);
+    if (keepalive) {
+      flushDraftKeepalive(pending.sessionId, pending.text);
+    } else {
+      void rpcRef.current("draft.set", { session_id: pending.sessionId, text: pending.text }).catch(
+        () => undefined,
+      );
+    }
+  }, []);
+
   const updateText = useCallback(
     (value: string) => {
       dirtyRef.current = true;
       historyIndexRef.current = -1;
       draftsRef.current.set(sessionId, value);
+      draftCacheRef.current.set(sessionId, value);
       setText(value);
       textRef.current = value;
       dispatch({ type: "draft/set", sessionId, text: value });
@@ -166,33 +199,42 @@ export function Composer({ session }: { session: Session }) {
       const previousId = lastSessionRef.current;
       draftsRef.current.set(previousId, textRef.current);
       imagesBySessionRef.current.set(previousId, imagesRef.current);
+      flushPendingDraft(previousId);
       lastSessionRef.current = sessionId;
-      serverDraftRef.current = null;
+      serverDraftRef.current = draftCacheRef.current.get(sessionId) ?? null;
       dirtyRef.current = false;
       setError(null);
       const savedImages = imagesBySessionRef.current.get(sessionId) ?? [];
       imagesRef.current = savedImages;
       setImages(savedImages);
-      const local = draftsRef.current.get(sessionId) ?? draftForSession ?? "";
+      const local = draftsRef.current.get(sessionId) ?? getState().drafts[sessionId] ?? "";
       setText(local);
       textRef.current = local;
     }
+    if (serverDraftRef.current !== null) return;
     let alive = true;
     rpc<{ text: string }>("draft.get", { session_id: sessionId })
       .then((result) => {
         if (!alive) return;
-        serverDraftRef.current = result.text ?? "";
         const serverText = result.text ?? "";
-        if (
-          !dirtyRef.current &&
-          lastSessionRef.current === sessionId &&
-          !draftsRef.current.has(sessionId)
-        ) {
-          draftsRef.current.set(sessionId, serverText);
-          setText(serverText);
-          textRef.current = serverText;
-          dispatch({ type: "draft/set", sessionId, text: serverText });
+        const localDraft = draftsRef.current.get(sessionId);
+        const hasLocalEdits =
+          dirtyRef.current ||
+          pendingDraftRef.current?.sessionId === sessionId ||
+          (localDraft !== undefined && localDraft !== "");
+        serverDraftRef.current = serverText;
+        if (!hasLocalEdits) {
+          draftCacheRef.current.set(sessionId, serverText);
+          if (lastSessionRef.current === sessionId) {
+            draftsRef.current.set(sessionId, serverText);
+            setText(serverText);
+            textRef.current = serverText;
+            dispatch({ type: "draft/set", sessionId, text: serverText });
+          }
         }
+        // Re-run the debounced sync effect now that the baseline is known: a
+        // draft typed while draft.get was in flight must still be persisted.
+        setDraftSyncVersion((version) => version + 1);
       })
       .catch(() => {
         // Draft history is optional; a failure must not block typing.
@@ -205,19 +247,54 @@ export function Composer({ session }: { session: Session }) {
 
   useEffect(() => {
     if (serverDraftRef.current === null) return;
-    if (serverDraftRef.current === text) return;
+    if (serverDraftRef.current === text) {
+      if (pendingDraftRef.current?.sessionId === sessionId) pendingDraftRef.current = null;
+      return;
+    }
+    draftCacheRef.current.set(sessionId, text);
+    pendingDraftRef.current = { sessionId, text };
     const timer = setTimeout(() => {
-      if (serverDraftRef.current === text) return;
+      const pending = pendingDraftRef.current;
+      if (!pending || pending.sessionId !== sessionId || pending.text !== text) return;
+      if (serverDraftRef.current === text) {
+        pendingDraftRef.current = null;
+        return;
+      }
       void rpc<{ text: string }>("draft.set", { session_id: sessionId, text })
         .then((result) => {
-          if (textRef.current === text) {
-            serverDraftRef.current = result.text ?? text;
+          const synced = result.text ?? text;
+          if (pendingDraftRef.current?.sessionId === sessionId && pendingDraftRef.current.text === text) {
+            pendingDraftRef.current = null;
+          }
+          if (lastSessionRef.current === sessionId && textRef.current === text) {
+            draftCacheRef.current.set(sessionId, synced);
+            serverDraftRef.current = synced;
+          } else if (draftCacheRef.current.get(sessionId) === text) {
+            // Same text (possibly after a session switch) can take server
+            // normalisation, but never overwrite a newer local draft.
+            draftCacheRef.current.set(sessionId, synced);
           }
         })
         .catch(() => undefined);
     }, 500);
     return () => clearTimeout(timer);
-  }, [rpc, sessionId, text]);
+  }, [rpc, sessionId, text, draftSyncVersion]);
+
+  // Flush the debounced draft when the composer unmounts (pane closed/session
+  // removed) or the page is hidden/unloaded, so the last keystrokes are not lost.
+  useEffect(() => {
+    const flush = () => flushPendingDraft(undefined, true);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushPendingDraft(undefined, true);
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flushPendingDraft();
+    };
+  }, [flushPendingDraft]);
 
   // Commands and panels insert text or workspace image paths through this
   // one-shot signal; the draft itself already lives in the store.
@@ -227,7 +304,7 @@ export function Composer({ session }: { session: Session }) {
       return;
     }
     seenSignalRef.current = signal.nonce;
-    const next = draftForSession ?? "";
+    const next = getState().drafts[sessionId] ?? "";
     dirtyRef.current = true;
     draftsRef.current.set(sessionId, next);
     setText(next);
@@ -269,13 +346,18 @@ export function Composer({ session }: { session: Session }) {
         element.setSelectionRange(next.length, next.length);
       }
     });
-  }, [maxImages, sessionId, composerSignal, draftForSession, updateImages]);
+  }, [getState, maxImages, sessionId, composerSignal, updateImages]);
 
   // Prompt history powers ArrowUp / ArrowDown navigation like the TUI editor.
   useEffect(() => {
-    historyRef.current = [];
     historyIndexRef.current = -1;
     historyDraftRef.current = "";
+    const cached = historyCacheRef.current.get(sessionId);
+    if (cached) {
+      historyRef.current = cached;
+      return;
+    }
+    historyRef.current = [];
     let alive = true;
     rpc<{ events: Array<{ payload?: { text?: string } }> }>("session.input_history", {
       session_id: sessionId,
@@ -284,9 +366,11 @@ export function Composer({ session }: { session: Session }) {
     })
       .then((result) => {
         if (!alive) return;
-        historyRef.current = (result.events ?? [])
+        const list = (result.events ?? [])
           .map((event) => event.payload?.text ?? "")
           .filter((value) => value.trim().length > 0);
+        historyCacheRef.current.set(sessionId, list);
+        historyRef.current = list;
       })
       .catch(() => {
         // History is a convenience; a failed query leaves navigation empty.
@@ -342,6 +426,19 @@ export function Composer({ session }: { session: Session }) {
       for (const url of previews) URL.revokeObjectURL(url);
       previews.clear();
     };
+  }, []);
+
+  // TUI-like `i` shortcut from Workbench: focus the prompt editor.
+  useEffect(() => {
+    const focus = () => {
+      const element = textareaRef.current;
+      if (!element) return;
+      element.focus();
+      const end = element.value.length;
+      element.setSelectionRange(end, end);
+    };
+    window.addEventListener("eikasia:focus-composer", focus);
+    return () => window.removeEventListener("eikasia:focus-composer", focus);
   }, []);
 
   // Grow the textarea up to a sensible cap.
@@ -489,6 +586,8 @@ export function Composer({ session }: { session: Session }) {
 
   const clearSessionPrompt = (target: string) => {
     draftsRef.current.set(target, "");
+    draftCacheRef.current.set(target, "");
+    if (pendingDraftRef.current?.sessionId === target) pendingDraftRef.current = null;
     dispatch({ type: "draft/set", sessionId: target, text: "" });
     void rpc("draft.set", { session_id: target, text: "" }).catch(() => undefined);
     // A send that resolves after the user focused another pane must clear the
@@ -506,8 +605,7 @@ export function Composer({ session }: { session: Session }) {
     clearSessionImages(target);
   };
 
-  const running =
-    session.status === "running" || Boolean(transcript?.streaming.turnId);
+  const running = session.status === "running" || Boolean(streamingTurnId);
 
   const submit = async () => {
     if (sending) return;
@@ -549,6 +647,12 @@ export function Composer({ session }: { session: Session }) {
         ready.map((item) => (item.path ? item.path : `blob:${item.blob}`)),
       );
       if (result.queued) toast("info", "Prompt queued behind the running turn");
+      if (trimmed) {
+        const history = historyCacheRef.current.get(sessionId) ?? historyRef.current;
+        const nextHistory = [trimmed, ...history].slice(0, 500);
+        historyCacheRef.current.set(sessionId, nextHistory);
+        if (lastSessionRef.current === sessionId) historyRef.current = nextHistory;
+      }
       clearComposer(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -601,6 +705,7 @@ export function Composer({ session }: { session: Session }) {
     const value = index < 0 ? historyDraftRef.current : history[index];
     dirtyRef.current = true;
     draftsRef.current.set(sessionId, value);
+    draftCacheRef.current.set(sessionId, value);
     setText(value);
     textRef.current = value;
     dispatch({ type: "draft/set", sessionId, text: value });

@@ -1,10 +1,14 @@
 import { useEffect } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Transcript } from "../transcript/Transcript";
 
 export function SidePanel({ context }: { context: Record<string, unknown> }) {
-  const { state, closePanel, ensureTranscript, openSession } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { closePanel, ensureTranscript, openSession } = useRuntimeActions();
   const sessionId = typeof context.sessionId === "string" ? context.sessionId : null;
   const session = state.sessions.find((item) => item.id === sessionId) ?? null;
 

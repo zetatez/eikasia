@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
 import type { PendingApproval } from "../api/web";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { ApprovalCard } from "../transcript/ApprovalCard";
 import { ErrorNote, relativeTime, useRpcData } from "./common";
 
@@ -17,7 +17,7 @@ interface ApprovalRow {
 }
 
 export function ApprovalsPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, closePanel, openPanel } = useRuntime();
+  const { rpc, closePanel, openPanel } = useRuntimeActions();
   const sessionId = typeof context.sessionId === "string" ? context.sessionId : undefined;
   const { data, error, loading, reload } = useRpcData<{ approvals: ApprovalRow[] }>(
     () => rpc("approval.list", sessionId ? { session_id: sessionId } : {}),

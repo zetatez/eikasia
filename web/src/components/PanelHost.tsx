@@ -1,42 +1,62 @@
-import { useRuntime } from "../state/runtime";
-import { AgentsPanel } from "../features/AgentsPanel";
-import { ApprovalsPanel } from "../features/ApprovalsPanel";
-import { BrowsePanel } from "../features/BrowsePanel";
-import { ContextPanel } from "../features/ContextPanel";
-import { DetailsPanel } from "../features/DetailsPanel";
-import { DiffPanel } from "../features/DiffPanel";
-import { DoctorPanel } from "../features/DoctorPanel";
-import { HelpPanel } from "../features/HelpPanel";
-import { IntegrationsPanel } from "../features/IntegrationsPanel";
-import { InterruptPanel } from "../features/InterruptPanel";
-import { McpPanel } from "../features/McpPanel";
-import { ModePanel } from "../features/ModePanel";
-import { ModelsPanel } from "../features/ModelsPanel";
-import { OpenPanePanel } from "../features/OpenPanePanel";
-import { PairingPanel } from "../features/PairingPanel";
-import { PickerPanel } from "../features/PickerPanel";
-import { PluginsPanel } from "../features/PluginsPanel";
-import { ProcessesPanel } from "../features/ProcessesPanel";
-import { ProjectsPanel } from "../features/ProjectsPanel";
-import { SchedulesPanel } from "../features/SchedulesPanel";
-import { SearchPanel } from "../features/SearchPanel";
-import { ForkPanel, ImportPanel, RenamePanel } from "../features/SessionActionsPanel";
-import { SettingsPanel } from "../features/SettingsPanel";
-import { SharesPanel } from "../features/SharesPanel";
-import { SidePanel } from "../features/SidePanel";
-import { StatsPanel } from "../features/StatsPanel";
-import { TasksPanel } from "../features/TasksPanel";
-import { TerminalPanel } from "../features/TerminalPanel";
-import { TextPanel } from "../features/TextPanel";
-import { WorktreePanel } from "../features/WorktreePanel";
-import { Panel, EmptyState } from "./Panel";
+import { Suspense, lazy, type ComponentType } from "react";
+import { useRuntimeSelector } from "../state/runtime";
+import { Panel, EmptyState, LoadingRow } from "./Panel";
 
-export function PanelHost() {
-  const { state } = useRuntime();
-  const panel = state.ui.panel;
-  const context = state.ui.panelContext;
-  if (!panel) return null;
+function lazyPanel<P extends object>(load: () => Promise<P>, name: keyof P) {
+  return lazy(async () => {
+    const module = await load();
+    return { default: module[name] as unknown as ComponentType<any> };
+  });
+}
 
+const AgentsPanel = lazyPanel(() => import("../features/AgentsPanel"), "AgentsPanel");
+const ApprovalsPanel = lazyPanel(() => import("../features/ApprovalsPanel"), "ApprovalsPanel");
+const BrowsePanel = lazyPanel(() => import("../features/BrowsePanel"), "BrowsePanel");
+const ContextPanel = lazyPanel(() => import("../features/ContextPanel"), "ContextPanel");
+const DetailsPanel = lazyPanel(() => import("../features/DetailsPanel"), "DetailsPanel");
+const DiffPanel = lazyPanel(() => import("../features/DiffPanel"), "DiffPanel");
+const DoctorPanel = lazyPanel(() => import("../features/DoctorPanel"), "DoctorPanel");
+const HelpPanel = lazyPanel(() => import("../features/HelpPanel"), "HelpPanel");
+const IntegrationsPanel = lazyPanel(() => import("../features/IntegrationsPanel"), "IntegrationsPanel");
+const InterruptPanel = lazyPanel(() => import("../features/InterruptPanel"), "InterruptPanel");
+const McpPanel = lazyPanel(() => import("../features/McpPanel"), "McpPanel");
+const ModePanel = lazyPanel(() => import("../features/ModePanel"), "ModePanel");
+const ModelsPanel = lazyPanel(() => import("../features/ModelsPanel"), "ModelsPanel");
+const OpenPanePanel = lazyPanel(() => import("../features/OpenPanePanel"), "OpenPanePanel");
+const PairingPanel = lazyPanel(() => import("../features/PairingPanel"), "PairingPanel");
+const PickerPanel = lazyPanel(() => import("../features/PickerPanel"), "PickerPanel");
+const PluginsPanel = lazyPanel(() => import("../features/PluginsPanel"), "PluginsPanel");
+const ProcessesPanel = lazyPanel(() => import("../features/ProcessesPanel"), "ProcessesPanel");
+const ProjectsPanel = lazyPanel(() => import("../features/ProjectsPanel"), "ProjectsPanel");
+const SchedulesPanel = lazyPanel(() => import("../features/SchedulesPanel"), "SchedulesPanel");
+const SearchPanel = lazyPanel(() => import("../features/SearchPanel"), "SearchPanel");
+const ForkPanel = lazyPanel(() => import("../features/SessionActionsPanel"), "ForkPanel");
+const ImportPanel = lazyPanel(() => import("../features/SessionActionsPanel"), "ImportPanel");
+const RenamePanel = lazyPanel(() => import("../features/SessionActionsPanel"), "RenamePanel");
+const SettingsPanel = lazyPanel(() => import("../features/SettingsPanel"), "SettingsPanel");
+const SharesPanel = lazyPanel(() => import("../features/SharesPanel"), "SharesPanel");
+const SidePanel = lazyPanel(() => import("../features/SidePanel"), "SidePanel");
+const StatsPanel = lazyPanel(() => import("../features/StatsPanel"), "StatsPanel");
+const TasksPanel = lazyPanel(() => import("../features/TasksPanel"), "TasksPanel");
+const TerminalPanel = lazyPanel(() => import("../features/TerminalPanel"), "TerminalPanel");
+const TextPanel = lazyPanel(() => import("../features/TextPanel"), "TextPanel");
+const WorktreePanel = lazyPanel(() => import("../features/WorktreePanel"), "WorktreePanel");
+
+const panelFallback = (
+  <div className="modal-backdrop" role="presentation">
+    <section
+      className="modal panel-normal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Loading panel"
+      tabIndex={-1}
+    >
+      <LoadingRow label="Loading…" />
+    </section>
+  </div>
+);
+
+function PanelSwitch({ panel, context }: { panel: string; context: Record<string, unknown> }) {
   switch (panel) {
     case "models":
       return <ModelsPanel context={context} />;
@@ -109,4 +129,15 @@ export function PanelHost() {
         </Panel>
       );
   }
+}
+
+export function PanelHost() {
+  const panel = useRuntimeSelector((state) => state.ui.panel);
+  const context = useRuntimeSelector((state) => state.ui.panelContext);
+  if (!panel) return null;
+  return (
+    <Suspense fallback={panelFallback}>
+      <PanelSwitch panel={panel} context={context} />
+    </Suspense>
+  );
 }

@@ -3,7 +3,7 @@ import type { Event as SessionEvent, Session } from "../../../clients/ts/src/ind
 import { useCommandRunner } from "../commandRunner";
 import { Panel } from "../components/Panel";
 import { TranscriptIcon } from "../transcript/icons";
-import { errorMessage, useRuntime } from "../state/runtime";
+import { errorMessage, shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { applyColorscheme, INHERIT_THEME } from "../theme";
 import {
   agentItems,
@@ -160,9 +160,21 @@ function todoStatus(items: PickerTodo[]): string {
 }
 
 export function PickerPanel({ context }: { context: Record<string, unknown> }) {
-  const runtime = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({
+      activeCwd: s.activeCwd,
+      config: s.config,
+      customCommands: s.customCommands,
+      pluginCommands: s.pluginCommands,
+      projectCounts: s.projectCounts,
+      projects: s.projects,
+      sessions: s.sessions,
+      transcripts: s.transcripts,
+      workspaces: s.workspaces,
+    }),
+    shallowEqual,
+  );
   const {
-    state,
     dispatch,
     prefs,
     setColorscheme,
@@ -180,7 +192,7 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     toast,
     notifyError,
     applyPluginUiActionResult,
-  } = runtime;
+  } = useRuntimeActions();
   const { runSlash, catalog } = useCommandRunner();
 
   const stateRef = useRef(state);

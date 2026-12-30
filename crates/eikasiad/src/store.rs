@@ -7770,4 +7770,122 @@ mod tests {
             .to_string();
         assert!(err.contains("must not be empty"), "{err}");
     }
+    /// `events_before` pages backwards over visible rows only: undone rows are
+    /// hidden, `has_more` reports whether older visible rows remain before the
+    /// page, and paging with the oldest returned seq recovers every visible row
+    /// exactly once.
+    #[test]
+    fn events_before_filters_undone_rows_and_reports_has_more() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        for i in 0..6u64 {
+            store
+                .append_event(
+                    "s1",
+                    EventKind::UserMessage,
+                    serde_json::json!({"text": format!("m{i}")}),
+                )
+                .unwrap();
+        }
+        // Undo the last turn (seq 5 and 6) so they become invisible to every
+        // reader while staying in the log.
+        store.rewind_to("s1", 5, 1).unwrap();
+
+        // Newest window: seq 5,6 are hidden, the newest page is [3,4] and
+        // older visible rows exist.
+        let (page, has_more) = store.events_before("s1", u64::MAX, 2).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![3, 4],
+            "undone rows must not appear in a before_seq page"
+        );
+        assert!(has_more, "seq 1,2 remain older than the page");
+
+        // Paging from the oldest returned seq yields the remaining visible row.
+        let (page, has_more) = store.events_before("s1", page[0].seq, 2).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert!(!has_more, "no visible row is older than seq 1");
+
+        // Redo brings seq 5,6 back into every reader.
+        store.redo_round("s1", 1).unwrap();
+        let (page, has_more) = store.events_before("s1", u64::MAX, 2).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![5, 6]
+        );
+        assert!(has_more);
+    }
+
+    /// Page count and freelist count from the database itself.
+    fn page_counts(store: &Store) -> (i64, i64) {
+        let conn = store.read_conn();
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        let free: i64 = conn
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap();
+        (pages, free)
+    }
+
+    /// `reclaim_space` only runs VACUUM when more than a quarter of pages are
+    /// on the freelist; after VACUUM the file's page count shrinks and the
+    /// freelist is empty, while a mostly-full database keeps its page count.
+    #[test]
+    fn reclaim_space_vacuums_only_above_the_quarter_freelist_threshold() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "eikasia-store-reclaim-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("eikasia.sqlite3")).unwrap();
+        store.create_session(&session("s1")).unwrap();
+        // Inflate the database with many large rows so deleting them leaves a
+        // large freelist (well above the 25% threshold).
+        let blob = "z".repeat(20_000);
+        for _ in 0..40 {
+            store
+                .append_event(
+                    "s1",
+                    EventKind::UserMessage,
+                    serde_json::json!({"text": blob}),
+                )
+                .unwrap();
+        }
+        let pages_before = page_counts(&store);
+        assert!(pages_before.0 > 100, "database grew: {pages_before:?}");
+
+        // A flush with almost no free pages does not rewrite the file.
+        store.reclaim_space().unwrap();
+        let after_flush = page_counts(&store);
+        assert_eq!(
+            after_flush.0, pages_before.0,
+            "below the quarter threshold reclaim_space must not VACUUM"
+        );
+
+        // Delete the session (cascades its events) so most pages are free.
+        store.delete_session("s1").unwrap();
+        let freed = page_counts(&store);
+        assert!(
+            freed.1.saturating_mul(4) > freed.0,
+            "deleting the bulk data leaves >25% free: {freed:?}"
+        );
+        store.reclaim_space().unwrap();
+        let after_vacuum = page_counts(&store);
+        assert!(
+            after_vacuum.0 < pages_before.0,
+            "VACUUM must shrink the file: {} -> {}",
+            pages_before.0,
+            after_vacuum.0
+        );
+        assert_eq!(after_vacuum.1, 0, "VACUUM leaves an empty freelist");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

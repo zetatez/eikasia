@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Badge, ErrorNote, relativeTime, useRpcData } from "./common";
 
@@ -32,7 +33,11 @@ interface InboxItem {
 }
 
 export function ProjectsPanel() {
-  const { state, rpc, dispatch, closePanel, openPanel, openSession, toast, notifyError, refreshSessions } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, openPanel, openSession, toast, notifyError, refreshSessions } = useRuntimeActions();
   const [selected, setSelected] = useState<string | null>(null);
   const [inboxProject, setInboxProject] = useState<string | null>(null);
   const [inbox, setInbox] = useState<InboxItem[] | null>(null);
@@ -88,7 +93,7 @@ export function ProjectsPanel() {
   };
 
   const remove = async (projectId: string, name: string) => {
-    if (!window.confirm(`Remove project grouping "${name}"? Threads and files are untouched.`)) return;
+    if (!(await confirmAction({ message: `Remove project grouping "${name}"? Threads and files are untouched.` }))) return;
     setBusy(`delete:${projectId}`);
     try {
       await rpc("project.delete", { project_id: projectId });

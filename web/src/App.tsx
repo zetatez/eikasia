@@ -1,7 +1,24 @@
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect } from "react";
 import { LoginPage } from "./auth/LoginPage";
 import { RuntimeProvider, useRuntimeSelector } from "./state/runtime";
-import { Workbench } from "./Workbench";
+
+// Keep the authenticated workbench (composer, transcript, sidebar, command
+// runner) out of the login screen's initial bundle.
+const Workbench = lazy(() =>
+  import("./Workbench").then((module) => ({ default: module.Workbench })),
+);
+
+function Splash({ label }: { label: string }) {
+  return (
+    <main className="splash-screen" role="status" aria-live="polite">
+      <div className="splash-card">
+        <div className="brand-mark" aria-hidden="true">e</div>
+        <p className="muted">{label}</p>
+        <span className="spinner" aria-hidden="true" />
+      </div>
+    </main>
+  );
+}
 
 function AppGate() {
   const auth = useRuntimeSelector((state) => state.auth);
@@ -10,20 +27,16 @@ function AppGate() {
   }, [auth]);
 
   if (auth === "probing") {
-    return (
-      <main className="splash-screen" role="status" aria-live="polite">
-        <div className="splash-card">
-          <div className="brand-mark" aria-hidden="true">e</div>
-          <p className="muted">Connecting to eikasiad…</p>
-          <span className="spinner" aria-hidden="true" />
-        </div>
-      </main>
-    );
+    return <Splash label="Connecting to eikasiad…" />;
   }
   if (auth === "unauthenticated") {
     return <LoginPage />;
   }
-  return <Workbench />;
+  return (
+    <Suspense fallback={<Splash label="Loading workspace…" />}>
+      <Workbench />
+    </Suspense>
+  );
 }
 
 export function App() {

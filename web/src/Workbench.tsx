@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Session } from "../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "./commandRunner";
-import { CommandPalette } from "./components/CommandPalette";
+import { ConfirmHost, dismissConfirm, hasPendingConfirm } from "./components/confirm";
 import { PanelHost } from "./components/PanelHost";
 import { ToastHost } from "./components/ToastHost";
 import { Composer } from "./composer/Composer";
 import { useMediaQuery, useVisualViewportHeight } from "./layout/hooks";
 import { PaneGrid } from "./panes/PaneGrid";
 import { SessionRail } from "./panes/SessionRail";
-import { WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
+import { TopbarMenu, WorkspaceControls, WorkspaceTitle } from "./panes/WorkspaceBar";
 import {
   shallowEqual,
   useRuntimeActions,
   useRuntimeSelector,
+  useRuntimeStateGetter,
 } from "./state/runtime";
 import { clampRailWidth } from "./state/prefs";
 import { TranscriptIcon } from "./transcript/icons";
+
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
+);
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -49,16 +54,17 @@ export function Workbench() {
       error: appState.error,
       connection: appState.connection,
       config: appState.config,
-      ui: appState.ui,
+      railOpen: appState.ui.railOpen,
+      paletteOpen: appState.ui.paletteOpen,
     }),
     shallowEqual,
   );
+  const getState = useRuntimeStateGetter();
   const { runCommand, activeSession } = useCommandRunner();
+  const [leaderOpen, setLeaderOpen] = useState(false);
 
   const runCommandRef = useRef(runCommand);
   runCommandRef.current = runCommand;
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const activeRef = useRef(activeSession);
   activeRef.current = activeSession;
 
@@ -77,7 +83,7 @@ export function Workbench() {
   const focusedSession = openSessions.find((session) => session.id === focusedId) ?? null;
   const { layout } = resolvedWorkspaceLayout(state);
   const narrow = useMediaQuery("(max-width: 959px)");
-  const railOpen = state.ui.railOpen;
+  const railOpen = state.railOpen;
   // Persist a manual toggle so the next visit restores it (first visit is closed).
   const toggleRail = useCallback(
     (open: boolean) => {
@@ -109,12 +115,35 @@ export function Workbench() {
       if (spaceTimer) clearTimeout(spaceTimer);
       spaceTimer = undefined;
     };
+    const hideLeader = () => {
+      clearSpace();
+      setLeaderOpen(false);
+    };
+    const cyclePane = (direction: 1 | -1) => {
+      const current = getState();
+      const workspace = current.workspaces[current.activeCwd];
+      if (!workspace || workspace.sessions.length < 2) return;
+      const index = workspace.focused ? workspace.sessions.indexOf(workspace.focused) : 0;
+      if (index < 0) return;
+      const target =
+        workspace.sessions[(index + direction + workspace.sessions.length) % workspace.sessions.length];
+      if (target && target !== workspace.focused) focusPane(target);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      const current = stateRef.current;
+      const current = getState();
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key;
       const lower = key.toLowerCase();
+
+      if (hasPendingConfirm()) {
+        if (key === "Escape") {
+          event.preventDefault();
+          dismissConfirm();
+        }
+        hideLeader();
+        return;
+      }
 
       if (key === "Escape") {
         if (current.ui.paletteOpen) {
@@ -127,7 +156,7 @@ export function Workbench() {
           event.preventDefault();
           toggleRail(false);
         }
-        clearSpace();
+        hideLeader();
         return;
       }
 
@@ -204,7 +233,7 @@ export function Workbench() {
       }
 
       if (isTypingTarget(event.target)) {
-        clearSpace();
+        hideLeader();
         return;
       }
 
@@ -235,21 +264,108 @@ export function Workbench() {
 
       if (pendingSpace) {
         event.preventDefault();
-        clearSpace();
-        if (lower === "l") void runCommandRef.current("cycle-layout");
-        else if (lower === "n") void runCommandRef.current("new");
-        else if (lower === "p") {
-          dispatch({ type: "ui/patch", patch: { paletteOpen: !stateRef.current.ui.paletteOpen } });
-        } else if (lower === "t") void runCommandRef.current("terminal");
-        else if (lower === "?") void runCommandRef.current("help");
+        hideLeader();
+        switch (key) {
+          case "l":
+            void runCommandRef.current("cycle-layout");
+            break;
+          case "v":
+            void runCommandRef.current("cycle-layout", "rows");
+            break;
+          case "t":
+            void runCommandRef.current("cycle-layout", "tabby");
+            break;
+          case "r":
+            void runCommandRef.current("cycle-layout", "fibonacci");
+            break;
+          case "d":
+            void runCommandRef.current("cycle-layout", "hacker");
+            break;
+          case "n":
+            void runCommandRef.current("new");
+            break;
+          case "W":
+            void runCommandRef.current("new-worktree");
+            break;
+          case "o":
+            void runCommandRef.current("sessions");
+            break;
+          case "f":
+            void runCommandRef.current("files");
+            break;
+          case "s":
+            void runCommandRef.current("grep");
+            break;
+          case "w":
+            void runCommandRef.current("stats");
+            break;
+          case "h":
+            void runCommandRef.current("timeline");
+            break;
+          case "c":
+            void runCommandRef.current("colorscheme");
+            break;
+          case "b":
+            void runCommandRef.current("processes");
+            break;
+          case "a":
+            void runCommandRef.current("approvals");
+            break;
+          case "p":
+            void runCommandRef.current("project");
+            break;
+          case "x":
+            void runCommandRef.current("abort");
+            break;
+          case "g":
+            openPanel("diff", { sessionId: activeRef.current?.id });
+            break;
+          case "T":
+          case "`":
+            void runCommandRef.current("terminal");
+            break;
+          case ",":
+            openPanel("settings");
+            break;
+          case "?":
+            void runCommandRef.current("help");
+            break;
+        }
         return;
       }
 
       if (key === " " && !isButtonLike(event.target)) {
+        event.preventDefault();
         pendingSpace = true;
+        setLeaderOpen(true);
         spaceTimer = setTimeout(() => {
           pendingSpace = false;
-        }, 1200);
+          spaceTimer = undefined;
+          setLeaderOpen(false);
+        }, 1500);
+        return;
+      }
+
+      if (key === "i") {
+        event.preventDefault();
+        window.dispatchEvent(new Event("eikasia:focus-composer"));
+        return;
+      }
+      if (key === "<") {
+        event.preventDefault();
+        cyclePane(-1);
+        return;
+      }
+      if (key === ">") {
+        event.preventDefault();
+        cyclePane(1);
+        return;
+      }
+      if (key === ":") {
+        event.preventDefault();
+        if (current.ui.railOpen && narrow) toggleRail(false);
+        if (current.ui.panel) closePanel();
+        dispatch({ type: "ui/patch", patch: { paletteOpen: true } });
         return;
       }
 
@@ -263,7 +379,7 @@ export function Workbench() {
       window.removeEventListener("keydown", onKeyDown);
       clearSpace();
     };
-  }, [cancelTurn, closePanel, dispatch, focusPane, openPanel, rotatePane, narrow, toggleRail]);
+  }, [cancelTurn, closePanel, dispatch, focusPane, getState, openPanel, rotatePane, narrow, toggleRail]);
 
   return (
     <div
@@ -283,62 +399,43 @@ export function Workbench() {
             >
               <TranscriptIcon name="menu" size={15} />
             </button>
-            <div className="topbar-title">
-              <span className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`} aria-hidden="true" />
-              <span className="topbar-title-text">{focusedSession ? focusedSession.name : "eikasia workbench"}</span>
-            </div>
+            {focusedSession ? (
+              <button
+                type="button"
+                className="topbar-title"
+                title={`${focusedSession.name} — thread details (Ctrl+I)`}
+                onClick={() => openPanel("details", { sessionId: focusedSession.id })}
+              >
+                <span
+                  className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`}
+                  aria-hidden="true"
+                />
+                <span className="topbar-title-text">{focusedSession.name}</span>
+              </button>
+            ) : (
+              <div className="topbar-title" title={`eikasia workbench · connection ${state.connection}`}>
+                <span
+                  className={`conn-dot tone-${state.connection === "open" ? "ok" : state.connection === "reconnecting" ? "warn" : "neutral"}`}
+                  aria-hidden="true"
+                />
+                <span className="topbar-title-text">eikasia workbench</span>
+              </div>
+            )}
             <WorkspaceTitle />
           </div>
-          {state.activeCwd ? (
-            <div className="topbar-workspace">
-              <WorkspaceControls sessions={openSessions} />
-            </div>
-          ) : null}
           <div className="topbar-actions">
-            <button
-              type="button"
-              className="ghost tiny-button optional"
-              title="Context ledger (/context)"
-              onClick={() => openPanel("context", { sessionId: focusedSession?.id })}
-            >
-              Context
-            </button>
-            <button
-              type="button"
-              className="ghost tiny-button optional"
-              title="Workspace diff (/diff)"
-              onClick={() => openPanel("diff", { sessionId: focusedSession?.id })}
-            >
-              Diff
-            </button>
-            <button
-              type="button"
-              className="ghost tiny-button"
-              aria-label="Terminal"
-              title="Terminal panel (Ctrl+`)"
-              onClick={() => void runCommand("terminal")}
-            >
-              <span className="mono" aria-hidden="true">&gt;_</span>
-              <span className="topbar-label">Terminal</span>
-            </button>
+            {state.activeCwd ? <WorkspaceControls /> : null}
             <button
               type="button"
               className="primary tiny-button palette-button"
               aria-label="Commands"
-              title="Command palette (Ctrl+P)"
+              title="Command palette (Ctrl+P or :)"
               onClick={() => dispatch({ type: "ui/patch", patch: { paletteOpen: true } })}
             >
-              <span className="topbar-label">⌘ Commands</span>
+              <span aria-hidden="true">⌘</span>
+              <span className="topbar-label">Commands</span>
             </button>
-            <button
-              type="button"
-              className="icon-button"
-              title="Help (F1)"
-              aria-label="Help"
-              onClick={() => openPanel("help")}
-            >
-              ?
-            </button>
+            <TopbarMenu sessions={openSessions} focusedId={focusedId} />
           </div>
         </header>
 
@@ -361,8 +458,23 @@ export function Workbench() {
         </main>
         {focusedSession ? <Composer session={focusedSession} /> : null}
       </div>
+      {leaderOpen ? (
+        <div className="leader-hint" role="status" aria-live="polite">
+          <span className="leader-hint-key">Space</span>
+          <span className="leader-hint-keys">
+            n new · o sessions · f files · s grep · a approvals · b processes · h timeline · w stats ·
+            c colorscheme · p project · W worktree · v/t/r/d/l layouts · g diff · x abort · T terminal ·
+            , settings · ? help
+          </span>
+        </div>
+      ) : null}
       <PanelHost />
-      <CommandPalette />
+      <ConfirmHost />
+      {state.paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      ) : null}
       <ToastHost />
     </div>
   );

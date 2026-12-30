@@ -54,5 +54,4 @@ describe("CodeBlock highlight cache", () => {
     rerender(<CodeBlock code="uncached-code" lang="text" />);
     expect(container.querySelector(".code-highlight")).toBeNull();
     expect(container.querySelector(".code-plain")).not.toBeNull();
-  });
-});
+  });});

@@ -141,16 +141,34 @@ describe("entry points open the unified picker", () => {
     expect(topbar).not.toHaveTextContent("/repo");
     expect(topbar).not.toHaveTextContent("WORKSPACE");
 
-    // One layout control, no duplicate layout button, all top-bar actions kept.
-    expect(screen.getAllByRole("combobox", { name: "Layout" })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Fibonacci/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Context" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Diff" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Terminal" })).toBeInTheDocument();
+    // The header is intentionally minimal: sidebar toggle, titles, layout
+    // cycle, Commands and the overflow menu. Everything else moved into ⋯.
+    expect(screen.getByRole("button", { name: "Cycle layout (Grid)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Commands" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ pane" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ thread" })).toBeInTheDocument();
+    expect(topbar!.querySelector('summary[aria-label="More actions"]')).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Context" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Diff" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Help" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ pane" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ thread" })).toBeNull();
+
+    const menu = topbar!.querySelector<HTMLDetailsElement>("details.topbar-menu");
+    expect(menu).not.toBeNull();
+    menu!.setAttribute("open", "");
+    for (const name of [
+      "New thread",
+      "New worktree",
+      "Add pane",
+      "Terminal",
+      "Context ledger",
+      "Workspace diff",
+      "Thread details",
+      "Settings",
+      "Keyboard shortcuts",
+    ]) {
+      expect(screen.getByRole("menuitem", { name: new RegExp(name) })).toBeInTheDocument();
+    }
   });
 
   it("Workbench renders no top status row and forwards errors to toasts", () => {

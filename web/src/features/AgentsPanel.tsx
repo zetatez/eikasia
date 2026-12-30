@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Badge, ErrorNote, formatDuration, relativeTime, useActiveSession, useRpcData } from "./common";
 
@@ -13,10 +14,16 @@ interface AgentSpec {
 }
 
 export function AgentsPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, closePanel, openPanel, toast, notifyError, state } = useRuntime();
+  const { dispatch, closePanel, openPanel, toast, notifyError, rpc } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
-  const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
+  const { session, transcript } = useRuntimeSelector(
+    (s) => ({
+      session: s.sessions.find((item) => item.id === sessionId) ?? active.session,
+      transcript: sessionId ? s.transcripts[sessionId] : undefined,
+    }),
+    shallowEqual,
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [messageText, setMessageText] = useState<Record<string, string>>({});
   const [messageError, setMessageError] = useState<string | null>(null);
@@ -31,7 +38,7 @@ export function AgentsPanel({ context }: { context: Record<string, unknown> }) {
       </Panel>
     );
   }
-  const subagents = Object.values(state.transcripts[sessionId]?.subagents ?? {}).sort(
+  const subagents = Object.values(transcript?.subagents ?? {}).sort(
     (a, b) => b.startedAt - a.startedAt,
   );
   const choose = async (agent: string | null) => {
@@ -68,7 +75,7 @@ export function AgentsPanel({ context }: { context: Record<string, unknown> }) {
     }
   };
   const stopAgent = async (agentId: string) => {
-    if (!window.confirm("Stop this sub-agent?")) return;
+    if (!(await confirmAction({ message: "Stop this sub-agent?" }))) return;
     setBusy(`stop:${agentId}`);
     setMessageError(null);
     try {

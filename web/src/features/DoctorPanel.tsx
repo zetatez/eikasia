@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { Badge, ErrorNote, useActiveSession, useRpcData } from "./common";
 
 interface Diagnostic {
@@ -27,7 +27,7 @@ function severityTone(severity: string): "error" | "warn" | "accent" | "neutral"
 }
 
 export function DoctorPanel() {
-  const { rpc, closePanel, notifyError, toast } = useRuntime();
+  const { rpc, closePanel, notifyError, toast } = useRuntimeActions();
   const active = useActiveSession();
   const { data, error, loading, reload } = useRpcData<{ lines: string[]; plugins?: { plugins: Array<{ name: string; state: string; error?: string }> } }>(
     async () => {

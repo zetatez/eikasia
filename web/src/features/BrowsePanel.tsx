@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { fetchWebConfig } from "../api/web";
 import type { BrowseResult } from "../api/web";
 import type { Session } from "../../../clients/ts/src/index.ts";
@@ -8,7 +8,11 @@ import { TranscriptIcon } from "../transcript/icons";
 import { ErrorNote, useActiveSession } from "./common";
 
 export function BrowsePanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, dispatch, closePanel, openSession, createSession, toast, notifyError, refreshSessions } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ activeCwd: s.activeCwd, sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, openSession, createSession, toast, notifyError, refreshSessions } = useRuntimeActions();
   const active = useActiveSession();
   const purpose = typeof context.purpose === "string" ? context.purpose : "new";
   const activeSessionId = typeof context.sessionId === "string" ? context.sessionId : active.sessionId;

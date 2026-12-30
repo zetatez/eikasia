@@ -2,10 +2,14 @@ import { useMemo, useState } from "react";
 import { Panel } from "../components/Panel";
 import { COMMANDS, filteredCommands } from "../commands";
 import { LAYOUT_LABELS } from "../layout/layoutNames";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 
 export function HelpPanel({ context = {} }: { context?: Record<string, unknown> }) {
-  const { closePanel, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ config: s.config }),
+    shallowEqual,
+  );
+  const { closePanel } = useRuntimeActions();
   const initialQuery = typeof context.query === "string" ? context.query : "";
   const [query, setQuery] = useState(initialQuery);
   const commands = useMemo(() => filteredCommands(query), [query]);
@@ -29,8 +33,53 @@ export function HelpPanel({ context = {} }: { context?: Record<string, unknown> 
       <section className="panel-section">
         <h3>Keyboard shortcuts</h3>
         <p className="muted small">
-          On macOS use Cmd where Ctrl is shown. Shortcuts do not fire while typing in the composer; Space-prefixed sequences work when the transcript is focused and the composer is empty.
+          On macOS use Cmd where Ctrl is shown. Shortcuts do not fire while typing in the composer or with a panel open (except F1). Leader chords start with Space and show a transient hint; Esc cancels.
         </p>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr><th>Keys</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              <tr><td className="mono small">Ctrl+P / :</td><td>Command palette</td></tr>
+              <tr><td className="mono small">Ctrl+N</td><td>New thread</td></tr>
+              <tr><td className="mono small">Ctrl+B</td><td>Focus or toggle sidebar</td></tr>
+              <tr><td className="mono small">i</td><td>Focus composer</td></tr>
+              <tr><td className="mono small">&lt; / &gt;</td><td>Previous / next pane</td></tr>
+              <tr><td className="mono small">Alt+1…9</td><td>Focus pane by index</td></tr>
+              <tr><td className="mono small">Alt+← / →</td><td>Rotate pane order</td></tr>
+              <tr><td className="mono small">Ctrl+/</td><td>Model picker</td></tr>
+              <tr><td className="mono small">Ctrl+.</td><td>Abort focused turn</td></tr>
+              <tr><td className="mono small">Ctrl+I</td><td>Thread details</td></tr>
+              <tr><td className="mono small">Ctrl+F</td><td>Search transcript</td></tr>
+              <tr><td className="mono small">Ctrl+`</td><td>Terminal panel</td></tr>
+              <tr><td className="mono small">Ctrl+,</td><td>Settings</td></tr>
+              <tr><td className="mono small">F1 / ?</td><td>Help and shortcuts</td></tr>
+              <tr><td className="mono small">Esc</td><td>Close panel or cancel leader</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h4>Space leader chords</h4>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr><th>Chord</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              <tr><td className="mono small">Space n</td><td>New thread</td></tr>
+              <tr><td className="mono small">Space o</td><td>Threads picker</td></tr>
+              <tr><td className="mono small">Space f / s</td><td>Find files / search contents</td></tr>
+              <tr><td className="mono small">Space a / b / h / w</td><td>Approvals, processes, timeline, stats</td></tr>
+              <tr><td className="mono small">Space c / p</td><td>Colorscheme / project coordinator</td></tr>
+              <tr><td className="mono small">Space W</td><td>New worktree</td></tr>
+              <tr><td className="mono small">Space g</td><td>Workspace diff</td></tr>
+              <tr><td className="mono small">Space v / t / r / d / l</td><td>Layout rows, tabby, fibonacci, hacker, or cycle</td></tr>
+              <tr><td className="mono small">Space x / T / ,</td><td>Abort turn, terminal, settings</td></tr>
+              <tr><td className="mono small">Space ?</td><td>This help</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h4>Commands</h4>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -50,14 +99,11 @@ export function HelpPanel({ context = {} }: { context?: Record<string, unknown> 
         </div>
       </section>
       <section className="panel-section">
-        <h3>Pane focus and workspace keys</h3>
+        <h3>Top bar and workspace</h3>
         <ul className="small">
-          <li><kbd>Alt</kbd>+<kbd>1…9</kbd> or clicking a pane focuses it; the focused pane is saved with the workspace.</li>
-          <li><kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> rotates pane order in the current workspace.</li>
-          <li><kbd>Space</kbd> then <kbd>l</kbd> cycles the enabled TUI layouts.</li>
-          <li><kbd>Space</kbd> then <kbd>n</kbd> starts a new thread in the focused workspace.</li>
-          <li><kbd>Space</kbd> then <kbd>p</kbd> / <kbd>t</kbd> opens the command palette or terminal.</li>
-          <li><kbd>Esc</kbd> closes the active panel or palette; <kbd>?</kbd> opens this help when not typing.</li>
+          <li>Click the thread title for thread details and the workspace name to switch projects.</li>
+          <li>The top bar keeps only the sidebar toggle, titles, a layout cycle button, Commands and the ⋯ menu; secondary actions live in ⋯ or the command palette.</li>
+          <li>The layout button cycles enabled TUI layouts; multi-pane rotation is in ⋯ or <kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd>.</li>
           <li>On phones and narrow windows multi-pane layouts temporarily fall back to a single pane with session tabs; the saved layout is never overwritten.</li>
         </ul>
       </section>

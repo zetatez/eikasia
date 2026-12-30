@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Badge, ErrorNote, formatTime, useActiveSession, useRpcData } from "./common";
 
@@ -31,7 +31,11 @@ interface ModelListResult {
 }
 
 export function ModelsPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, call, closePanel, dispatch, toast, notifyError } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, call, closePanel, dispatch, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;

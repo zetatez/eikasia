@@ -206,6 +206,28 @@ export async function uploadImage(file: File | Blob, name?: string): Promise<Upl
   return (await response.json()) as UploadedImage;
 }
 
+/**
+ * Best-effort draft save that survives page unload. `fetch(..., {keepalive})`
+ * lets the request outlive the document, unlike the regular RPC helper.
+ */
+export function flushDraftKeepalive(sessionId: string, text: string): void {
+  if (typeof fetch !== "function") return;
+  try {
+    void webFetch(`${baseUrl()}/rpc`, {
+      method: "POST",
+      keepalive: true,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        id: 0,
+        method: "draft.set",
+        params: { session_id: sessionId, text },
+      }),
+    }).catch(() => undefined);
+  } catch {
+    // Best effort only: a failed unload save must never block navigation.
+  }
+}
+
 export function blobUrl(sessionId: string, blob: string): string {
   return `${baseUrl()}/api/v1/blob/${encodeURIComponent(sessionId)}/${encodeURIComponent(blob)}`;
 }

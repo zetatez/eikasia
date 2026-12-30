@@ -1,11 +1,15 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useActiveSession } from "./common";
 
 export function RenamePanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, state, closePanel, refreshSessions, toast, notifyError } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ activeCwd: s.activeCwd, sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, refreshSessions, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
@@ -58,7 +62,11 @@ export function RenamePanel({ context }: { context: Record<string, unknown> }) {
 }
 
 export function ForkPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, dispatch, state, closePanel, refreshSessions, openSession, toast, notifyError } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ activeCwd: s.activeCwd, sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, refreshSessions, openSession, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
@@ -120,7 +128,11 @@ export function ForkPanel({ context }: { context: Record<string, unknown> }) {
 }
 
 export function ImportPanel() {
-  const { rpc, dispatch, closePanel, refreshSessions, openSession, toast, notifyError, state } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ activeCwd: s.activeCwd, sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, dispatch, closePanel, refreshSessions, openSession, toast, notifyError } = useRuntimeActions();
   const [text, setText] = useState("");
   const [name, setName] = useState("");
   const [cwd, setCwd] = useState(state.activeCwd || "");

@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useEffect, useMemo, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatBytes, formatDuration, relativeTime, useRpcData } from "./common";
 
 interface ProcessInfo {
@@ -30,7 +31,11 @@ interface ProcessOutput {
 }
 
 export function ProcessesPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, notifyError, toast, closePanel } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ processes: s.processes }),
+    shallowEqual,
+  );
+  const { rpc, notifyError, toast, closePanel } = useRuntimeActions();
   const sessionId = typeof context.sessionId === "string" ? context.sessionId : undefined;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [live, setLive] = useState("");
@@ -79,7 +84,7 @@ export function ProcessesPanel({ context }: { context: Record<string, unknown> }
   }, [rpc, selectedId, state.processes.streams]);
 
   const kill = async (process: ProcessInfo) => {
-    if (!window.confirm(`Stop process ${process.id.slice(0, 8)} (${process.command})?`)) return;
+    if (!(await confirmAction({ message: `Stop process ${process.id.slice(0, 8)} (${process.command})?` }))) return;
     setBusy(process.id);
     try {
       const result = await rpc<{ killed: boolean }>("process.kill", { process_id: process.id });

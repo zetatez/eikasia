@@ -1152,3 +1152,135 @@ async fn always_allow_skips_later_patches_for_the_same_path_body() -> anyhow::Re
     let _ = tokio::fs::remove_dir_all(&dir).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn session_events_before_seq_paging_skips_undone_rows_and_sets_has_more() -> anyhow::Result<()>
+{
+    run_test(
+        "session_events_before_seq_paging_skips_undone_rows_and_sets_has_more",
+        session_events_before_seq_paging_skips_undone_rows_and_sets_has_more_body(),
+    )
+    .await
+}
+
+async fn session_events_before_seq_paging_skips_undone_rows_and_sets_has_more_body(
+) -> anyhow::Result<()> {
+    let dir = temp_dir("events-before-undone");
+    std::fs::create_dir_all(&dir)?;
+    let mut config = Config::default();
+    config.tools.snapshots = false;
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request("session.create", json!({"name": "paging", "cwd": dir}))
+        .await?;
+
+    // Six visible user messages imported in order, seq 1..=6.
+    let events: Vec<Value> = (1..=6)
+        .map(|seq| {
+            json!(eikasia_core::Event::new(
+                "placeholder",
+                seq,
+                EventKind::UserMessage,
+                json!({"text": format!("m{seq}")}),
+            ))
+        })
+        .collect();
+    let document = json!({
+        "version": eikasia_core::SESSION_EXPORT_VERSION,
+        "session": serde_json::to_value(&created.session)?,
+        "events": events,
+    });
+    let imported: SessionResult = client
+        .request(
+            "session.import",
+            json!({"json": serde_json::to_string(&document)?, "name": "imported"}),
+        )
+        .await?;
+    let session_id = imported.session.id.clone();
+
+    // Undo the newest user turn: seq 6 becomes `undone` and invisible to every
+    // reader, so backward paging over the log never returns it.
+    let undone: Value = client
+        .request("session.undo", json!({"session_id": session_id}))
+        .await?;
+    assert_eq!(undone["changed"].as_u64(), Some(1), "only seq 6 was hidden");
+
+    let (page, has_more): (EventsResult, bool) = {
+        let page: EventsResult = client
+            .request(
+                "session.events",
+                json!({"session_id": session_id, "before_seq": 7, "limit": 2}),
+            )
+            .await?;
+        let has_more = page.has_more;
+        (page, has_more)
+    };
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        vec![4, 5],
+        "undone seq 6 must be skipped and the newest visible page returned"
+    );
+    assert!(has_more, "seq 1..3 remain older than the page");
+
+    // Walking from the oldest returned seq yields the rest, ascending, and
+    // clears has_more only once no visible row is older.
+    let page: EventsResult = client
+        .request(
+            "session.events",
+            json!({"session_id": session_id, "before_seq": 4, "limit": 2}),
+        )
+        .await?;
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    assert!(page.has_more, "seq 1 remains older than the page");
+    let page: EventsResult = client
+        .request(
+            "session.events",
+            json!({"session_id": session_id, "before_seq": 2, "limit": 2}),
+        )
+        .await?;
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(!page.has_more);
+
+    // Redo restores seq 6, which reappears as the newest backward page.
+    let redone: Value = client
+        .request("session.redo", json!({"session_id": session_id}))
+        .await?;
+    assert_eq!(redone["changed"].as_u64(), Some(1));
+    let page: EventsResult = client
+        .request(
+            "session.events",
+            json!({"session_id": session_id, "before_seq": 7, "limit": 2}),
+        )
+        .await?;
+    assert_eq!(
+        page.events
+            .iter()
+            .map(|event| event.seq)
+            .collect::<Vec<_>>(),
+        vec![5, 6]
+    );
+
+    daemon.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}

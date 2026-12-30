@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COMMAND_HEADER_MARK, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
+import { Panel } from "./Panel";
 import {
   commandItems,
   filteredItemsScored,
   isHeaderItem,
   type PickerItem,
 } from "../features/pickerModel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 
 interface PaletteRow {
   item: PickerItem;
@@ -57,9 +58,17 @@ function paletteRows(
 }
 
 export function CommandPalette() {
-  const { state, dispatch, closePanel } = useRuntime();
+  const open = useRuntimeSelector((state) => state.ui.paletteOpen);
+  if (!open) return null;
+  // Mount the command catalog/filter tree only while the palette is open, so
+  // the closed palette does not subscribe to session/catalog updates.
+  return <OpenCommandPalette />;
+}
+
+function OpenCommandPalette() {
+  const activePanel = useRuntimeSelector((state) => state.ui.panel);
+  const { dispatch, closePanel } = useRuntimeActions();
   const { runCommand, activeSession, catalog } = useCommandRunner();
-  const open = state.ui.paletteOpen;
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -75,31 +84,25 @@ export function CommandPalette() {
   const selected = selectable[Math.min(index, Math.max(0, selectable.length - 1))] ?? null;
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setIndex(0);
     const timer = setTimeout(() => inputRef.current?.focus(), 0);
     return () => clearTimeout(timer);
-  }, [open]);
+  }, []);
 
   useEffect(() => {
     setIndex(0);
   }, [query]);
 
   useEffect(() => {
-    if (!open) return;
     const active = listRef.current?.querySelector<HTMLElement>(".palette-item.active");
     active?.scrollIntoView({ block: "nearest" });
-  }, [index, open]);
-
-  if (!open) return null;
+  }, [index]);
 
   const close = () => dispatch({ type: "ui/patch", patch: { paletteOpen: false } });
 
   const execute = (commandId: string) => {
     close();
     // If a modal panel is open behind the palette, close it before switching.
-    if (state.ui.panel && state.ui.panel !== commandId) closePanel();
+    if (activePanel && activePanel !== commandId) closePanel();
     void runCommand(commandId);
   };
 
@@ -132,38 +135,35 @@ export function CommandPalette() {
 
   let selectableIndex = -1;
   return (
-    <div
-      className="palette-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
+    <Panel
+      title="Command palette"
+      subtitle={
+        activeSession
+          ? `Runs against ${activeSession.name}`
+          : "No focused thread — commands that need one will say so"
+      }
+      size="wide"
+      onClose={close}
+      footer={
+        <span className="muted small">
+          {selectable.length} commands · <kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> run ·{" "}
+          <kbd>Esc</kbd> close
+        </span>
+      }
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette">
-        <div className="palette-search">
-          <span aria-hidden="true">⌘</span>
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder="Type a command, slash name or hint…"
-            aria-label="Search commands"
-            aria-controls="palette-list"
-            aria-activedescendant={
-              selected ? `palette-${selected.item.value}` : undefined
-            }
-          />
-          <kbd>Esc</kbd>
-        </div>
-        <div className="palette-context muted small">
-          {activeSession ? (
-            <>Runs against <strong>{activeSession.name}</strong></>
-          ) : (
-            <>No focused thread — commands that need one will say so</>
-          )}
-          <span className="palette-count">{selectable.length} commands</span>
-        </div>
+      <div className="palette-panel">
+        <input
+          ref={inputRef}
+          data-autofocus
+          className="search-input full"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="Filter commands…"
+          aria-label="Search commands"
+          aria-controls="palette-list"
+          aria-activedescendant={selected ? `palette-${selected.item.value}` : undefined}
+        />
         <div className="palette-list" id="palette-list" ref={listRef} role="listbox">
           {selectable.length === 0 ? (
             <p className="palette-empty muted">No commands match “{query}”.</p>
@@ -214,13 +214,7 @@ export function CommandPalette() {
             );
           })}
         </div>
-        <footer className="palette-footer muted tiny">
-          <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-          <span><kbd>Enter</kbd> run</span>
-          <span><kbd>Esc</kbd> close</span>
-          <span>Commands needing text also work as slash input in the composer.</span>
-        </footer>
       </div>
-    </div>
+    </Panel>
   );
 }

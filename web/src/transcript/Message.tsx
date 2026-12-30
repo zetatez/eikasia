@@ -141,24 +141,41 @@ export const LiveAssistant = memo(function LiveAssistant({
   running: boolean;
 }) {
   if (!text && !reasoning && !running) return null;
+  // While a turn is still streaming, render plain text (already throttled by
+  // LiveTranscript) instead of re-parsing Markdown + KaTeX on every update.
+  // The finalized assistant_message event renders full Markdown once.
+  const streaming = running;
   return (
-    <article className="msg msg-assistant msg-live" aria-live="polite">
+    <article
+      className="msg msg-assistant msg-live"
+      aria-busy={streaming || undefined}
+      aria-live={streaming ? "off" : "polite"}
+    >
       <header className="msg-head">
         <span className="msg-author">eikasia</span>
         <span className="live-dot" aria-hidden="true" />
         <span className="muted tiny">{running ? "working" : "streaming"}</span>
+        {streaming ? <span className="sr-only" role="status">Generating response…</span> : null}
       </header>
       {reasoning ? (
         <details className="reasoning" open>
           <summary><SummaryContent>Reasoning</SummaryContent></summary>
           <div className="reasoning-body">
-            <Markdown text={reasoning} sessionId={sessionId} />
+            {streaming ? (
+              <div className="msg-plain">{reasoning}</div>
+            ) : (
+              <Markdown text={reasoning} sessionId={sessionId} />
+            )}
           </div>
         </details>
       ) : null}
       {text ? (
         <>
-          <Markdown text={text} sessionId={sessionId} />
+          {streaming ? (
+            <div className="msg-plain live-plain">{text}</div>
+          ) : (
+            <Markdown text={text} sessionId={sessionId} />
+          )}
           <span className="stream-cursor" aria-hidden="true" />
         </>
       ) : running ? (

@@ -1996,6 +1996,42 @@ fn reduce_motion_freezes_the_spinner_and_disables_the_animation_tick() {
 }
 
 #[test]
+fn reduce_motion_suppresses_the_voice_and_retry_animation_ticks_too() {
+    let mut app = app_with_panes(&["s1"]);
+    // Voice waveform: normally requests the fast animation tick.
+    app.voice = Some(0.4);
+    assert!(app.animating(), "dictation animates the waveform");
+    app.reduce_motion = true;
+    assert!(
+        !app.animating(),
+        "reduced motion stops the waveform tick as well"
+    );
+
+    // Retry countdown: normally requests the fast tick to count down smoothly.
+    app.voice = None;
+    app.retries.insert(
+        "s1".to_string(),
+        RetryBanner {
+            kind: "transient".to_string(),
+            attempt: 1,
+            max_attempts: 3,
+            delay: Duration::from_secs(2),
+            resume_at: Instant::now() + Duration::from_secs(2),
+            reason: "timed out".to_string(),
+        },
+    );
+    assert!(
+        !app.animating(),
+        "reduced motion also stops the retry countdown tick"
+    );
+    app.reduce_motion = false;
+    assert!(
+        app.animating(),
+        "without reduced motion a pending retry counts down again"
+    );
+}
+
+#[test]
 fn drawing_twice_without_changes_sanitizes_only_stable_cells() {
     let mut app = app_with_panes(&["s1"]);
     let backend = ratatui::backend::TestBackend::new(80, 20);

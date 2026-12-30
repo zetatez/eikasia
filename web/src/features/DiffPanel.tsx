@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { DiffView } from "../transcript/DiffView";
 import { ErrorNote, useActiveSession, useRpcData } from "./common";
 
 export function DiffPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, closePanel } = useRuntime();
+  const { rpc, closePanel } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const [staged, setStaged] = useState(context.staged === true);

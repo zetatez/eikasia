@@ -1,5 +1,5 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
+import { shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { Transcript } from "../transcript/Transcript";
 import { TranscriptIcon } from "../transcript/icons";
 import { Tooltip } from "./Tooltip";
@@ -19,14 +19,24 @@ export function SessionPane({
   compactHeader?: boolean;
 }) {
   const { removePane, openPanel } = useRuntimeActions();
-  const transcript = useRuntimeSelector((state) => state.transcripts[session.id]);
-  const status = sessionStatus(session, transcript);
-  const pendingCount =
-    (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0);
+  const { tone, label, busy, pendingCount } = useRuntimeSelector(
+    (state) => {
+      const transcript = state.transcripts[session.id];
+      const info = sessionStatus(session, transcript);
+      return {
+        tone: info.tone,
+        label: info.label,
+        busy: info.busy,
+        pendingCount:
+          (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0),
+      };
+    },
+    shallowEqual,
+  );
 
   return (
     <section
-      className={`pane-session ${focused ? "focused" : ""} ${status.busy ? "busy" : ""}`}
+      className={`pane-session ${focused ? "focused" : ""} ${busy ? "busy" : ""}`}
       aria-label={`${session.name} pane`}
       onMouseDown={onFocus}
       onFocus={onFocus}
@@ -36,16 +46,16 @@ export function SessionPane({
     >
       <header className={`pane-head ${compactHeader ? "compact" : ""}`}>
         <div className="pane-title">
-          {status.label === "running" ? (
+          {label === "running" ? (
             <span className="pane-running-spin" role="img" aria-label="Running" title="Running">
               <TranscriptIcon name="spinner" size={13} />
             </span>
           ) : (
-            <span className={`status-dot tone-${status.tone}`} aria-hidden="true" />
+            <span className={`status-dot tone-${tone}`} aria-hidden="true" />
           )}
           <h2 title={`${session.name}\n${session.cwd}`}>{session.name}</h2>
-          {status.tone !== "neutral" && status.label !== "running" ? (
-            <span className={`status-pill tone-${status.tone}`}>{status.label}</span>
+          {tone !== "neutral" && label !== "running" ? (
+            <span className={`status-pill tone-${tone}`}>{label}</span>
           ) : null}
           {pendingCount > 1 ? <span className="badge badge-warn">{pendingCount} waiting</span> : null}
           {session.worktree ? <span className="badge badge-accent" title={session.worktree}>worktree</span> : null}

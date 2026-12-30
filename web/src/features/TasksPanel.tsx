@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useEffect, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { Badge, ErrorNote, relativeTime, useRpcData } from "./common";
 
 interface ProjectRow {
@@ -29,7 +30,7 @@ interface TaskLease {
 }
 
 export function TasksPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, closePanel, openSession, toast, notifyError } = useRuntime();
+  const { rpc, closePanel, openSession, toast, notifyError } = useRuntimeActions();
   const initial = typeof context.projectId === "string" ? context.projectId : null;
   const projects = useRpcData<{ projects: ProjectRow[] }>(() => rpc("project.list", {}), []);
   const [projectId, setProjectId] = useState<string | null>(initial);
@@ -103,7 +104,7 @@ export function TasksPanel({ context }: { context: Record<string, unknown> }) {
   };
 
   const cancel = async (task: TaskRow) => {
-    if (!window.confirm(`Cancel task "${task.title}"?`)) return;
+    if (!(await confirmAction({ message: `Cancel task "${task.title}"?` }))) return;
     setBusy(`cancel:${task.id}`);
     try {
       await rpc("task.cancel", { task_id: task.id });

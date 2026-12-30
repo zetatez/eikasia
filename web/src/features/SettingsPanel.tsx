@@ -1,20 +1,15 @@
+import { confirmAction } from "../components/confirm";
 import { Panel } from "../components/Panel";
 import { INHERIT_THEME, themePalettes } from "../theme";
 import { DEFAULT_LAYOUTS, LAYOUT_LABELS, layoutLabel, resolveLayout } from "../layout/layoutNames";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 
 export function SettingsPanel() {
-  const {
-    state,
-    prefs,
-    setTheme,
-    setColorscheme,
-    setFontSize,
-    setDefaultLayout,
-    closePanel,
-    logout,
-    toast,
-  } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ config: s.config, connection: s.connection, probeVersion: s.probeVersion }),
+    shallowEqual,
+  );
+  const { prefs, setTheme, setColorscheme, setFontSize, setDefaultLayout, closePanel, logout, toast } = useRuntimeActions();
   const config = state.config;
   const enabled =
     config?.layouts.enabled && config.layouts.enabled.length > 0
@@ -32,8 +27,14 @@ export function SettingsPanel() {
           <button
             type="button"
             className="danger"
-            onClick={() => {
-              if (window.confirm("Sign out of this browser session?")) void logout();
+            onClick={async () => {
+              const confirmed = await confirmAction({
+                title: "Sign out",
+                message: "Sign out of this browser session?",
+                confirmLabel: "Sign out",
+                danger: true,
+              });
+              if (confirmed) await logout();
             }}
           >
             Sign out

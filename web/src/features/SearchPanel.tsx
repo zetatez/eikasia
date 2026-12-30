@@ -1,30 +1,40 @@
 import { useMemo, useState } from "react";
 import { Panel, EmptyState } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { eventSearchText } from "../transcript/Transcript";
 import { useActiveSession } from "./common";
 
 export function SearchPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, dispatch, closePanel } = useRuntime();
+  const { dispatch, closePanel } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
-  const transcript = sessionId ? state.transcripts[sessionId] : undefined;
-  const initial = typeof context.query === "string" ? context.query : state.ui.search;
+  const transcript = useRuntimeSelector((state) =>
+    sessionId ? state.transcripts[sessionId] : undefined,
+  );
+  const uiSearch = useRuntimeSelector((state) => state.ui.search);
+  const initial = typeof context.query === "string" ? context.query : uiSearch;
   const [query, setQuery] = useState(initial);
   const needle = query.trim().toLowerCase();
 
-  const matches = useMemo(() => {
-    if (!needle || !transcript) return [];
+  // Build the per-event search corpus once per transcript change, then filter
+  // it in memory on each keystroke instead of re-serialising payloads each time.
+  const searchRows = useMemo(() => {
+    if (!transcript) return [];
     return transcript.events
-      .map((event) => {
-        const text = eventSearchText(event, "");
-        return { event, text };
-      })
-      .filter(({ event, text }) => {
-        if (event.kind === "permission_evaluated" || event.kind === "snapshot") return false;
-        return text.includes(needle) || event.kind.toLowerCase().includes(needle);
-      });
-  }, [needle, transcript]);
+      .filter(
+        (event) =>
+          event.kind !== "permission_evaluated" && event.kind !== "snapshot",
+      )
+      .map((event) => ({ event, text: eventSearchText(event, "") }));
+  }, [transcript]);
+
+  const matches = useMemo(() => {
+    if (!needle) return [];
+    return searchRows.filter(
+      ({ event, text }) =>
+        text.includes(needle) || event.kind.toLowerCase().includes(needle),
+    );
+  }, [needle, searchRows]);
 
   if (!sessionId) {
     return (

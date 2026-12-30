@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, useActiveSession, useRpcData } from "./common";
 
 interface Schedule {
@@ -14,7 +14,11 @@ interface Schedule {
 }
 
 export function SchedulesPanel({ context = {} }: { context?: Record<string, unknown> }) {
-  const { state, rpc, closePanel, toast, notifyError } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, closePanel, toast, notifyError } = useRuntimeActions();
   const focused = useActiveSession();
   const scopedId = typeof context.sessionId === "string" ? context.sessionId : focused.sessionId;
   const scopedSession = state.sessions.find((item) => item.id === scopedId) ?? focused.session;

@@ -1,3 +1,4 @@
+import { confirmAction } from "../components/confirm";
 import {
   useEffect,
   useMemo,
@@ -398,7 +399,7 @@ export function SessionRail() {
   };
 
   const deleteSession = async (session: Session) => {
-    if (!window.confirm(`Delete thread “${session.name}” permanently?`)) return;
+    if (!(await confirmAction({ message: `Delete thread “${session.name}” permanently?` }))) return;
     setBusy(`delete:${session.id}`);
     try {
       await rpc("session.delete", { session_id: session.id });

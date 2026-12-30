@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useRuntime, errorMessage } from "../state/runtime";
+import { errorMessage, useRuntimeSelector } from "../state/runtime";
 
 export function useRpcData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
@@ -32,13 +32,13 @@ export function useRpcData<T>(loader: () => Promise<T>, deps: unknown[] = []) {
 }
 
 export function useActiveSession() {
-  const { state } = useRuntime();
-  const workspace = state.workspaces[state.activeCwd];
-  const sessionId = workspace?.focused ?? null;
-  return {
-    sessionId,
-    session: state.sessions.find((item) => item.id === sessionId) ?? null,
-  };
+  const sessionId = useRuntimeSelector(
+    (state) => state.workspaces[state.activeCwd]?.focused ?? null,
+  );
+  const session = useRuntimeSelector(
+    (state) => state.sessions.find((item) => item.id === sessionId) ?? null,
+  );
+  return { sessionId, session };
 }
 
 export function formatBytes(bytes: number | undefined | null): string {

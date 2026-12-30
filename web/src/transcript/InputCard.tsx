@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { PendingInput } from "../api/web";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import { TranscriptIcon } from "./icons";
 
 interface AnswerState {
@@ -9,7 +9,7 @@ interface AnswerState {
 }
 
 export function InputCard({ input, sessionId }: { input: PendingInput; sessionId: string }) {
-  const { rpc, dispatch, toast, notifyError } = useRuntime();
+  const { rpc, dispatch, toast, notifyError } = useRuntimeActions();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

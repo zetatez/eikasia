@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useEffect, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime, workspaceKeyForSession } from "../state/runtime";
+import { workspaceKeyForSession, useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 import { formatTime, relativeTime, useActiveSession, useRpcData, ErrorNote } from "./common";
 
@@ -25,10 +26,17 @@ interface Goal {
 }
 
 export function DetailsPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, dispatch, closePanel, openPanel, toast, notifyError, reloadTranscript, refreshSessions } = useRuntime();
+  const { rpc, dispatch, closePanel, openPanel, toast, notifyError, reloadTranscript, refreshSessions } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
-  const session = state.sessions.find((item) => item.id === sessionId) ?? active.session;
+  const { session, transcript, projects } = useRuntimeSelector(
+    (s) => ({
+      session: s.sessions.find((item) => item.id === sessionId) ?? active.session,
+      transcript: sessionId ? s.transcripts[sessionId] : undefined,
+      projects: s.projects,
+    }),
+    shallowEqual,
+  );
   const [goalText, setGoalText] = useState("");
   const [goalStatus, setGoalStatus] = useState("active");
   const [goalBusy, setGoalBusy] = useState(false);
@@ -47,7 +55,6 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
     () => rpc("session.goal", { session_id: sessionId }),
     [sessionId],
   );
-  const transcript = sessionId ? state.transcripts[sessionId] : undefined;
   const goal: Goal | null | undefined = transcript?.goal ?? goalData.data?.goal;
 
   useEffect(() => {
@@ -119,7 +126,7 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
 
   const rewindTo = async (seq: number, scope: "both" | "chat" | "files") => {
     const label = scope === "both" ? "conversation and files" : scope === "chat" ? "conversation only" : "files only";
-    if (!window.confirm(`Rewind ${label} to the checkpoint before event #${seq}?`)) return;
+    if (!(await confirmAction({ message: `Rewind ${label} to the checkpoint before event #${seq}?` }))) return;
     setActionBusy(`rewind:${seq}`);
     try {
       const result = await rpc<{
@@ -150,7 +157,7 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
   };
 
   const revertTo = async (seq: number) => {
-    if (!window.confirm(`Revert request at event #${seq} and roll back only its file changes?`)) return;
+    if (!(await confirmAction({ message: `Revert request at event #${seq} and roll back only its file changes?` }))) return;
     setActionBusy(`revert:${seq}`);
     try {
       const result = await rpc<{
@@ -250,7 +257,7 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
         <div><span className="muted small">Project</span><span className="mono small">{session.project_id ?? "—"}</span></div>
         <div className="span-2"><span className="muted small">Working directory</span><span className="mono small wrap-any">{session.cwd}</span></div>
         <div className="span-2"><span className="muted small">Worktree</span><span className="mono small wrap-any">{session.worktree ?? "—"}</span></div>
-        <div><span className="muted small">Workspace key</span><span className="mono small wrap-any">{workspaceKeyForSession(session, state.projects)}</span></div>
+        <div><span className="muted small">Workspace key</span><span className="mono small wrap-any">{workspaceKeyForSession(session, projects)}</span></div>
         <div><span className="muted small">Created</span><span>{formatTime(session.created_at)}</span></div>
         <div><span className="muted small">Updated</span><span>{relativeTime(session.updated_at)}</span></div>
         <div><span className="muted small">Forked from</span><span className="mono small">{session.parent_id ? `${session.parent_id} @ ${session.forked_from_seq}` : "—"}</span></div>

@@ -1,6 +1,7 @@
+import { confirmAction } from "../components/confirm";
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions } from "../state/runtime";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Badge, ErrorNote, useActiveSession, useRpcData } from "./common";
 
@@ -44,7 +45,7 @@ interface ContextLedger {
 }
 
 export function ContextPanel({ context }: { context: Record<string, unknown> }) {
-  const { rpc, closePanel, toast, notifyError, reloadTranscript, ensureTranscript } = useRuntime();
+  const { rpc, closePanel, toast, notifyError, reloadTranscript, ensureTranscript } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
   const [busy, setBusy] = useState<string | null>(null);
@@ -63,7 +64,12 @@ export function ContextPanel({ context }: { context: Record<string, unknown> }) 
   }
 
   const run = async (kind: "compact" | "clear") => {
-    if (kind === "clear" && !window.confirm("Clear the entire context and stored history for this thread?")) return;
+    if (
+      kind === "clear" &&
+      !(await confirmAction({ message: "Clear the entire context and stored history for this thread?" }))
+    ) {
+      return;
+    }
     setBusy(kind);
     try {
       if (kind === "compact") {

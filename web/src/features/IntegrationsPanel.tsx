@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, useActiveSession, useRpcData } from "./common";
 
 interface Integration {
@@ -14,7 +14,11 @@ interface Integration {
 }
 
 export function IntegrationsPanel({ context }: { context: Record<string, unknown> }) {
-  const { state, rpc, closePanel, openSession, toast, notifyError, refreshSessions } = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { rpc, closePanel, openSession, toast, notifyError, refreshSessions } = useRuntimeActions();
   const active = useActiveSession();
   const filterSession = typeof context.sessionId === "string" ? context.sessionId : undefined;
   const [all, setAll] = useState(!filterSession);

@@ -1,7 +1,8 @@
+import { confirmAction } from "../components/confirm";
 import { useEffect, useMemo, useState } from "react";
 import { Panel, EmptyState, LoadingRow } from "../components/Panel";
 import { Markdown } from "../transcript/Markdown";
-import { useRuntime } from "../state/runtime";
+import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, relativeTime, useActiveSession, useRpcData } from "./common";
 
 interface PluginRow {
@@ -132,7 +133,11 @@ function PluginNode({
   surfaceId: string;
   onAction: (action: string, values: unknown) => Promise<UiActionResult | null>;
 }) {
-  const { sendPrompt, state} = useRuntime();
+  const state = useRuntimeSelector(
+    (s) => ({ sessions: s.sessions }),
+    shallowEqual,
+  );
+  const { sendPrompt } = useRuntimeActions();
   const active = useActiveSession();
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [localNode, setLocalNode] = useState<UiNode | null>(node);
@@ -392,7 +397,7 @@ function pluginTabFromContext(context: Record<string, unknown>): PluginTab {
 }
 
 export function PluginsPanel({ context = {} }: { context?: Record<string, unknown> }) {
-  const { rpc, closePanel, toast, notifyError } = useRuntime();
+  const { rpc, closePanel, toast, notifyError } = useRuntimeActions();
   const active = useActiveSession();
   const contextTab = pluginTabFromContext(context);
   const contextName = typeof context.name === "string" ? context.name : "";
@@ -491,7 +496,7 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
   };
 
   const uninstall = async (name: string) => {
-    if (!window.confirm(`Uninstall plugin “${name}”? This removes its installed files.`)) return;
+    if (!(await confirmAction({ message: `Uninstall plugin “${name}”? This removes its installed files.` }))) return;
     await lifecycle("plugin.uninstall", name, "uninstalled");
   };
 
@@ -533,7 +538,7 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
     }
   };
 
-  const { sendPrompt } = useRuntime();
+  const { sendPrompt } = useRuntimeActions();
   async function sendPromptFromRuntime(sessionId: string, text: string) {
     await sendPrompt(sessionId, text);
   }

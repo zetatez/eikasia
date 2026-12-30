@@ -15,7 +15,6 @@ import {
 import { normalizeLayoutName } from "./layout/geometry";
 import { DEFAULT_LAYOUTS, resolveLayout } from "./layout/layoutNames";
 import {
-  shallowEqual,
   useRuntimeActions,
   useRuntimeSelector,
   useRuntimeStateGetter,
@@ -124,94 +123,46 @@ export function useCommandRunner() {
     applyPluginCommandResult,
     setMath,
   } = useRuntimeActions();
-  const {
-    customCommands,
-    pluginCommands,
-    activeCwd,
-    workspaces,
-    sessions,
-    projects,
-    config,
-    uiPanel,
-    uiPaletteOpen,
-    uiRailOpen,
-    uiSearch,
-    pluginPanel,
-  } = useRuntimeSelector(
-    (state) => ({
-      customCommands: state.customCommands,
-      pluginCommands: state.pluginCommands,
-      activeCwd: state.activeCwd,
-      workspaces: state.workspaces,
-      sessions: state.sessions,
-      projects: state.projects,
-      config: state.config,
-      uiPanel: state.ui.panel,
-      uiPaletteOpen: state.ui.paletteOpen,
-      uiRailOpen: state.ui.railOpen,
-      uiSearch: state.ui.search,
-      pluginPanel: state.ui.pluginPanel,
-    }),
-    shallowEqual,
-  );
   const getState = useRuntimeStateGetter();
-  const state = useMemo(
-    () => ({
-      customCommands,
-      pluginCommands,
-      activeCwd,
-      workspaces,
-      sessions,
-      projects,
-      config,
-      ui: {
-        panel: uiPanel,
-        paletteOpen: uiPaletteOpen,
-        railOpen: uiRailOpen,
-        search: uiSearch,
-        pluginPanel,
-      },
-    }),
-    [
-      customCommands,
-      pluginCommands,
-      activeCwd,
-      workspaces,
-      sessions,
-      projects,
-      config,
-      uiPanel,
-      uiPaletteOpen,
-      uiRailOpen,
-      uiSearch,
-      pluginPanel,
-    ],
-  );
-
+  // The runner only re-renders callers for the two things they render from:
+  // the merged command catalog and the focused session. Everything else is
+  // read through `getState()` at invocation time so opening a panel, toggling
+  // the palette or streaming an event does not re-render every caller.
+  const customCommands = useRuntimeSelector((state) => state.customCommands);
+  const pluginCommands = useRuntimeSelector((state) => state.pluginCommands);
   const catalog = useMemo(
-    () =>
-      mergeCommandCatalog(state.customCommands, state.pluginCommands, {
-        includeWeb: true,
-      }),
-    [state.customCommands, state.pluginCommands],
+    () => mergeCommandCatalog(customCommands, pluginCommands, { includeWeb: true }),
+    [customCommands, pluginCommands],
   );
 
-  const activeSession = useMemo(() => {
+  const activeSession = useRuntimeSelector((state) => {
     const workspace = state.workspaces[state.activeCwd];
     const id = workspace?.focused ?? null;
-    return state.sessions.find((session) => session.id === id) ?? null;
-  }, [state.activeCwd, state.sessions, state.workspaces]);
+    return id ? state.sessions.find((session) => session.id === id) ?? null : null;
+  });
+  const activeWorkspaceKey = useRuntimeSelector((state) => {
+    const workspace = state.workspaces[state.activeCwd];
+    const id = workspace?.focused ?? null;
+    const session = id ? state.sessions.find((item) => item.id === id) : null;
+    return session ? workspaceKeyForSession(session, state.projects) : state.activeCwd;
+  });
 
-  const resolveSession = useCallback((): Session | null => activeSession, [activeSession]);
+  const resolveSession = useCallback((): Session | null => {
+    const state = getState();
+    const workspace = state.workspaces[state.activeCwd];
+    const id = workspace?.focused ?? null;
+    return id ? state.sessions.find((session) => session.id === id) ?? null : null;
+  }, [getState]);
 
   const runCommand = useCallback(
     async (commandId: string, argument?: string | null): Promise<void> => {
       const arg = (argument ?? "").trim();
+      const state = getState();
       const session = resolveSession();
       const sessionId = session?.id;
       // Read transcripts on demand so command callers do not re-render on
       // every streamed event in any session.
-      const transcript = sessionId ? getState().transcripts[sessionId] : undefined;
+      const transcript = sessionId ? state.transcripts[sessionId] : undefined;
       const spec = findCommandInCatalog(catalog, commandId);
       const name = spec?.name ?? commandId;
 
@@ -1514,7 +1465,6 @@ export function useCommandRunner() {
       }
     },
     [
-      activeSession,
       applyPluginCommandResult,
       applyPluginUiActionResult,
       cancelTurn,
@@ -1543,7 +1493,6 @@ export function useCommandRunner() {
       setStatus,
       setTheme,
       showPluginPanel,
-      state,
       getState,
       toast,
     ],
@@ -1576,9 +1525,7 @@ export function useCommandRunner() {
   return {
     activeSession,
     activeSessionId: activeSession?.id ?? null,
-    activeWorkspaceKey: activeSession
-      ? workspaceKeyForSession(activeSession, state.projects)
-      : state.activeCwd,
+    activeWorkspaceKey,
     catalog,
     runCommand,
     runSlash,

@@ -1,7 +1,25 @@
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { shallowEqual, useRuntimeSelector } from "../state/runtime";
+import { useRuntimeSelector } from "../state/runtime";
 import { TranscriptIcon } from "../transcript/icons";
 import { sessionStatus } from "./status";
+
+function statusListEqual(
+  a: Array<{ tone: string; busy: boolean; waiting: number }>,
+  b: Array<{ tone: string; busy: boolean; waiting: number }>,
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (
+      a[index].tone !== b[index].tone ||
+      a[index].busy !== b[index].busy ||
+      a[index].waiting !== b[index].waiting
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function TabbyTabs({
   sessions,
@@ -14,19 +32,24 @@ export function TabbyTabs({
   onFocus: (id: string) => void;
   onClose: (id: string) => void;
 }) {
-  const transcripts = useRuntimeSelector(
-    (state) => sessions.map((session) => state.transcripts[session.id]),
-    shallowEqual,
+  const statuses = useRuntimeSelector(
+    (state) =>
+      sessions.map((session) => {
+        const transcript = state.transcripts[session.id];
+        const status = sessionStatus(session, transcript);
+        const waiting =
+          (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0);
+        return { tone: status.tone, busy: status.busy, waiting };
+      }),
+    statusListEqual,
   );
   if (sessions.length === 0) return null;
   return (
     <div className="tabby-tabs" role="tablist" aria-label="Open threads">
       {sessions.map((session, index) => {
-        const transcript = transcripts[index];
-        const status = sessionStatus(session, transcript);
+        const status = statuses[index] ?? { tone: "neutral", busy: false, waiting: 0 };
         const focused = session.id === focusedId;
-        const waiting =
-          (transcript?.pendingApprovals.length ?? 0) + (transcript?.pendingInputs.length ?? 0);
+        const waiting = status.waiting;
         return (
           <div
             key={session.id}
