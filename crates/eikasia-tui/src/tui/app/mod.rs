@@ -667,6 +667,8 @@ struct SessionView {
     history_cache: Option<transcript::HistoryCache>,
     /// Cached live tail (streaming text, reasoning and queued prompts).
     tail: transcript::Transcript,
+    /// Closed-block prefix cache for the streaming assistant prose.
+    tail_cache: transcript::TailCache,
     tail_key: Option<TailKey>,
     /// Total rendered lines (history + tail), used for scroll bounds without
     /// materialising the text of every line.
@@ -750,6 +752,7 @@ impl SessionView {
             remote_rev: 0,
             history_cache: None,
             tail: transcript::Transcript::new(),
+            tail_cache: transcript::TailCache::default(),
             tail_key: None,
             line_count: 0,
             viewport_rows: 0,
@@ -815,6 +818,7 @@ impl SessionView {
         self.tail_math_rev = self.tail_math_rev.wrapping_add(1);
         self.history_cache = None;
         self.tail = transcript::Transcript::new();
+        self.tail_cache.invalidate();
         self.tail_key = None;
         self.line_count = 0;
         self.text_lines_valid = false;
@@ -957,8 +961,24 @@ impl SessionView {
                 return;
             }
         }
-        let live = self.live();
-        let mut tail = transcript::render_tail(
+        let compaction = self.compaction.as_deref();
+        let live = match self.stream.as_ref() {
+            Some(stream) => Some(transcript::Live {
+                reasoning: &stream.reasoning,
+                text: &stream.text,
+                compaction,
+            }),
+            None if self.session.status == SessionStatus::Running || compaction.is_some() => {
+                Some(transcript::Live {
+                    reasoning: "",
+                    text: "",
+                    compaction,
+                })
+            }
+            None => None,
+        };
+        transcript::render_tail_into(
+            &mut self.tail,
             live,
             queued,
             &self.folds,
@@ -966,7 +986,9 @@ impl SessionView {
             theme,
             tick,
             Some(self.session.cwd.as_path()),
+            &mut self.tail_cache,
         );
+        let tail = &mut self.tail;
         let hook_rows: Vec<transcript::LiveHook<'_>> = visible_hooks
             .iter()
             .map(|hook| transcript::LiveHook {
@@ -974,15 +996,14 @@ impl SessionView {
                 point: &hook.point,
             })
             .collect();
-        transcript::append_live_hooks(&mut tail, &hook_rows, width, theme);
+        transcript::append_live_hooks(tail, &hook_rows, width, theme);
         if self.session.is_agent() && self.session.parent_id.is_some() {
             tail.lines.push(parent_link_line(theme));
             tail.slots.push(None);
         }
         if let Some(text) = pending_bubble {
-            append_pending_bubble(&mut tail, text, width, theme);
+            append_pending_bubble(tail, text, width, theme);
         }
-        self.tail = tail;
         self.tail_key = Some(TailKey {
             width,
             rows,

@@ -213,6 +213,7 @@ impl Subagent {
 }
 
 /// One rendered line plus the block that owns it (for click-to-fold).
+#[derive(Clone)]
 pub struct Transcript {
     pub lines: Vec<Line<'static>>,
     pub slots: Vec<Option<Fold>>,
@@ -472,6 +473,223 @@ pub fn render_tail(
     };
     append_tail(&mut out, live, queued, folds, width, theme, tick, base);
     out
+}
+
+/// Length of the longest prefix of `text` that ends on a blank line boundary
+/// where no fenced code block is open and the surrounding blocks are plain
+/// top-level paragraphs. Later text cannot change how such a prefix renders,
+/// so it is safe to cache.
+fn stable_prefix_len(text: &str) -> usize {
+    let mut fence: Option<(char, usize)> = None;
+    let mut last_nonblank: Option<&str> = None;
+    let mut best = 0usize;
+    let mut offset = 0usize;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches('\n').trim_end_matches('\r');
+        let blank = line.trim().is_empty();
+        let trimmed = line.trim_start_matches(' ');
+        match fence {
+            Some((marker, len)) => {
+                let run = trimmed.chars().take_while(|c| *c == marker).count();
+                if run >= len && trimmed[run..].trim().is_empty() {
+                    fence = None;
+                }
+            }
+            None if !blank => {
+                if let Some(marker) = trimmed.chars().next().filter(|c| *c == '`' || *c == '~') {
+                    let run = trimmed.chars().take_while(|c| *c == marker).count();
+                    if run >= 3 && !trimmed[run..].contains(marker) {
+                        fence = Some((marker, run));
+                    }
+                }
+            }
+            None => {}
+        }
+        offset += raw.len();
+        if blank {
+            if fence.is_none() {
+                if let Some(prev) = last_nonblank {
+                    let plain = !prev.starts_with(' ')
+                        && !prev.starts_with('\t')
+                        && !prev.starts_with('>')
+                        && !is_list_line(prev);
+                    if plain {
+                        best = offset;
+                    }
+                }
+            }
+            continue;
+        }
+        last_nonblank = Some(line);
+    }
+    best
+}
+
+fn is_list_line(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+        return true;
+    }
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    digits > 0
+        && t.as_bytes()
+            .get(digits)
+            .is_some_and(|b| *b == b'.' || *b == b')')
+        && t.as_bytes().get(digits + 1) == Some(&b' ')
+}
+
+/// Cached closed-block prefix of the streaming assistant text. A delta that
+/// only grows the trailing paragraph truncates the previous tail to the
+/// cached prefix and re-renders just that paragraph instead of re-parsing the
+/// whole message.
+#[derive(Default)]
+pub struct TailCache {
+    width: usize,
+    theme: Option<Theme>,
+    base: Option<PathBuf>,
+    prefix_text: String,
+    /// Lengths of the cached prefix inside the rendered tail transcript.
+    prefix_lines: usize,
+    prefix_math: usize,
+    prefix_copy: usize,
+    prefix_links: usize,
+    prefix_copies: usize,
+    /// Whole-message renders (cache miss or structural change).
+    pub full_renders: u64,
+    /// Renders that reused the prefix and only parsed the suffix.
+    pub suffix_renders: u64,
+    /// Prefix lines carried over without re-rendering.
+    pub reused_lines: usize,
+}
+
+impl TailCache {
+    pub fn invalidate(&mut self) {
+        self.prefix_text.clear();
+        self.prefix_lines = 0;
+        self.prefix_math = 0;
+        self.prefix_copy = 0;
+        self.prefix_links = 0;
+        self.prefix_copies = 0;
+    }
+
+    fn record_prefix(&mut self, text: &str, rendered: &Transcript) {
+        self.prefix_text = text.to_string();
+        self.prefix_lines = rendered.lines.len();
+        self.prefix_math = rendered.math.len();
+        self.prefix_copy = rendered.copy.len();
+        self.prefix_links = rendered.links.len();
+        self.prefix_copies = rendered.copies.len();
+    }
+}
+
+/// Render `live`/`queued` into `out`, reusing the cached closed-block prefix
+/// when only the trailing paragraph of the streaming assistant text grew.
+/// The result equals [`render_tail`] on the same inputs.
+#[allow(clippy::too_many_arguments)]
+pub fn render_tail_into(
+    out: &mut Transcript,
+    live: Option<Live<'_>>,
+    queued: &[QueuedPrompt],
+    folds: &HashMap<FoldId, bool>,
+    width: usize,
+    theme: Theme,
+    tick: u64,
+    base: Option<&Path>,
+    cache: &mut TailCache,
+) {
+    let tail_width = width.saturating_sub(2).max(1);
+    let streamed: Option<&str> = live.as_ref().and_then(|live| {
+        (live.compaction.is_none() && live.reasoning.is_empty() && !live.text.is_empty())
+            .then_some(live.text)
+    });
+    let Some(text) = streamed else {
+        cache.invalidate();
+        *out = render_tail(live, queued, folds, width, theme, tick, base);
+        return;
+    };
+    let trimmed = text.trim_end_matches('\n');
+    let base_key = base.map(Path::to_path_buf);
+    let hit = cache.width == tail_width
+        && cache.theme == Some(theme)
+        && cache.base == base_key
+        && !cache.prefix_text.is_empty()
+        && trimmed.starts_with(&cache.prefix_text)
+        && !suffix_needs_full_render(&trimmed[cache.prefix_text.len()..])
+        && out.lines.len() >= cache.prefix_lines
+        && out.slots.len() >= cache.prefix_lines;
+    if hit {
+        // Keep the prefix lines/styles that are already in `out`; drop only
+        // the stale suffix from the previous frame.
+        out.lines.truncate(cache.prefix_lines);
+        out.slots.truncate(cache.prefix_lines);
+        out.math.truncate(cache.prefix_math);
+        out.copy.truncate(cache.prefix_copy);
+        out.links.truncate(cache.prefix_links);
+        out.copies.truncate(cache.prefix_copies);
+        out.queued_lines.clear();
+        out.user_lines.clear();
+        let suffix = &trimmed[cache.prefix_text.len()..];
+        append_prose(out, suffix, tail_width, theme, base);
+        cache.suffix_renders += 1;
+        cache.reused_lines += cache.prefix_lines;
+        // Grow the cached prefix to a newly closed block boundary only when
+        // the spliced tail agrees with rendering that boundary standalone.
+        let split = stable_prefix_len(trimmed);
+        if split > cache.prefix_text.len() && split <= trimmed.len() {
+            let mut grown = Transcript::new();
+            append_prose(&mut grown, &trimmed[..split], tail_width, theme, base);
+            if grown.lines.len() <= out.lines.len()
+                && out.lines[..grown.lines.len()] == grown.lines[..]
+                && grown.slots.iter().all(Option::is_none)
+                && out.slots[..grown.lines.len()].iter().all(Option::is_none)
+            {
+                cache.record_prefix(&trimmed[..split], &grown);
+            }
+        }
+        append_queued(out, queued, tail_width, theme);
+        return;
+    }
+    let full = render_tail(live, queued, folds, width, theme, tick, base);
+    cache.width = tail_width;
+    cache.theme = Some(theme);
+    cache.base = base_key;
+    cache.full_renders += 1;
+    cache.invalidate();
+    *out = full;
+    let split = stable_prefix_len(trimmed);
+    if split > 0 && split < trimmed.len() {
+        let mut prefix = Transcript::new();
+        append_prose(&mut prefix, &trimmed[..split], tail_width, theme, base);
+        if out.lines.starts_with(&prefix.lines[..]) {
+            cache.record_prefix(&trimmed[..split], &prefix);
+        }
+    }
+}
+
+/// Link reference and footnote definitions can change how text before them
+/// resolves, so a suffix containing them must never be rendered in isolation.
+fn suffix_needs_full_render(suffix: &str) -> bool {
+    suffix.lines().any(|line| {
+        let t = line.trim_start();
+        t.starts_with('[') && t.contains("]:")
+    })
+}
+
+fn append_prose(out: &mut Transcript, text: &str, width: usize, theme: Theme, base: Option<&Path>) {
+    if text.trim().is_empty() {
+        return;
+    }
+    assistant_turn(out, text, &[], false, width, theme, true, base);
+}
+
+fn append_queued(out: &mut Transcript, queued: &[QueuedPrompt], width: usize, theme: Theme) {
+    if queued.is_empty() {
+        return;
+    }
+    out.blank();
+    for (index, prompt) in queued.iter().enumerate() {
+        queued_prompt(out, index, prompt, width, theme);
+    }
 }
 
 #[cfg(test)]
@@ -6836,5 +7054,141 @@ mod tests {
         assert_eq!(format_duration(120_000), "2m");
         assert_eq!(format_tokens(999), "999");
         assert_eq!(format_tokens(2_000_000), "2m");
+    }
+
+    fn live_tail_into(out: &mut Transcript, text: &str, cache: &mut TailCache, width: usize) {
+        let live = Live {
+            reasoning: "",
+            text,
+            compaction: None,
+        };
+        let folds = HashMap::new();
+        render_tail_into(
+            out,
+            Some(live),
+            &[],
+            &folds,
+            width,
+            Theme::default(),
+            0,
+            None,
+            cache,
+        );
+    }
+
+    fn live_tail_text(text: &str, cache: &mut TailCache, width: usize) -> Transcript {
+        let mut out = Transcript::new();
+        live_tail_into(&mut out, text, cache, width);
+        out
+    }
+
+    fn full_tail_text(text: &str, width: usize) -> Transcript {
+        let live = Live {
+            reasoning: "",
+            text,
+            compaction: None,
+        };
+        render_tail(
+            Some(live),
+            &[],
+            &HashMap::new(),
+            width,
+            Theme::default(),
+            0,
+            None,
+        )
+    }
+
+    /// Streaming a plain answer token by token: the cached prefix produces
+    /// exactly what a full render does, while reusing the prefix lines.
+    #[test]
+    fn cached_tail_matches_full_render_while_streaming_a_plain_answer() {
+        let width = 62;
+        let chunks = [
+            "first paragraph grows",
+            " with more words",
+            " and more still",
+            "\n\nsecond paragraph",
+            " keeps streaming",
+            " and streaming",
+            " done",
+        ];
+        let mut cache = TailCache::default();
+        let mut out = Transcript::new();
+        let mut text = String::new();
+        for chunk in chunks {
+            text.push_str(chunk);
+            live_tail_into(&mut out, &text, &mut cache, width);
+            let full = full_tail_text(&text, width);
+            assert_eq!(all_text(&out), all_text(&full), "chunk {chunk:?}");
+            assert_eq!(out.lines.len(), full.lines.len());
+            assert_eq!(out.slots.len(), full.slots.len());
+        }
+        assert!(
+            cache.suffix_renders >= 3,
+            "expected prefix reuse across deltas, got suffix={} full={}",
+            cache.suffix_renders,
+            cache.full_renders
+        );
+        assert!(cache.reused_lines > 0, "prefix lines were carried over");
+    }
+
+    /// A fenced code block that starts in the growing paragraph must fall back
+    /// to a full render (the fence changes how earlier text is rendered) and
+    /// still match the full render byte for byte.
+    #[test]
+    fn cached_tail_reflows_when_a_code_fence_or_table_opens() {
+        let width = 60;
+        let mut cache = TailCache::default();
+        let stages = [
+            "intro paragraph",
+            "\n\n```rust\nlet x = 1;",
+            "\nlet y = 2;\n```",
+            "\n\n| a | b |\n| - | - |\n| 1 | 2 |",
+            "\n| 3 | 4 |",
+        ];
+        let mut text = String::new();
+        for stage in stages {
+            text.push_str(stage);
+            let cached = live_tail_text(&text, &mut cache, width);
+            let full = full_tail_text(&text, width);
+            assert_eq!(all_text(&cached), all_text(&full), "stage {stage:?}");
+        }
+        let text_in = all_text(&full_tail_text(&text, width));
+        assert!(text_in.contains("let x = 1"), "{text_in}");
+        assert!(text_in.contains("1"), "{text_in}");
+    }
+
+    /// Reasoning/compaction text is not part of the prose cache; it must take
+    /// the full render path and stay identical to `render_tail`.
+    #[test]
+    fn cached_tail_falls_back_for_reasoning_and_compaction() {
+        let width = 60;
+        let mut cache = TailCache::default();
+        let live = || Live {
+            reasoning: "thinking hard",
+            text: "answer so far",
+            compaction: None,
+        };
+        let mut out = Transcript::new();
+        let folds = HashMap::new();
+        render_tail_into(
+            &mut out,
+            Some(live()),
+            &[],
+            &folds,
+            width,
+            Theme::default(),
+            0,
+            None,
+            &mut cache,
+        );
+        let full = render_tail(Some(live()), &[], &folds, width, Theme::default(), 0, None);
+        assert_eq!(all_text(&out), all_text(&full));
+        assert_eq!(cache.suffix_renders, 0);
+        assert!(
+            cache.prefix_text.is_empty(),
+            "non-prose tails must not cache a prose prefix"
+        );
     }
 }
