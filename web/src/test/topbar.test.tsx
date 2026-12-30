@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { WebConfig } from "../api/web";
 import type { Session } from "../../../clients/ts/src/index.ts";
+import { DEFAULT_KEYMAP, type Keymap } from "../keymap";
 import { Workbench } from "../Workbench";
 import { initialAppState } from "../state/store";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
@@ -146,6 +148,42 @@ describe("TUI-like keyboard shortcuts", () => {
     const runtime = makeRuntime({ state: stateWithSession(), dispatch });
     renderWorkbench(runtime);
     fireEvent.keyDown(window, { key: ":" });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "ui/patch",
+      patch: { paletteOpen: true },
+    });
+  });
+
+  it("follows keymap overrides delivered by /web/config", () => {
+    const dispatch = vi.fn();
+    const keymap: Keymap = {
+      ...DEFAULT_KEYMAP,
+      bindings: [
+        ...DEFAULT_KEYMAP.bindings.filter((binding) => binding.action !== "palette"),
+        {
+          action: "palette",
+          key: { code: { f: 2 }, modifiers: [] },
+          scope: "global",
+          leader: false,
+        },
+      ],
+    };
+    const config: WebConfig = {
+      version: "test",
+      keymap,
+      layouts: { enabled: ["grid"], default: "grid" },
+      images: { max_prompt_images: 4, max_image_bytes: 1024 },
+      features: {},
+    };
+    const runtime = makeRuntime({ state: stateWithSession({ config }), dispatch });
+    renderWorkbench(runtime);
+
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(dispatch).not.toHaveBeenCalledWith({
+      type: "ui/patch",
+      patch: { paletteOpen: true },
+    });
+    fireEvent.keyDown(window, { key: "F2" });
     expect(dispatch).toHaveBeenCalledWith({
       type: "ui/patch",
       patch: { paletteOpen: true },

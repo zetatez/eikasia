@@ -1,0 +1,585 @@
+{
+  "leader": {
+    "code": {
+      "char": " "
+    },
+    "modifiers": []
+  },
+  "bindings": [
+    {
+      "action": "quit",
+      "key": {
+        "code": {
+          "char": "c"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "quit",
+      "key": {
+        "code": {
+          "char": "d"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "quit",
+      "key": {
+        "code": {
+          "char": "Z"
+        },
+        "modifiers": [
+          "shift"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "help",
+      "key": {
+        "code": {
+          "f": 1
+        },
+        "modifiers": []
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "models",
+      "key": {
+        "code": {
+          "char": "/"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "models",
+      "key": {
+        "code": {
+          "char": "_"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "models",
+      "key": {
+        "code": {
+          "char": "7"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "cycle_reasoning",
+      "key": {
+        "code": {
+          "char": "t"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "voice_toggle",
+      "key": {
+        "code": {
+          "char": "m"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_1",
+      "key": {
+        "code": {
+          "char": "1"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_2",
+      "key": {
+        "code": {
+          "char": "2"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_3",
+      "key": {
+        "code": {
+          "char": "3"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_4",
+      "key": {
+        "code": {
+          "char": "4"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_5",
+      "key": {
+        "code": {
+          "char": "5"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_6",
+      "key": {
+        "code": {
+          "char": "6"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_8",
+      "key": {
+        "code": {
+          "char": "8"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "tab_9",
+      "key": {
+        "code": {
+          "char": "9"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "git_changes",
+      "key": {
+        "code": {
+          "char": "g"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "palette",
+      "key": {
+        "code": {
+          "char": "p"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "global",
+      "leader": false
+    },
+    {
+      "action": "page_up",
+      "key": {
+        "code": "page_up",
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "page_up",
+      "key": {
+        "code": {
+          "char": "b"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "page_up",
+      "key": {
+        "code": {
+          "char": "u"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "page_down",
+      "key": {
+        "code": "page_down",
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "page_down",
+      "key": {
+        "code": {
+          "char": "f"
+        },
+        "modifiers": [
+          "control"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "pane_prev",
+      "key": {
+        "code": {
+          "char": "<"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "pane_next",
+      "key": {
+        "code": {
+          "char": ">"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "workers_prev",
+      "key": {
+        "code": {
+          "char": "["
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "workers_next",
+      "key": {
+        "code": {
+          "char": "]"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "cycle_mode",
+      "key": {
+        "code": "tab",
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "cycle_mode_back",
+      "key": {
+        "code": "back_tab",
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "cycle_mode_back",
+      "key": {
+        "code": "tab",
+        "modifiers": [
+          "shift"
+        ]
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "close_pane",
+      "key": {
+        "code": {
+          "char": "q"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": false
+    },
+    {
+      "action": "new_session",
+      "key": {
+        "code": {
+          "char": "n"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "new_worktree",
+      "key": {
+        "code": {
+          "char": "W"
+        },
+        "modifiers": [
+          "shift"
+        ]
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "sessions",
+      "key": {
+        "code": {
+          "char": "o"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "files",
+      "key": {
+        "code": {
+          "char": "f"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "grep",
+      "key": {
+        "code": {
+          "char": "s"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "stats",
+      "key": {
+        "code": {
+          "char": "w"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "timeline",
+      "key": {
+        "code": {
+          "char": "h"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "processes",
+      "key": {
+        "code": {
+          "char": "b"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "inbox",
+      "key": {
+        "code": {
+          "char": "a"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "abort",
+      "key": {
+        "code": {
+          "char": "x"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "colorscheme",
+      "key": {
+        "code": {
+          "char": "c"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "layout_rows",
+      "key": {
+        "code": {
+          "char": "v"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "layout_tabby",
+      "key": {
+        "code": {
+          "char": "t"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "layout_fibonacci",
+      "key": {
+        "code": {
+          "char": "r"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "layout_hacker",
+      "key": {
+        "code": {
+          "char": "d"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "layout_cycle",
+      "key": {
+        "code": {
+          "char": "l"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    },
+    {
+      "action": "coordinators",
+      "key": {
+        "code": {
+          "char": "p"
+        },
+        "modifiers": []
+      },
+      "scope": "normal",
+      "leader": true
+    }
+  ]
+}

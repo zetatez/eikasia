@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COMMAND_HEADER_MARK, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
+import { commandKeyHint, resolveKeymap } from "../keymap";
 import { Panel } from "./Panel";
 import {
   commandItems,
@@ -67,6 +68,8 @@ export function CommandPalette() {
 
 function OpenCommandPalette() {
   const activePanel = useRuntimeSelector((state) => state.ui.panel);
+  const config = useRuntimeSelector((state) => state.config);
+  const keymap = useMemo(() => resolveKeymap(config), [config]);
   const { dispatch, closePanel } = useRuntimeActions();
   const { runCommand, activeSession, catalog } = useCommandRunner();
   const [query, setQuery] = useState("");
@@ -186,6 +189,9 @@ function OpenCommandPalette() {
             selectableIndex += 1;
             const active = row === selected;
             const command = row.command;
+            const keyHint = command
+              ? commandKeyHint(keymap, command.name) || command.keys
+              : "";
             return (
               <button
                 key={row.item.value}
@@ -208,7 +214,7 @@ function OpenCommandPalette() {
                 <span className="palette-item-meta">
                   {command?.web ? <span className="badge badge-neutral">web</span> : null}
                   <code className="mono small">/{command?.slash ?? row.item.value}</code>
-                  {command?.keys ? <kbd>{command.keys}</kbd> : null}
+                  {keyHint ? <kbd>{keyHint}</kbd> : null}
                 </span>
               </button>
             );

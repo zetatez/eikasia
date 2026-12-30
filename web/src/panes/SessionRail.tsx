@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner } from "../commandRunner";
+import { actionHint, resolveKeymap } from "../keymap";
 import {
   RAIL_DEFAULT_WIDTH,
   RAIL_MIN_WIDTH,
@@ -141,6 +142,7 @@ export function SessionRail() {
   const {
     activeCwd,
     connection,
+    config,
     includeArchived,
     projects,
     sessions: allSessions,
@@ -150,6 +152,7 @@ export function SessionRail() {
     (state) => ({
       activeCwd: state.activeCwd,
       connection: state.connection,
+      config: state.config,
       includeArchived: state.includeArchived,
       projects: state.projects,
       sessions: state.sessions,
@@ -176,6 +179,8 @@ export function SessionRail() {
     return statuses;
   }, sameStatusMap);
   const { runCommand } = useCommandRunner();
+  const keymap = useMemo(() => resolveKeymap(config), [config]);
+  const newThreadShortcut = actionHint(keymap, "new_session");
   const [query, setQuery] = useState("");
   // Workspaces start collapsed; expanding one is a per-view choice, not persisted.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -449,7 +454,7 @@ export function SessionRail() {
               type="button"
               className="icon-button tiny"
               aria-label="Hide sidebar"
-              title="Hide sidebar (Ctrl+B)"
+              title="Hide sidebar"
               onClick={closeRail}
             >
               <Icon name="sidebar" size={14} />
@@ -482,7 +487,9 @@ export function SessionRail() {
             type="button"
             className="icon-button rail-tool-button"
             aria-label="New thread"
-            title="New thread (Ctrl+N)"
+            title={
+              newThreadShortcut ? `New thread (${newThreadShortcut})` : "New thread"
+            }
             onClick={() => void runCommand("new")}
           >
             <Icon name="plus" />
@@ -657,7 +664,7 @@ export function SessionRail() {
               className="icon-button"
               aria-label="Settings"
               onClick={() => openPanel("settings")}
-              title="Settings (Ctrl+,)"
+              title="Settings"
             >
               <Icon name="gear" size={16} />
             </button>

@@ -252,6 +252,7 @@ impl Daemon {
                 "presets": presets,
                 "custom": custom,
             },
+            "keymap": eikasia_core::keymap::Keymap::from_config(&config.keys),
             "layouts": {
                 "enabled": enabled,
                 "default": enabled[0],

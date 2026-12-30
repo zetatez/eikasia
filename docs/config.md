@@ -636,6 +636,11 @@ action. The panel is one of `files`, `worktrees`, `submodules`, `branches`, `rem
 branches), `tags`, `commits`, `reflog` or `stash`; the action names are the ones listed in
 `config.tmpl.toml`.
 
+The daemon resolves `[keys]` once and sends the resulting keymap to the web client through
+`GET /web/config`, so the TUI and web client share the same defaults and overrides. The web client
+also keeps a few bare keys of its own (`:` command palette, `i` focus composer, `?` help) that do
+not use the TUI binding table.
+
 `voice` is unbound by default: dictation is `Ctrl-m` only. Set `voice` to add a hold-to-dictate key,
 which is press-to-start and release-to-stop and needs a terminal that reports key releases; a leader
 chord such as `voice = "leader m"` only reaches the microphone from normal mode, while a global key

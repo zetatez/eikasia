@@ -17,6 +17,19 @@ import {
 } from "./state/runtime";
 import { clampRailWidth } from "./state/prefs";
 import { TranscriptIcon } from "./transcript/icons";
+import {
+  actionHint,
+  actionLabel,
+  chordFromEvent,
+  formatChord,
+  globalAction,
+  isCharChord,
+  isLeaderChord,
+  isPlainChord,
+  leaderAction,
+  normalAction,
+  resolveKeymap,
+} from "./keymap";
 
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((module) => ({ default: module.CommandPalette })),
@@ -42,7 +55,7 @@ export function Workbench() {
     setRailOpen,
     cancelTurn,
     focusPane,
-    rotatePane,
+    removePane,
     openPanel,
     closePanel,
   } = useRuntimeActions();
@@ -62,6 +75,23 @@ export function Workbench() {
   const getState = useRuntimeStateGetter();
   const { runCommand, activeSession } = useCommandRunner();
   const [leaderOpen, setLeaderOpen] = useState(false);
+
+  const keymap = useMemo(() => resolveKeymap(state.config), [state.config]);
+  const leaderHintEntries = useMemo(() => {
+    const entries = new Map<string, string[]>();
+    for (const binding of keymap.bindings) {
+      if (!binding.leader) continue;
+      const label = formatChord(binding.key);
+      const keys = entries.get(binding.action) ?? [];
+      if (!keys.includes(label)) keys.push(label);
+      entries.set(binding.action, keys);
+    }
+    return [...entries.entries()].map(([action, keys]) => ({
+      action,
+      label: keys.join("/"),
+    }));
+  }, [keymap]);
+  const paletteHint = actionHint(keymap, "palette");
 
   const runCommandRef = useRef(runCommand);
   runCommandRef.current = runCommand;
@@ -119,9 +149,18 @@ export function Workbench() {
       clearSpace();
       setLeaderOpen(false);
     };
-    const cyclePane = (direction: 1 | -1) => {
+    const currentFocused = () => {
       const current = getState();
       const workspace = current.workspaces[current.activeCwd];
+      const id = workspace?.focused ?? null;
+      return {
+        current,
+        workspace,
+        session: id ? current.sessions.find((item) => item.id === id) ?? null : null,
+      };
+    };
+    const cyclePane = (direction: 1 | -1) => {
+      const { workspace } = currentFocused();
       if (!workspace || workspace.sessions.length < 2) return;
       const index = workspace.focused ? workspace.sessions.indexOf(workspace.focused) : 0;
       if (index < 0) return;
@@ -129,12 +168,177 @@ export function Workbench() {
         workspace.sessions[(index + direction + workspace.sessions.length) % workspace.sessions.length];
       if (target && target !== workspace.focused) focusPane(target);
     };
+    const scrollFocused = (lines: number) => {
+      const element =
+        document.querySelector<HTMLElement>(".pane-session.focused .transcript") ??
+        document.querySelector<HTMLElement>('.pane-session[data-focused="true"] .transcript');
+      if (!element) return;
+      element.scrollTop += lines * 32;
+    };
+    const runKeyAction = (action: string) => {
+      const { current, workspace, session } = currentFocused();
+      const sessionId = session?.id;
+      const tab = /^tab_(\d+)$/.exec(action);
+      if (tab) {
+        const target = workspace?.sessions[Number(tab[1]) - 1];
+        if (target) focusPane(target);
+        return;
+      }
+      switch (action) {
+        case "quit":
+          void runCommandRef.current("quit");
+          break;
+        case "help":
+          void runCommandRef.current("help");
+          break;
+        case "new_session":
+          void runCommandRef.current("new");
+          break;
+        case "new_worktree":
+          void runCommandRef.current("new-worktree");
+          break;
+        case "sessions":
+          void runCommandRef.current("sessions");
+          break;
+        case "palette":
+          if (current.ui.panel) closePanel();
+          dispatch({
+            type: "ui/patch",
+            patch: { paletteOpen: !current.ui.paletteOpen },
+          });
+          break;
+        case "files":
+          void runCommandRef.current("files");
+          break;
+        case "grep":
+          void runCommandRef.current("grep");
+          break;
+        case "stats":
+          void runCommandRef.current("stats");
+          break;
+        case "models":
+          void runCommandRef.current("model");
+          break;
+        case "git":
+          openPanel("diff", { sessionId: sessionId ?? undefined });
+          break;
+        case "processes":
+          void runCommandRef.current("processes");
+          break;
+        case "inbox":
+        case "attention":
+          void runCommandRef.current("approvals");
+          break;
+        case "fork":
+          void runCommandRef.current("fork");
+          break;
+        case "abort":
+          if (sessionId) void cancelTurn(sessionId);
+          break;
+        case "next_session":
+        case "pane_next":
+          cyclePane(1);
+          break;
+        case "prev_session":
+        case "pane_prev":
+          cyclePane(-1);
+          break;
+        case "scroll_down":
+          scrollFocused(1);
+          break;
+        case "scroll_up":
+          scrollFocused(-1);
+          break;
+        case "page_down":
+          scrollFocused(10);
+          break;
+        case "page_up":
+          scrollFocused(-10);
+          break;
+        case "timeline":
+          void runCommandRef.current("timeline");
+          break;
+        case "todos":
+          void runCommandRef.current("todos");
+          break;
+        case "undo":
+          void runCommandRef.current("undo");
+          break;
+        case "redo":
+          void runCommandRef.current("redo");
+          break;
+        case "close_pane":
+          if (workspace && workspace.sessions.length > 1 && sessionId) removePane(sessionId);
+          break;
+        case "mode":
+          void runCommandRef.current("perm");
+          break;
+        case "colorscheme":
+          void runCommandRef.current("colorscheme");
+          break;
+        case "layout_rows":
+          void runCommandRef.current("cycle-layout", "rows");
+          break;
+        case "layout_tabby":
+          void runCommandRef.current("cycle-layout", "tabby");
+          break;
+        case "layout_fibonacci":
+          void runCommandRef.current("cycle-layout", "fibonacci");
+          break;
+        case "layout_hacker":
+          void runCommandRef.current("cycle-layout", "hacker");
+          break;
+        case "layout_cycle":
+          void runCommandRef.current("cycle-layout");
+          break;
+        case "coordinators":
+          void runCommandRef.current("project");
+          break;
+        case "git_changes":
+          if (current.ui.panel === "diff") closePanel();
+          else openPanel("diff", { sessionId: sessionId ?? undefined });
+          break;
+        case "cycle_mode":
+        case "cycle_mode_back": {
+          if (!session) break;
+          const modes = ["chat", "plan", "build", "auto", "full"] as const;
+          const found = modes.indexOf(session.mode as (typeof modes)[number]);
+          const currentIndex = found < 0 ? 1 : found;
+          const delta = action === "cycle_mode" ? 1 : -1;
+          const next = modes[(currentIndex + delta + modes.length) % modes.length];
+          void runCommandRef.current("perm", next);
+          break;
+        }
+        case "cycle_reasoning": {
+          const selection = session?.model ?? "";
+          const hash = selection.lastIndexOf("#");
+          const currentVariant = hash >= 0 && hash < selection.length - 1 ? selection.slice(hash + 1) : null;
+          const next =
+            currentVariant === "low"
+              ? "medium"
+              : currentVariant === "medium"
+                ? "high"
+                : currentVariant === "high" || currentVariant === "none"
+                  ? "low"
+                  : currentVariant === null
+                    ? "high"
+                    : "low";
+          void runCommandRef.current("effort", next);
+          break;
+        }
+        case "voice":
+        case "voice_toggle":
+          void runCommandRef.current("voice");
+          break;
+        default:
+          break;
+      }
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const current = getState();
-      const mod = event.ctrlKey || event.metaKey;
       const key = event.key;
-      const lower = key.toLowerCase();
 
       if (hasPendingConfirm()) {
         if (key === "Escape") {
@@ -160,75 +364,26 @@ export function Workbench() {
         return;
       }
 
-      // While typing or inside modal panels/palette, leave plain keys alone
-      // except for the global shortcuts that the app promises.
-      if (current.ui.panel && !mod && key !== "F1") return;
-      if (current.ui.paletteOpen && !mod && key !== "F1") return;
-
-      if (key === "F1") {
-        event.preventDefault();
-        void runCommandRef.current("help");
+      const map = resolveKeymap(current.config);
+      const chord = chordFromEvent(event);
+      if (!chord) {
+        hideLeader();
         return;
       }
 
-      if (mod && !event.altKey) {
-        if (lower === "n") {
-          event.preventDefault();
-          void runCommandRef.current("new");
-          return;
-        }
-        if (lower === "p") {
-          event.preventDefault();
-          if (current.ui.panel) closePanel();
-          dispatch({ type: "ui/patch", patch: { paletteOpen: !current.ui.paletteOpen } });
-          return;
-        }
-        if (lower === "b") {
-          event.preventDefault();
-          if (event.shiftKey) {
-            toggleRail(!current.ui.railOpen);
-          } else if (narrow) {
-            toggleRail(!current.ui.railOpen);
-          } else if (!current.ui.railOpen) {
-            dispatch({ type: "ui/patch", patch: { paletteOpen: false } });
-            toggleRail(true);
-            setTimeout(() => window.dispatchEvent(new Event("eikasia:focus-rail")), 40);
-          } else {
-            window.dispatchEvent(new Event("eikasia:focus-rail"));
-          }
-          return;
-        }
-        if (lower === "/") {
-          event.preventDefault();
-          openPanel("picker", { mode: "models", sessionId: activeRef.current?.id });
-          return;
-        }
-        if (lower === ".") {
-          event.preventDefault();
-          const session = activeRef.current;
-          if (session) void cancelTurn(session.id);
-          return;
-        }
-        if (lower === "i") {
-          event.preventDefault();
-          openPanel("details", { sessionId: activeRef.current?.id });
-          return;
-        }
-        if (lower === "f") {
-          event.preventDefault();
-          openPanel("search", { sessionId: activeRef.current?.id });
-          return;
-        }
-        if (key === "`" || event.code === "Backquote") {
-          event.preventDefault();
-          void runCommandRef.current("terminal");
-          return;
-        }
-        if (lower === ",") {
-          event.preventDefault();
-          openPanel("settings");
-          return;
-        }
+      // Global shortcuts work from any focus, including the composer; overlays
+      // still own their own keys (Esc above, panel/palette handlers below).
+      const global = globalAction(map, chord);
+      if (global) {
+        event.preventDefault();
+        hideLeader();
+        runKeyAction(global);
+        return;
+      }
+
+      // Modal panels and the palette own plain keys; only global actions pass.
+      if (current.ui.panel || current.ui.paletteOpen) {
+        hideLeader();
         return;
       }
 
@@ -237,104 +392,27 @@ export function Workbench() {
         return;
       }
 
-      if (event.altKey && !mod) {
-        if (/^[1-9]$/.test(key)) {
-          const ws = current.workspaces[current.activeCwd];
-          const target = ws?.sessions[Number(key) - 1];
-          if (target) {
-            event.preventDefault();
-            focusPane(target);
-          }
-          return;
-        }
-        if (key === "ArrowLeft") {
-          event.preventDefault();
-          rotatePane(-1);
-          return;
-        }
-        if (key === "ArrowRight") {
-          event.preventDefault();
-          rotatePane(1);
-          return;
-        }
+      if (isCharChord(chord, ":")) {
+        event.preventDefault();
+        if (current.ui.railOpen && narrow) toggleRail(false);
+        if (current.ui.panel) closePanel();
+        dispatch({ type: "ui/patch", patch: { paletteOpen: true } });
         return;
       }
-
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
 
       if (pendingSpace) {
         event.preventDefault();
+        const action = leaderAction(map, chord);
         hideLeader();
-        switch (key) {
-          case "l":
-            void runCommandRef.current("cycle-layout");
-            break;
-          case "v":
-            void runCommandRef.current("cycle-layout", "rows");
-            break;
-          case "t":
-            void runCommandRef.current("cycle-layout", "tabby");
-            break;
-          case "r":
-            void runCommandRef.current("cycle-layout", "fibonacci");
-            break;
-          case "d":
-            void runCommandRef.current("cycle-layout", "hacker");
-            break;
-          case "n":
-            void runCommandRef.current("new");
-            break;
-          case "W":
-            void runCommandRef.current("new-worktree");
-            break;
-          case "o":
-            void runCommandRef.current("sessions");
-            break;
-          case "f":
-            void runCommandRef.current("files");
-            break;
-          case "s":
-            void runCommandRef.current("grep");
-            break;
-          case "w":
-            void runCommandRef.current("stats");
-            break;
-          case "h":
-            void runCommandRef.current("timeline");
-            break;
-          case "c":
-            void runCommandRef.current("colorscheme");
-            break;
-          case "b":
-            void runCommandRef.current("processes");
-            break;
-          case "a":
-            void runCommandRef.current("approvals");
-            break;
-          case "p":
-            void runCommandRef.current("project");
-            break;
-          case "x":
-            void runCommandRef.current("abort");
-            break;
-          case "g":
-            openPanel("diff", { sessionId: activeRef.current?.id });
-            break;
-          case "T":
-          case "`":
-            void runCommandRef.current("terminal");
-            break;
-          case ",":
-            openPanel("settings");
-            break;
-          case "?":
-            void runCommandRef.current("help");
-            break;
-        }
+        if (action) runKeyAction(action);
         return;
       }
 
-      if (key === " " && !isButtonLike(event.target)) {
+      if (isLeaderChord(map, chord)) {
+        // Leave Space alone when a button is focused so it still activates it.
+        if (isPlainChord(chord) && isButtonLike(event.target) && isCharChord(chord, " ")) {
+          return;
+        }
         event.preventDefault();
         pendingSpace = true;
         setLeaderOpen(true);
@@ -346,30 +424,20 @@ export function Workbench() {
         return;
       }
 
-      if (key === "i") {
+      const normal = normalAction(map, chord);
+      if (normal) {
+        event.preventDefault();
+        hideLeader();
+        runKeyAction(normal);
+        return;
+      }
+
+      if (isCharChord(chord, "i")) {
         event.preventDefault();
         window.dispatchEvent(new Event("eikasia:focus-composer"));
         return;
       }
-      if (key === "<") {
-        event.preventDefault();
-        cyclePane(-1);
-        return;
-      }
-      if (key === ">") {
-        event.preventDefault();
-        cyclePane(1);
-        return;
-      }
-      if (key === ":") {
-        event.preventDefault();
-        if (current.ui.railOpen && narrow) toggleRail(false);
-        if (current.ui.panel) closePanel();
-        dispatch({ type: "ui/patch", patch: { paletteOpen: true } });
-        return;
-      }
-
-      if (key === "?") {
+      if (isCharChord(chord, "?")) {
         event.preventDefault();
         void runCommandRef.current("help");
       }
@@ -379,7 +447,7 @@ export function Workbench() {
       window.removeEventListener("keydown", onKeyDown);
       clearSpace();
     };
-  }, [cancelTurn, closePanel, dispatch, focusPane, getState, openPanel, rotatePane, narrow, toggleRail]);
+  }, [cancelTurn, closePanel, dispatch, focusPane, getState, keymap, narrow, openPanel, removePane, toggleRail]);
 
   return (
     <div
@@ -394,7 +462,7 @@ export function Workbench() {
               type="button"
               className="icon-button rail-toggle"
               aria-label={railOpen ? "Hide sidebar" : "Show sidebar"}
-              title="Toggle sidebar (Ctrl+B)"
+              title="Toggle sidebar"
               onClick={() => toggleRail(!railOpen)}
             >
               <TranscriptIcon name="menu" size={15} />
@@ -403,7 +471,7 @@ export function Workbench() {
               <button
                 type="button"
                 className="topbar-title"
-                title={`${focusedSession.name} — thread details (Ctrl+I)`}
+                title={`${focusedSession.name} — thread details`}
                 onClick={() => openPanel("details", { sessionId: focusedSession.id })}
               >
                 <span
@@ -429,7 +497,7 @@ export function Workbench() {
               type="button"
               className="primary tiny-button palette-button"
               aria-label="Commands"
-              title="Command palette (Ctrl+P or :)"
+              title={paletteHint ? `Command palette (${paletteHint} or :)` : "Command palette (:)"}
               onClick={() => dispatch({ type: "ui/patch", patch: { paletteOpen: true } })}
             >
               <span aria-hidden="true">⌘</span>
@@ -460,11 +528,14 @@ export function Workbench() {
       </div>
       {leaderOpen ? (
         <div className="leader-hint" role="status" aria-live="polite">
-          <span className="leader-hint-key">Space</span>
+          <span className="leader-hint-key">{formatChord(keymap.leader)}</span>
           <span className="leader-hint-keys">
-            n new · o sessions · f files · s grep · a approvals · b processes · h timeline · w stats ·
-            c colorscheme · p project · W worktree · v/t/r/d/l layouts · g diff · x abort · T terminal ·
-            , settings · ? help
+            {leaderHintEntries.map((entry, index) => (
+              <span key={entry.action}>
+                {index > 0 ? " · " : ""}
+                {entry.label} {actionLabel(entry.action).toLowerCase()}
+              </span>
+            ))}
           </span>
         </div>
       ) : null}

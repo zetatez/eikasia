@@ -14,6 +14,7 @@ import type { Session, SessionMode } from "../../../clients/ts/src/index.ts";
 import { flushDraftKeepalive } from "../api/web";
 import { parseSlashInCatalog, type CommandDef } from "../commands";
 import { useCommandRunner } from "../commandRunner";
+import { actionHint, commandKeyHint, resolveKeymap } from "../keymap";
 import {
   shallowEqual,
   useRuntimeActions,
@@ -83,10 +84,11 @@ export function Composer({ session }: { session: Session }) {
     toast,
     openPanel,
   } = useRuntimeActions();
-  const { streamingTurnId, maxImages, maxImageBytes, composerSignal, queued } =
+  const { streamingTurnId, config, maxImages, maxImageBytes, composerSignal, queued } =
     useRuntimeSelector(
       (state) => ({
         streamingTurnId: state.transcripts[session.id]?.streaming.turnId ?? null,
+        config: state.config,
         maxImages: state.config?.images.max_prompt_images ?? 4,
         maxImageBytes: state.config?.images.max_image_bytes ?? 8 * 1024 * 1024,
         composerSignal: state.composerSignal,
@@ -95,6 +97,8 @@ export function Composer({ session }: { session: Session }) {
       shallowEqual,
     );
   const getState = useRuntimeStateGetter();
+  const keymap = useMemo(() => resolveKeymap(config), [config]);
+  const abortHint = actionHint(keymap, "abort");
   const { catalog, runSlash } = useCommandRunner();
   const sessionId = session.id;
 
@@ -900,22 +904,25 @@ export function Composer({ session }: { session: Session }) {
       {dragOver ? <div className="drop-overlay">Drop images to attach</div> : null}
       {suggestions.length > 0 ? (
         <div className="slash-menu" role="listbox" aria-label="Slash command suggestions">
-          {suggestions.map((command, index) => (
-            <button
-              key={command.id}
-              type="button"
-              role="option"
-              aria-selected={index === slashIndex}
-              className={`slash-item ${index === slashIndex ? "active" : ""}`}
-              onMouseEnter={() => setSlashIndex(index)}
-              onClick={() => pickSuggestion(command)}
-            >
-              <span className="slash-name mono">{slashPrefix ?? "/"}{command.name}</span>
-              <span className="slash-label">{command.label}</span>
-              <span className="slash-hint muted tiny">{command.hint}</span>
-              {command.keys ? <kbd>{command.keys}</kbd> : null}
-            </button>
-          ))}
+          {suggestions.map((command, index) => {
+            const keyHint = commandKeyHint(keymap, command.name) || command.keys;
+            return (
+              <button
+                key={command.id}
+                type="button"
+                role="option"
+                aria-selected={index === slashIndex}
+                className={`slash-item ${index === slashIndex ? "active" : ""}`}
+                onMouseEnter={() => setSlashIndex(index)}
+                onClick={() => pickSuggestion(command)}
+              >
+                <span className="slash-name mono">{slashPrefix ?? "/"}{command.name}</span>
+                <span className="slash-label">{command.label}</span>
+                <span className="slash-hint muted tiny">{command.hint}</span>
+                {keyHint ? <kbd>{keyHint}</kbd> : null}
+              </button>
+            );
+          })}
         </div>
       ) : null}
 
@@ -1101,7 +1108,7 @@ export function Composer({ session }: { session: Session }) {
               className="danger abort-button"
               disabled={cancelling}
               onClick={() => void abort()}
-              title="Abort the running turn (Ctrl+.)"
+              title={abortHint ? `Abort the running turn (${abortHint})` : "Abort the running turn"}
             >
               {cancelling ? "Stopping…" : "Stop"}
             </button>

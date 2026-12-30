@@ -1,156 +1,18 @@
 //! Configurable global/TUI keymap.
 //!
-//! Vim editing keys stay in `editor.rs`. This module owns the actions the host
-//! dispatches itself: global shortcuts, normal/transcript actions, and
-//! `<leader>` chords. Overlay-internal navigation remains hardcoded.
+//! Vim editing keys stay in `editor.rs`. The shared defaults and `[keys]`
+//! resolution live in `eikasia_core::keymap` so the web client uses the same
+//! table; this module adapts the resolved map to crossterm events and adds the
+//! TUI-only git-window overrides.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use eikasia_core::keymap::{
+    KeyChord, KeyCode as CoreKeyCode, KeyModifiers as CoreKeyModifiers, Keymap,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum KeyAction {
-    Quit,
-    Help,
-    NewSession,
-    NewWorktree,
-    Sessions,
-    Palette,
-    Files,
-    Grep,
-    /// Toggle the `/stats` sidebar beside the panes.
-    Stats,
-    Models,
-    Git,
-    Processes,
-    Inbox,
-    Fork,
-    Attention,
-    Abort,
-    NextSession,
-    PrevSession,
-    PaneNext,
-    PanePrev,
-    /// Slide a coordinator's overflowing worker strip one tile back.
-    WorkersPrev,
-    /// Slide it one tile forward.
-    WorkersNext,
-    ScrollDown,
-    ScrollUp,
-    PageDown,
-    PageUp,
-    Timeline,
-    Todos,
-    Undo,
-    Redo,
-    ClosePane,
-    ModePicker,
-    Colorscheme,
-    LayoutRows,
-    LayoutTabby,
-    LayoutFibonacci,
-    LayoutHacker,
-    LayoutCycle,
-    /// Search the project coordinators and open one.
-    Coordinators,
-    /// Toggle the workspace git changes panel beside the panes.
-    GitChanges,
-    CycleMode,
-    CycleModeBack,
-    CycleReasoning,
-    /// Hold to dictate: the press opens the microphone, the release closes the
-    /// utterance. Unbound by default; reachable through `[keys] voice`.
-    Voice,
-    /// Toggle dictation on and off, the same gesture as `/voice`.
-    VoiceToggle,
-    FocusTab(u8),
-}
-
-impl KeyAction {
-    pub fn parse(name: &str) -> Option<Self> {
-        let name = name.trim().to_ascii_lowercase().replace('-', "_");
-        if let Some(index) = name
-            .strip_prefix("tab_")
-            .or_else(|| name.strip_prefix("focus_tab_"))
-        {
-            let index = index.parse::<u8>().ok()?;
-            return (1..=9).contains(&index).then_some(Self::FocusTab(index));
-        }
-        Some(match name.as_str() {
-            "quit" => Self::Quit,
-            "help" => Self::Help,
-            "new_session" | "new" => Self::NewSession,
-            "new_worktree" => Self::NewWorktree,
-            "sessions" | "new_pane" => Self::Sessions,
-            "palette" | "commands" => Self::Palette,
-            "files" | "fzf" => Self::Files,
-            "grep" => Self::Grep,
-            "stats" | "status" => Self::Stats,
-            "model" | "models" => Self::Models,
-            "git" => Self::Git,
-            "processes" | "ps" => Self::Processes,
-            "inbox" | "approvals" => Self::Inbox,
-            "fork" => Self::Fork,
-            "attention" => Self::Attention,
-            "abort" | "cancel" => Self::Abort,
-            "next_session" => Self::NextSession,
-            "prev_session" => Self::PrevSession,
-            "pane_next" | "next_pane" => Self::PaneNext,
-            "pane_prev" | "prev_pane" => Self::PanePrev,
-            "workers_prev" | "worker_prev" => Self::WorkersPrev,
-            "workers_next" | "worker_next" => Self::WorkersNext,
-            "scroll_down" => Self::ScrollDown,
-            "scroll_up" => Self::ScrollUp,
-            "page_down" => Self::PageDown,
-            "page_up" => Self::PageUp,
-            "timeline" => Self::Timeline,
-            "todos" => Self::Todos,
-            "undo" => Self::Undo,
-            "redo" => Self::Redo,
-            "close_pane" => Self::ClosePane,
-            "mode" | "perm" => Self::ModePicker,
-            "colorscheme" | "theme" => Self::Colorscheme,
-            "layout_rows" | "layout_horizontal" | "layout_stack_hori" => Self::LayoutRows,
-            "layout_tabby" => Self::LayoutTabby,
-            "layout_fibonacci" => Self::LayoutFibonacci,
-            "layout_hacker" => Self::LayoutHacker,
-            "layout_cycle" => Self::LayoutCycle,
-            "coordinators" | "coordinator" | "project_coordinator" => Self::Coordinators,
-            "git_changes" | "sidebar" | "files_tree" | "tree" => Self::GitChanges,
-            "cycle_mode" | "toggle_mode" => Self::CycleMode,
-            "cycle_mode_back" => Self::CycleModeBack,
-            "cycle_reasoning" | "reasoning" => Self::CycleReasoning,
-            "voice" | "dictate" => Self::Voice,
-            "voice_toggle" | "dictate_toggle" => Self::VoiceToggle,
-            _ => return None,
-        })
-    }
-
-    /// Actions that must keep working while the prompt is in insert mode need
-    /// a global binding. Everything else is safe to expose in normal/transcript
-    /// mode only.
-    fn primary_scope(self) -> KeyScope {
-        match self {
-            Self::Quit
-            | Self::Help
-            | Self::Sessions
-            | Self::Models
-            | Self::Timeline
-            | Self::Palette
-            | Self::CycleReasoning
-            | Self::Voice
-            | Self::VoiceToggle
-            | Self::FocusTab(_) => KeyScope::Global,
-            _ => KeyScope::Normal,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyScope {
-    Global,
-    Normal,
-}
+pub use eikasia_core::keymap::KeyAction;
 
 /// What `[keys]` decided for a key pressed in the git window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,31 +23,22 @@ pub enum GitKey {
     Blocked,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Binding {
-    action: KeyAction,
-    key: KeyEvent,
-    scope: KeyScope,
-    leader: bool,
-}
-
 #[derive(Debug, Clone)]
 pub struct Keybinds {
-    leader: KeyEvent,
-    bindings: Vec<Binding>,
+    keymap: Keymap,
     /// `[keys] git_<panel>_<action>` overrides for the git window.
-    git: BTreeMap<String, KeyEvent>,
+    git: BTreeMap<String, KeyChord>,
 }
 
 /// Every key the git window reads, under the name config spells it. A panel
 /// prefix scopes the ones that mean different things per panel (`s` stashes in
 /// files and squashes in commits); a bare name is shared by all of them.
-fn git_key_defaults() -> &'static BTreeMap<String, KeyEvent> {
-    static DEFAULTS: std::sync::OnceLock<BTreeMap<String, KeyEvent>> = std::sync::OnceLock::new();
+fn git_key_defaults() -> &'static BTreeMap<String, KeyChord> {
+    static DEFAULTS: std::sync::OnceLock<BTreeMap<String, KeyChord>> = std::sync::OnceLock::new();
     DEFAULTS.get_or_init(build_git_key_defaults)
 }
 
-fn build_git_key_defaults() -> BTreeMap<String, KeyEvent> {
+fn build_git_key_defaults() -> BTreeMap<String, KeyChord> {
     const SPECS: &[(&str, &str)] = &[
         ("close", "q"),
         ("escape", "Esc"),
@@ -270,15 +123,81 @@ fn build_git_key_defaults() -> BTreeMap<String, KeyEvent> {
     ];
     SPECS
         .iter()
-        .filter_map(|(name, spec)| parse_key(spec).map(|key| ((*name).to_string(), key)))
+        .filter_map(|(name, spec)| KeyChord::parse(spec).map(|key| ((*name).to_string(), key)))
         .collect()
+}
+
+fn to_chord(key: KeyEvent) -> Option<KeyChord> {
+    let code = match key.code {
+        KeyCode::Char(ch) => CoreKeyCode::Char(ch),
+        KeyCode::Tab => CoreKeyCode::Tab,
+        KeyCode::BackTab => CoreKeyCode::BackTab,
+        KeyCode::Enter => CoreKeyCode::Enter,
+        KeyCode::Esc => CoreKeyCode::Esc,
+        KeyCode::Backspace => CoreKeyCode::Backspace,
+        KeyCode::Delete => CoreKeyCode::Delete,
+        KeyCode::Insert => CoreKeyCode::Insert,
+        KeyCode::Up => CoreKeyCode::Up,
+        KeyCode::Down => CoreKeyCode::Down,
+        KeyCode::Left => CoreKeyCode::Left,
+        KeyCode::Right => CoreKeyCode::Right,
+        KeyCode::Home => CoreKeyCode::Home,
+        KeyCode::End => CoreKeyCode::End,
+        KeyCode::PageUp => CoreKeyCode::PageUp,
+        KeyCode::PageDown => CoreKeyCode::PageDown,
+        KeyCode::F(number) => CoreKeyCode::F(number),
+        _ => return None,
+    };
+    let mut modifiers = CoreKeyModifiers::NONE;
+    if key.modifiers.contains(KeyModifiers::SHIFT) {
+        modifiers = modifiers.union(CoreKeyModifiers::SHIFT);
+    }
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        modifiers = modifiers.union(CoreKeyModifiers::CONTROL);
+    }
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        modifiers = modifiers.union(CoreKeyModifiers::ALT);
+    }
+    Some(KeyChord::new(code, modifiers))
+}
+
+fn to_event(chord: KeyChord) -> KeyEvent {
+    let code = match chord.code {
+        CoreKeyCode::Char(ch) => KeyCode::Char(ch),
+        CoreKeyCode::Tab => KeyCode::Tab,
+        CoreKeyCode::BackTab => KeyCode::BackTab,
+        CoreKeyCode::Enter => KeyCode::Enter,
+        CoreKeyCode::Esc => KeyCode::Esc,
+        CoreKeyCode::Backspace => KeyCode::Backspace,
+        CoreKeyCode::Delete => KeyCode::Delete,
+        CoreKeyCode::Insert => KeyCode::Insert,
+        CoreKeyCode::Up => KeyCode::Up,
+        CoreKeyCode::Down => KeyCode::Down,
+        CoreKeyCode::Left => KeyCode::Left,
+        CoreKeyCode::Right => KeyCode::Right,
+        CoreKeyCode::Home => KeyCode::Home,
+        CoreKeyCode::End => KeyCode::End,
+        CoreKeyCode::PageUp => KeyCode::PageUp,
+        CoreKeyCode::PageDown => KeyCode::PageDown,
+        CoreKeyCode::F(number) => KeyCode::F(number),
+    };
+    let mut modifiers = KeyModifiers::NONE;
+    if chord.modifiers.contains(CoreKeyModifiers::SHIFT) {
+        modifiers |= KeyModifiers::SHIFT;
+    }
+    if chord.modifiers.contains(CoreKeyModifiers::CONTROL) {
+        modifiers |= KeyModifiers::CONTROL;
+    }
+    if chord.modifiers.contains(CoreKeyModifiers::ALT) {
+        modifiers |= KeyModifiers::ALT;
+    }
+    KeyEvent::new(code, modifiers)
 }
 
 impl Default for Keybinds {
     fn default() -> Self {
         Self {
-            leader: parse_key("Space").expect("Space is a valid key"),
-            bindings: default_bindings(),
+            keymap: Keymap::default(),
             git: BTreeMap::new(),
         }
     }
@@ -290,37 +209,6 @@ impl Keybinds {
     /// A value may list several comma-separated keys (`"Ctrl-c, Ctrl-d, Z"`), each
     /// getting its own scope. `leader` changes the leader prefix itself.
     pub fn from_config(config: &BTreeMap<String, String>) -> Self {
-        let mut leader = parse_key("Space").expect("Space is a valid key");
-        if let Some(spec) = config
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("leader"))
-            .map(|(_, spec)| spec)
-        {
-            if let Some(key) = parse_key(spec) {
-                leader = key;
-            }
-        }
-
-        let mut overridden = BTreeSet::new();
-        let mut overrides = Vec::new();
-        for (name, spec) in config {
-            if name.eq_ignore_ascii_case("leader") {
-                continue;
-            }
-            let Some(action) = KeyAction::parse(name) else {
-                continue;
-            };
-            let bindings = parse_bindings(spec, action);
-            if bindings.is_empty() {
-                continue;
-            }
-            overridden.insert(action);
-            overrides.extend(bindings);
-        }
-
-        let defaults = default_bindings()
-            .into_iter()
-            .filter(|binding| !overridden.contains(&binding.action));
         // `git_<panel>_<action>` names a key of the git window; the panel is
         // optional and, when given, scopes it to that panel.
         let mut git = BTreeMap::new();
@@ -332,13 +220,12 @@ impl Keybinds {
             else {
                 continue;
             };
-            if let Some(key) = parse_key(spec) {
+            if let Some(key) = KeyChord::parse(spec) {
                 git.insert(action, key);
             }
         }
         Self {
-            leader,
-            bindings: overrides.into_iter().chain(defaults).collect(),
+            keymap: Keymap::from_config(config),
             git,
         }
     }
@@ -350,6 +237,9 @@ impl Keybinds {
         if self.git.is_empty() {
             return GitKey::Act(key);
         }
+        let Some(chord) = to_chord(key) else {
+            return GitKey::Act(key);
+        };
         let panel = panel.to_ascii_lowercase();
         for (action, default) in git_key_defaults() {
             if let Some((scope, _)) = action.rsplit_once('.') {
@@ -360,11 +250,11 @@ impl Keybinds {
                 }
             }
             match self.git.get(&action.replace('.', "_")) {
-                Some(bound) if key_matches(*bound, key) => return GitKey::Act(*default),
+                Some(bound) if bound.matches(chord) => return GitKey::Act(to_event(*default)),
                 // An override replaces its action: the key that used to run it
                 // stops doing so, the way every other `[keys]` entry replaces
                 // rather than aliases.
-                Some(_) if key_matches(*default, key) => return GitKey::Blocked,
+                Some(_) if default.matches(chord) => return GitKey::Blocked,
                 _ => {}
             }
         }
@@ -374,17 +264,17 @@ impl Keybinds {
     /// A global action that works from every editor mode. Overlay handlers run
     /// first, so picker/help/approval keys keep priority.
     pub fn global_action(&self, key: KeyEvent) -> Option<KeyAction> {
-        self.find(key, KeyScope::Global, false)
+        to_chord(key).and_then(|chord| self.keymap.global_action(chord))
     }
 
     /// A direct action shared by the transcript and the prompt's normal mode.
     pub fn normal_action(&self, key: KeyEvent) -> Option<KeyAction> {
-        self.find(key, KeyScope::Normal, false)
+        to_chord(key).and_then(|chord| self.keymap.normal_action(chord))
     }
 
     /// The action after a leader prefix.
     pub fn leader_action(&self, key: KeyEvent) -> Option<KeyAction> {
-        self.find(key, KeyScope::Normal, true)
+        to_chord(key).and_then(|chord| self.keymap.leader_action(chord))
     }
 
     /// Whether `key` is the hold-to-dictate binding. A custom binding may be a
@@ -392,307 +282,25 @@ impl Keybinds {
     /// release arrives after the prefix is gone and has to be matched against
     /// the chord table too.
     pub fn dictation_key(&self, key: KeyEvent) -> bool {
-        self.global_action(key) == Some(KeyAction::Voice)
-            || self.leader_action(key) == Some(KeyAction::Voice)
+        to_chord(key).is_some_and(|chord| self.keymap.dictation_key(chord))
     }
 
     /// Whether `key` starts and stops dictation with one press each. Holding it
     /// auto-repeats, so repeats have to be ignored like the hold-to-dictate key.
     /// A rebind to a bare letter lands in normal scope, hence the second lookup.
     pub fn dictation_toggle_key(&self, key: KeyEvent) -> bool {
-        self.global_action(key) == Some(KeyAction::VoiceToggle)
-            || self.normal_action(key) == Some(KeyAction::VoiceToggle)
+        to_chord(key).is_some_and(|chord| self.keymap.dictation_toggle_key(chord))
     }
 
     pub fn is_leader(&self, key: KeyEvent) -> bool {
-        key_matches(self.leader, key)
+        to_chord(key).is_some_and(|chord| self.keymap.is_leader(chord))
     }
-
-    fn find(&self, key: KeyEvent, scope: KeyScope, leader: bool) -> Option<KeyAction> {
-        self.bindings
-            .iter()
-            .find(|binding| {
-                binding.scope == scope && binding.leader == leader && key_matches(binding.key, key)
-            })
-            .map(|binding| binding.action)
-    }
-}
-
-fn default_bindings() -> Vec<Binding> {
-    let mut bindings = Vec::new();
-
-    push_direct(&mut bindings, KeyAction::Quit, "C-c", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::Quit, "C-d", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::Quit, "Z", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::Help, "F1", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::Models, "C-/", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::Models, "C-_", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::Models, "C-7", KeyScope::Global);
-    push_direct(
-        &mut bindings,
-        KeyAction::CycleReasoning,
-        "C-t",
-        KeyScope::Global,
-    );
-    // `Ctrl-m` toggles dictation from anywhere, including insert mode. The kitty
-    // keyboard protocol is what keeps it from arriving as a bare carriage return.
-    push_direct(
-        &mut bindings,
-        KeyAction::VoiceToggle,
-        "C-m",
-        KeyScope::Global,
-    );
-    for index in 1..=9 {
-        // Ctrl-7 is the legacy encoding of Ctrl-/ on some terminals.
-        if index != 7 {
-            push_direct(
-                &mut bindings,
-                KeyAction::FocusTab(index),
-                &format!("C-{index}"),
-                KeyScope::Global,
-            );
-        }
-    }
-
-    // `Ctrl-g` toggles the git window from normal mode. It used to sit on the
-    // leader as `Space g`, which put the most-used sidebar behind two keys.
-    push_direct(
-        &mut bindings,
-        KeyAction::GitChanges,
-        "C-g",
-        KeyScope::Normal,
-    );
-    // The command palette is reachable while typing, not only from normal
-    // mode: insert mode has no other use for Ctrl-P, and opening it must not
-    // touch the draft. A configured bare letter is demoted back to normal
-    // scope by `is_safe_binding`, so typing keeps working.
-    push_direct(&mut bindings, KeyAction::Palette, "C-p", KeyScope::Global);
-    push_direct(&mut bindings, KeyAction::PageUp, "PageUp", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::PageUp, "C-b", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::PageUp, "C-u", KeyScope::Normal);
-    push_direct(
-        &mut bindings,
-        KeyAction::PageDown,
-        "PageDown",
-        KeyScope::Normal,
-    );
-    push_direct(&mut bindings, KeyAction::PageDown, "C-f", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::PanePrev, "<", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::PaneNext, ">", KeyScope::Normal);
-    // A coordinator's worker row slides with the bracket keys when it cannot
-    // show every tile; the wheel over the strip does the same.
-    push_direct(&mut bindings, KeyAction::WorkersPrev, "[", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::WorkersNext, "]", KeyScope::Normal);
-    push_direct(&mut bindings, KeyAction::CycleMode, "Tab", KeyScope::Normal);
-    push_direct(
-        &mut bindings,
-        KeyAction::CycleModeBack,
-        "BackTab",
-        KeyScope::Normal,
-    );
-    push_direct(
-        &mut bindings,
-        KeyAction::CycleModeBack,
-        "S-Tab",
-        KeyScope::Normal,
-    );
-    push_direct(&mut bindings, KeyAction::ClosePane, "q", KeyScope::Normal);
-
-    for (action, spec) in [
-        (KeyAction::NewSession, "n"),
-        (KeyAction::NewWorktree, "W"),
-        (KeyAction::Sessions, "o"),
-        // Dictation is `Ctrl-m` only; `[keys] voice` can still add a
-        // hold-to-dictate key.
-        (KeyAction::Files, "f"),
-        (KeyAction::Grep, "s"),
-        // `w` for the stats sidebar, next to the worktree chord.
-        (KeyAction::Stats, "w"),
-        (KeyAction::Timeline, "h"),
-        (KeyAction::Processes, "b"),
-        (KeyAction::Inbox, "a"),
-        (KeyAction::Abort, "x"),
-        (KeyAction::Colorscheme, "c"),
-        (KeyAction::LayoutRows, "v"),
-        (KeyAction::LayoutTabby, "t"),
-        (KeyAction::LayoutFibonacci, "r"),
-        (KeyAction::LayoutHacker, "d"),
-        (KeyAction::LayoutCycle, "l"),
-        // `p` opens the coordinator picker: search a project by name and jump
-        // to the session that runs it.
-        (KeyAction::Coordinators, "p"),
-    ] {
-        push_leader(&mut bindings, action, spec);
-    }
-
-    bindings
-}
-
-fn push_direct(bindings: &mut Vec<Binding>, action: KeyAction, spec: &str, scope: KeyScope) {
-    if let Some(key) = parse_key(spec) {
-        bindings.push(Binding {
-            action,
-            key,
-            scope,
-            leader: false,
-        });
-    }
-}
-
-fn push_leader(bindings: &mut Vec<Binding>, action: KeyAction, spec: &str) {
-    if let Some(key) = parse_key(spec) {
-        bindings.push(Binding {
-            action,
-            key,
-            scope: KeyScope::Normal,
-            leader: true,
-        });
-    }
-}
-
-fn parse_bindings(spec: &str, action: KeyAction) -> Vec<Binding> {
-    spec.split(',')
-        .filter_map(|part| parse_binding(part, action))
-        .collect()
-}
-
-fn parse_binding(spec: &str, action: KeyAction) -> Option<Binding> {
-    let spec = spec.trim();
-    if spec.is_empty() {
-        return None;
-    }
-    let mut parts = spec.split_whitespace();
-    let first = parts.next()?;
-    if let Some(second) = parts.next() {
-        if parts.next().is_some() {
-            return None;
-        }
-        if first.eq_ignore_ascii_case("leader") || first.eq_ignore_ascii_case("space") {
-            let key = parse_key(second)?;
-            return Some(Binding {
-                action,
-                key,
-                scope: KeyScope::Normal,
-                leader: true,
-            });
-        }
-        return None;
-    }
-
-    let key = parse_key(first)?;
-    // A bare letter is only safe outside text entry. For actions that normally
-    // work globally, demote a bare-letter override to normal/transcript mode
-    // instead of swallowing typed input.
-    let scope = if action.primary_scope() == KeyScope::Global && is_bare_letter(key) {
-        KeyScope::Normal
-    } else {
-        action.primary_scope()
-    };
-    if scope == KeyScope::Global && !is_safe_binding(key) {
-        return None;
-    }
-    Some(Binding {
-        action,
-        key,
-        scope,
-        leader: false,
-    })
-}
-
-fn key_matches(bound: KeyEvent, key: KeyEvent) -> bool {
-    if bound.code != key.code {
-        return false;
-    }
-    if matches!(bound.code, KeyCode::Char(_)) {
-        // Terminals disagree on whether shifted characters carry SHIFT. The
-        // character itself already carries the shift state, so ignore it here.
-        return bound.modifiers.difference(KeyModifiers::SHIFT)
-            == key.modifiers.difference(KeyModifiers::SHIFT);
-    }
-    // Some terminals report Shift-Tab as BackTab with SHIFT set.
-    if bound.code == KeyCode::BackTab {
-        return true;
-    }
-    bound.modifiers == key.modifiers
-}
-
-/// Whether a configured binding is safe while the prompt is in insert mode.
-/// Plain letters are reserved for typing; global actions need a modifier, a
-/// named key, or punctuation such as `?` / `:`.
-fn is_safe_binding(key: KeyEvent) -> bool {
-    match key.code {
-        KeyCode::Char(ch) => {
-            key.modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                || (!ch.is_ascii_alphanumeric() && !ch.is_whitespace())
-        }
-        _ => true,
-    }
-}
-
-fn is_bare_letter(key: KeyEvent) -> bool {
-    matches!(key.code, KeyCode::Char(ch) if ch.is_ascii_alphabetic())
-        && !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 /// Parse `Ctrl-x` (or the `C-x` shorthand), `S-Tab`, `A-Enter`, `Space`, `F2`, or a single character.
+#[allow(dead_code)]
 pub fn parse_key(spec: &str) -> Option<KeyEvent> {
-    let spec = spec.trim();
-    if spec.is_empty() {
-        return None;
-    }
-    let mut modifiers = KeyModifiers::NONE;
-    let mut parts: Vec<&str> = spec.split('-').collect();
-    while parts.len() > 1 {
-        let modifier = parts.remove(0);
-        match modifier.to_ascii_lowercase().as_str() {
-            "c" | "ctrl" => modifiers |= KeyModifiers::CONTROL,
-            "s" | "shift" => modifiers |= KeyModifiers::SHIFT,
-            "a" | "alt" | "m" => modifiers |= KeyModifiers::ALT,
-            _ => return None,
-        }
-    }
-    let token = parts[0];
-    let code = match token.to_ascii_lowercase().as_str() {
-        "space" => KeyCode::Char(' '),
-        "tab" => KeyCode::Tab,
-        "backtab" | "btab" => KeyCode::BackTab,
-        "enter" | "return" => KeyCode::Enter,
-        "esc" | "escape" => KeyCode::Esc,
-        "backspace" => KeyCode::Backspace,
-        "delete" | "del" => KeyCode::Delete,
-        "insert" => KeyCode::Insert,
-        "up" => KeyCode::Up,
-        "down" => KeyCode::Down,
-        "left" => KeyCode::Left,
-        "right" => KeyCode::Right,
-        "home" => KeyCode::Home,
-        "end" => KeyCode::End,
-        "pageup" | "pgup" => KeyCode::PageUp,
-        "pagedown" | "pgdn" => KeyCode::PageDown,
-        _ => {
-            let lower = token.to_ascii_lowercase();
-            if let Some(number) = lower.strip_prefix('f') {
-                if let Ok(number) = number.parse::<u8>() {
-                    if (1..=12).contains(&number) {
-                        return Some(KeyEvent::new(KeyCode::F(number), modifiers));
-                    }
-                }
-            }
-            let mut chars = token.chars();
-            let ch = chars.next()?;
-            if chars.next().is_some() {
-                return None;
-            }
-            if ch.is_ascii_uppercase() && !modifiers.contains(KeyModifiers::SHIFT) {
-                modifiers |= KeyModifiers::SHIFT;
-            }
-            KeyCode::Char(ch)
-        }
-    };
-    Some(KeyEvent::new(code, modifiers))
+    KeyChord::parse(spec).map(to_event)
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ pub mod config;
 pub mod context;
 pub mod doctor;
 pub mod event;
+pub mod keymap;
 pub mod log;
 pub mod message;
 pub mod model_meta;

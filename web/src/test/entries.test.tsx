@@ -443,7 +443,7 @@ describe("entry points open the unified picker", () => {
     );
 
     const newThread = screen.getByRole("button", { name: "New thread" });
-    expect(newThread).toHaveAttribute("title", "New thread (Ctrl+N)");
+    expect(newThread).toHaveAttribute("title", "New thread (Space n)");
     const tools = newThread.closest(".rail-tools");
     expect(tools).not.toBeNull();
     expect(tools!.querySelector('input[aria-label="Search threads"]')).not.toBeNull();

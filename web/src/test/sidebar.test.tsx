@@ -164,7 +164,7 @@ describe("sidebar defaults", () => {
     expect(loadPrefs().railOpen).toBe(false);
     expect(container.querySelector(".app-shell")).toHaveClass("rail-closed");
     const show = screen.getByRole("button", { name: "Show sidebar" });
-    expect(show).toHaveAttribute("title", "Toggle sidebar (Ctrl+B)");
+    expect(show).toHaveAttribute("title", "Toggle sidebar");
     expect(screen.queryByRole("button", { name: "Hide sidebar" })).toBeNull();
 
     fireEvent.click(show);

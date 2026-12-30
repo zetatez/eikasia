@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner, resolvedWorkspaceLayout } from "../commandRunner";
+import { actionHint, commandKeyHint, resolveKeymap } from "../keymap";
 import { LAYOUT_LABELS } from "../layout/layoutNames";
 import {
   shallowEqual,
@@ -58,13 +59,15 @@ export function WorkspaceControls() {
     shallowEqual,
   );
   const { layout } = resolvedWorkspaceLayout({ activeCwd, workspaces, config });
+  const keymap = useMemo(() => resolveKeymap(config), [config]);
+  const shortcut = actionHint(keymap, "layout_cycle");
   const label = LAYOUT_LABELS[layout] ?? layout;
   return (
     <button
       type="button"
       className="icon-button tiny topbar-layout"
       aria-label={`Cycle layout (${label})`}
-      title={`Layout: ${label} — click or Space l to cycle`}
+      title={shortcut ? `Layout: ${label} — click or ${shortcut} to cycle` : `Layout: ${label} — click to cycle`}
       onClick={() => cycleLayout()}
     >
       <TranscriptIcon name="stack" size={14} />
@@ -82,14 +85,16 @@ export function TopbarMenu({
   focusedId: string | null;
 }) {
   const { openPanel, rotatePane } = useRuntimeActions();
-  const { activeCwd, sessions: allSessions, projects } = useRuntimeSelector(
+  const { activeCwd, sessions: allSessions, projects, config } = useRuntimeSelector(
     (state) => ({
       activeCwd: state.activeCwd,
       sessions: state.sessions,
       projects: state.projects,
+      config: state.config,
     }),
     shallowEqual,
   );
+  const keymap = useMemo(() => resolveKeymap(config), [config]);
   const { runCommand } = useCommandRunner();
   const menuRef = useRef<HTMLDetailsElement | null>(null);
 
@@ -163,25 +168,28 @@ export function TopbarMenu({
         ⋯
       </summary>
       <div className="row-menu-pop topbar-menu-pop" role="menu">
-        {item("New thread", "Ctrl+N", () => void runCommand("new"))}
-        {item("New worktree", "Space W", () => void runCommand("new-worktree"), {
-          disabled: !focusedId,
-        })}
+        {item("New thread", actionHint(keymap, "new_session"), () => void runCommand("new"))}
+        {item(
+          "New worktree",
+          actionHint(keymap, "new_worktree"),
+          () => void runCommand("new-worktree"),
+          { disabled: !focusedId },
+        )}
         {item("Add pane", "", () => void addPane())}
         {sessions.length > 1
-          ? item("Rotate panes", "Alt+←/→", () => rotatePane(1))
+          ? item("Rotate panes", "", () => rotatePane(1))
           : null}
-        {item("Terminal", "Ctrl+`", () => void runCommand("terminal"), { dividerBefore: true })}
-        {item("Search transcript", "Ctrl+F", () => void runCommand("search"))}
+        {item("Terminal", "", () => void runCommand("terminal"), { dividerBefore: true })}
+        {item("Search transcript", "", () => void runCommand("search"))}
         {item("Context ledger", "", () => {
           openPanel("context", { sessionId: focusedId ?? undefined });
         })}
-        {item("Workspace diff", "Space g", () =>
+        {item("Workspace diff", actionHint(keymap, "git_changes"), () =>
           openPanel("diff", { sessionId: focusedId ?? undefined }),
         )}
-        {item("Thread details", "Ctrl+I", () => openPanel("details", { sessionId: focusedId ?? undefined }))}
-        {item("Settings", "Ctrl+,", () => openPanel("settings"), { dividerBefore: true })}
-        {item("Keyboard shortcuts", "F1", () => openPanel("help"))}
+        {item("Thread details", "", () => openPanel("details", { sessionId: focusedId ?? undefined }))}
+        {item("Settings", "", () => openPanel("settings"), { dividerBefore: true })}
+        {item("Keyboard shortcuts", commandKeyHint(keymap, "help"), () => openPanel("help"))}
       </div>
     </details>
   );

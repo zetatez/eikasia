@@ -532,10 +532,11 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
   保持可访问性，不改变宽屏几何）。
 - **焦点与 attention**：focused pane 有明确边框/标题高亮；等待审批/输入/error/running
   的 pane 在标题和 tab 上显示状态标记；点击 pane 聚焦并更新 `focused`，同步持久化。
-- **快捷键**：不占用输入框的键位对齐 TUI（`Space l` 循环 layout、`Space n` 在焦点
-  workspace 新建等），全局快捷键（`Ctrl+N`, `Ctrl+B`, `Ctrl+/`, `Ctrl+.`, `Ctrl+I`,
-  `Ctrl+F`, `Ctrl+\``, `Ctrl+,`, `F1`）在 Web 映射为 `Ctrl`（mac 同步 `Cmd`），输入框
-  内不拦截普通字符。
+- **快捷键**：daemon 把按 `[keys]` 解析好的共享 keymap 放进 `/web/config`，Web 与 TUI
+  使用同一份默认表和覆盖；`Ctrl` 在 macOS 同步按 `Cmd` 匹配，输入框内只响应 Global
+  键位、不吞普通字符。Web 专属的 `:`（命令面板）、`i`（聚焦输入框）、`?`（帮助）保持
+  裸键，不占用 TUI 键位；leader 前缀与提示随配置变化，右上角/菜单/帮助/命令面板的
+  键位提示均由 keymap 生成。
 
 ## 9. 安全与威胁模型
 

@@ -1,5 +1,6 @@
 import { baseUrl, webFetch, EikasiaError } from "./client";
 import type { Session, Event as SessionEvent } from "../../../clients/ts/src/index.ts";
+import type { Keymap } from "../keymap";
 
 export interface ThemeSlots {
   background?: string | null;
@@ -31,6 +32,8 @@ export interface WebThemes {
 export interface WebConfig {
   version: string;
   config_path?: string;
+  /** Resolved shared TUI/Web keymap (defaults + `[keys]` overrides). */
+  keymap?: Keymap;
   themes?: WebThemes;
   layouts: { enabled: string[]; default: string };
   images: { max_prompt_images: number; max_image_bytes: number };
