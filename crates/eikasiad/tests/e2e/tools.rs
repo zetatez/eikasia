@@ -577,6 +577,122 @@ async fn context_compact_can_generate_a_summary_body() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn manual_compaction_handles_live_messages_around_an_existing_summary() -> anyhow::Result<()>
+{
+    run_test(
+        "manual_compaction_handles_live_messages_around_an_existing_summary",
+        manual_compaction_handles_live_messages_around_an_existing_summary_body(),
+    )
+    .await
+}
+
+async fn manual_compaction_handles_live_messages_around_an_existing_summary_body(
+) -> anyhow::Result<()> {
+    let dir = temp_dir("compact-around-summary");
+    std::fs::create_dir_all(&dir)?;
+
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let mock = tokio::spawn(mock_provider(listener, Arc::clone(&bodies)));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+    config.context.instructions_files = Vec::new();
+    config.context.workspace_summary = false;
+    config.context.budget_tokens = 100_000;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request(
+            "session.create",
+            json!({"name": "compact-around-summary", "cwd": dir}),
+        )
+        .await?;
+    let session_id = created.session.id.clone();
+
+    for text in ["first turn", "second turn"] {
+        client
+            .request::<SubmitResult>(
+                "prompt.submit",
+                json!({"session_id": session_id, "text": text}),
+            )
+            .await?;
+        wait_turn(&mut client).await?;
+    }
+
+    let page: EventsResult = client
+        .request("session.events", json!({"session_id": session_id}))
+        .await?;
+    let messages: Vec<_> = page
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                EventKind::UserMessage | EventKind::AssistantMessage
+            )
+        })
+        .collect();
+    assert!(messages.len() >= 4, "expected two turns of messages");
+    let from_seq = messages[1].seq;
+    let to_seq = messages[2].seq;
+
+    // Seed a summary over the middle messages, leaving live messages on both
+    // sides so the bounding live range spans it.
+    let seeded: eikasia_core::ContextCompactResult = client
+        .request(
+            "context.compact",
+            json!({
+                "session_id": session_id,
+                "from_seq": from_seq,
+                "to_seq": to_seq,
+                "summary": "middle summary",
+            }),
+        )
+        .await?;
+    assert!(seeded.accepted);
+    let seeded_done = loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "context.compacted" {
+            break notification.params;
+        }
+    };
+    assert_eq!(seeded_done["auto"], false);
+
+    // `/compact` without a range used to reject the bounding live range as an
+    // overlap; it must pick a live span and complete.
+    let accepted: eikasia_core::ContextCompactResult = client
+        .request(
+            "context.compact",
+            json!({"session_id": session_id, "generate": true}),
+        )
+        .await?;
+    assert!(accepted.accepted);
+    let compacted = loop {
+        let notification = client.next_notification().await?;
+        if notification.method == "context.compacted" {
+            break notification.params;
+        }
+    };
+    assert_eq!(compacted["session_id"], session_id.as_str());
+    assert_eq!(compacted["auto"], false);
+
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn context_compact_is_accepted_while_a_turn_is_running() -> anyhow::Result<()> {
     run_test(
         "context_compact_is_accepted_while_a_turn_is_running",

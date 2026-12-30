@@ -1104,7 +1104,7 @@ impl Daemon {
         let (from_seq, to_seq) = match (params.from_seq, params.to_seq) {
             (Some(from), Some(to)) => (from, to),
             _ => ledger
-                .message_range()
+                .compactable_range()
                 .ok_or_else(|| rpc("invalid_params", "there is nothing to compact yet"))?,
         };
         if from_seq == 0 || to_seq < from_seq {
@@ -1287,7 +1287,7 @@ impl Daemon {
 
         let (from_seq, to_seq) = match (request.from_seq, request.to_seq) {
             (Some(from), Some(to)) => (from, to),
-            _ if request.manual => match ledger.message_range() {
+            _ if request.manual => match ledger.compactable_range() {
                 Some(range) => range,
                 None => bail!("there is nothing to compact yet"),
             },

@@ -813,6 +813,54 @@ impl Ledger {
             .any(|other| from_seq <= other.to_seq && other.from_seq <= to_seq)
     }
 
+    /// Live conversation spans separated by existing compaction ranges. A
+    /// prior summary can leave live messages on both sides (for example when
+    /// a single turn was compacted in the middle), so the bounding
+    /// `message_range` can span a compacted gap.
+    fn live_segments(&self) -> Vec<(u64, u64, usize)> {
+        let mut segments: Vec<(u64, u64, usize)> = Vec::new();
+        for entry in &self.entries {
+            if !in_conversation(entry) {
+                continue;
+            }
+            let Some(seq) = entry.seq else {
+                continue;
+            };
+            let tokens = entry.info.tokens;
+            if let Some(last) = segments.last_mut() {
+                if seq >= last.0 && !self.overlaps_compaction(last.0, seq) {
+                    last.1 = last.1.max(seq);
+                    last.2 = last.2.saturating_add(tokens);
+                    continue;
+                }
+            }
+            segments.push((seq, seq, tokens));
+        }
+        segments
+    }
+
+    /// Range a manual `/compact` can summarize without overlapping an
+    /// existing summary. Normally this is every live message; when prior
+    /// summaries split the live history, pick the largest span so one
+    /// compaction still frees as much context as possible.
+    pub fn compactable_range(&self) -> Option<(u64, u64)> {
+        self.live_segments()
+            .into_iter()
+            .max_by_key(|&(from, to, tokens)| (tokens, from, to))
+            .map(|(from, to, _)| (from, to))
+    }
+
+    /// Restrict a selected range to live messages without crossing an
+    /// existing summary. Used by automatic compaction when earlier summaries
+    /// sit between the oldest live message and the retention boundary.
+    pub fn non_overlapping_range(&self, from_seq: u64, to_seq: u64) -> Option<(u64, u64)> {
+        self.live_segments().into_iter().find_map(|(from, to, _)| {
+            let from = from.max(from_seq);
+            let to = to.min(to_seq);
+            (from <= to).then_some((from, to))
+        })
+    }
+
     /// Messages inside an inclusive source range, skipping dropped and already
     /// compacted entries.
     pub fn messages_in_range(&self, from_seq: u64, to_seq: u64) -> Vec<ChatMessage> {
@@ -955,7 +1003,13 @@ impl Ledger {
             // oversized early turn cannot block compaction entirely.
             to = users[users.len() - 2].saturating_sub(1);
         }
-        (to >= from).then_some((from, to))
+        if to < from {
+            return None;
+        }
+        // A previous single-turn compaction may have left live messages on
+        // both sides of its summary; stay within one of those live spans
+        // instead of returning a range that overlaps the summary.
+        self.non_overlapping_range(from, to)
     }
 
     /// Like [`auto_compact_range_tokens`], but caps how much history one
@@ -4470,6 +4524,49 @@ mod tests {
         assert!(from > 4, "second range overlaps the first summary: {from}");
         assert!(from <= to);
         assert!(!ledger.overlaps_compaction(from, to));
+    }
+
+    #[test]
+    fn compaction_ranges_do_not_span_an_existing_summary() {
+        let filler = "x".repeat(4_000);
+        let events = vec![
+            user(1, "first"),
+            assistant(2, "a"),
+            user(3, "b"),
+            assistant(4, "c"),
+            user(5, &format!("second {filler}")),
+            assistant(6, &format!("d {filler}")),
+            event(
+                7,
+                EventKind::ContextCompacted,
+                payload(&ContextCompactedPayload {
+                    from_seq: 2,
+                    to_seq: 4,
+                    messages: 3,
+                    tokens: 10,
+                    summary: "earlier steps".into(),
+                    rolling: false,
+                }),
+            ),
+        ];
+        let ledger = Ledger::assemble("sys".into(), vec![], None, &events, 1_000_000);
+        // Live messages remain on both sides of the summary, so their bounding
+        // range spans (and overlaps) the compacted events.
+        assert_eq!(ledger.message_range(), Some((1, 6)));
+        assert!(ledger.overlaps_compaction(1, 6));
+
+        // A manual compaction picks a live span that does not overlap it.
+        let manual = ledger.compactable_range().expect("a compactable live span");
+        assert_eq!(manual, (5, 6));
+        assert!(!ledger.overlaps_compaction(manual.0, manual.1));
+
+        // Automatic selection clips to the earliest live span instead of
+        // returning a range that the overlap check would reject.
+        let auto = ledger
+            .auto_compact_range_tokens(0)
+            .expect("an automatic range");
+        assert_eq!(auto, (1, 1));
+        assert!(!ledger.overlaps_compaction(auto.0, auto.1));
     }
 
     #[test]
