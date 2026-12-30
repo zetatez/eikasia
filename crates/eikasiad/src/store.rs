@@ -71,6 +71,9 @@ pub struct Store {
     /// Rotating index into `readers`, so consecutive reads spread over the
     /// pool instead of all contending for slot 0.
     reader_next: AtomicUsize,
+    /// Payload strings decoded into `Value` while reading events. The raw
+    /// page path must not move this counter.
+    payload_parses: AtomicUsize,
     /// Serializes queued-prompt mutations in call order. `spawn_blocking`
     /// tasks can start out of order, so the async wrappers take this fair
     /// FIFO lock before hopping to the blocking pool: position allocation and
@@ -244,7 +247,94 @@ pub struct ShareRecord {
     pub revoked: bool,
 }
 
+/// One event row as it sits in SQLite: the payload stays the stored JSON text
+/// so a reader can splice it into a response without a Value round-trip.
+#[derive(Debug, Clone)]
+pub struct RawEvent {
+    pub seq: u64,
+    pub ts: i64,
+    pub kind: EventKind,
+    pub payload: String,
+}
+
 impl Store {
+    /// One page of events as stored JSON text, newest-first windows included,
+    /// without decoding each payload to a `Value`. `bytes_budget` stops the
+    /// page before the accumulated payload bytes exceed it when positive; the
+    /// row that would cross the budget is still returned if nothing was taken
+    /// yet, so a single huge event cannot stall a client.
+    pub fn events_raw_page(
+        &self,
+        id: &str,
+        before_seq: Option<u64>,
+        after_seq: u64,
+        limit: usize,
+        bytes_budget: usize,
+    ) -> Result<(Vec<RawEvent>, bool)> {
+        let limit = limit.max(1);
+        let fetch = limit.saturating_add(1).min(i64::MAX as usize) as i64;
+        let conn = self.read_conn();
+        let (sql, forward) = match before_seq {
+            Some(_) => (
+                "SELECT seq, ts, kind, payload FROM events
+                 WHERE session_id = ?1 AND seq < ?2 AND undone = 0
+                 ORDER BY seq DESC LIMIT ?3",
+                false,
+            ),
+            None => (
+                "SELECT seq, ts, kind, payload FROM events
+                 WHERE session_id = ?1 AND seq > ?2 AND undone = 0
+                 ORDER BY seq ASC LIMIT ?3",
+                true,
+            ),
+        };
+        let bound = match before_seq {
+            Some(before) => before.min(i64::MAX as u64) as i64,
+            None => after_seq.min(i64::MAX as u64) as i64,
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params![id, bound, fetch], |row| {
+            let kind: String = row.get(2)?;
+            Ok((
+                row.get::<_, i64>(0)? as u64,
+                row.get::<_, i64>(1)?,
+                kind,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut page = Vec::new();
+        let mut bytes = 0usize;
+        let mut truncated_by_bytes = false;
+        let mut cut = false;
+        for row in rows {
+            let (seq, ts, kind, payload) = row?;
+            if page.len() >= limit {
+                cut = true;
+                break;
+            }
+            let payload_bytes = payload.len();
+            if bytes_budget > 0 && bytes > 0 && bytes.saturating_add(payload_bytes) > bytes_budget {
+                truncated_by_bytes = true;
+                break;
+            }
+            bytes = bytes.saturating_add(payload_bytes);
+            let kind = kind.parse::<EventKind>().map_err(|_| {
+                anyhow::anyhow!("unknown event kind {kind:?} for session {} seq {seq}", id)
+            })?;
+            page.push(RawEvent {
+                seq,
+                ts,
+                kind,
+                payload,
+            });
+        }
+        if !forward {
+            page.reverse();
+        }
+        let has_more = cut || truncated_by_bytes;
+        Ok((page, has_more))
+    }
+
     /// Recover the connection after a panic instead of poisoning every later
     /// query. A transaction is rolled back when its guard drops, so the
     /// recovered connection is still usable.
@@ -726,8 +816,16 @@ impl Store {
             #[cfg(test)]
             fail_commits: AtomicUsize::new(0),
             prepare_requests: AtomicUsize::new(0),
+            payload_parses: AtomicUsize::new(0),
             boot_id: Uuid::new_v4().to_string(),
         })
+    }
+
+    /// Decode one stored payload, counting the parse so raw-page reads can be
+    /// asserted to skip it.
+    fn decode_payload(&self, payload: &str) -> Value {
+        self.payload_parses.fetch_add(1, Ordering::Relaxed);
+        serde_json::from_str(payload).unwrap_or(Value::Null)
     }
 
     /// `prepare_cached` with a counter, so tests can tell a statement prepared
@@ -3367,6 +3465,12 @@ impl Store {
         self.prepare_requests.load(Ordering::Relaxed)
     }
 
+    /// Test hook: how many stored event payloads were decoded to `Value`.
+    #[cfg(test)]
+    pub fn payload_parses(&self) -> usize {
+        self.payload_parses.load(Ordering::Relaxed)
+    }
+
     /// Make the next `n` commits roll back, for the retry and fallback tests.
     #[cfg(test)]
     pub fn fail_next_commits(&self, n: usize) {
@@ -3440,6 +3544,24 @@ impl Store {
         tokio::task::spawn_blocking(move || store.events_before(&id, before_seq, limit))
             .await
             .context("event query task failed")?
+    }
+
+    /// Async wrapper for raw-payload event pages (attach/events fast path).
+    pub async fn events_raw_page_async(
+        self: &Arc<Self>,
+        id: &str,
+        before_seq: Option<u64>,
+        after_seq: u64,
+        limit: usize,
+        bytes_budget: usize,
+    ) -> Result<(Vec<RawEvent>, bool)> {
+        let store = Arc::clone(self);
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            store.events_raw_page(&id, before_seq, after_seq, limit, bytes_budget)
+        })
+        .await
+        .context("event query task failed")?
     }
 
     /// Async wrapper for forward history pages.
@@ -3802,7 +3924,7 @@ impl Store {
                         format!("unknown event kind {kind:?}").into(),
                     )
                 })?,
-                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                payload: self.decode_payload(&payload),
             })
         })?;
         let mut events = Vec::new();
@@ -3834,7 +3956,7 @@ impl Store {
                                 format!("unknown event kind {kind:?}").into(),
                             )
                         })?,
-                        payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                        payload: self.decode_payload(&payload),
                     })
                 },
             )
@@ -3872,7 +3994,7 @@ impl Store {
                         format!("unknown event kind {kind:?}").into(),
                     )
                 })?,
-                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                payload: self.decode_payload(&payload),
             })
         })?;
         let mut events = Vec::new();
@@ -3913,7 +4035,7 @@ impl Store {
                         format!("unknown event kind {kind:?}").into(),
                     )
                 })?,
-                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                payload: self.decode_payload(&payload),
             })
         })?;
         let mut events = Vec::new();
@@ -3954,7 +4076,7 @@ impl Store {
                         format!("unknown event kind {kind:?}").into(),
                     )
                 })?,
-                payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                payload: self.decode_payload(&payload),
             })
         })?;
         let mut events = Vec::new();
@@ -4020,7 +4142,7 @@ impl Store {
                             format!("unknown event kind {kind:?}").into(),
                         )
                     })?,
-                    payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+                    payload: self.decode_payload(&payload),
                 })
             },
         )?;
@@ -5925,6 +6047,144 @@ mod tests {
             snapshots.iter().map(|event| event.seq).collect::<Vec<_>>(),
             vec![4]
         );
+    }
+
+    #[test]
+    fn events_raw_page_keeps_payload_text_and_pages_by_seq() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        for kind in [
+            EventKind::UserMessage,
+            EventKind::Snapshot,
+            EventKind::UserMessage,
+            EventKind::Snapshot,
+            EventKind::UserMessage,
+        ] {
+            store
+                .append_event("s1", kind, serde_json::json!({"text": "hello"}))
+                .unwrap();
+        }
+        let before = store.payload_parses();
+
+        // Forward page: ascending from after_seq, has_more when newer remain.
+        let (page, has_more) = store.events_raw_page("s1", None, 0, 2, 0).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(page[0].kind, EventKind::UserMessage);
+        assert_eq!(page[0].payload, r#"{"text":"hello"}"#);
+        assert!(has_more);
+
+        let (page, has_more) = store.events_raw_page("s1", None, 4, 2, 0).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![5]
+        );
+        assert!(!has_more);
+
+        // Backward page: newest window returned oldest-first with has_more when
+        // older events exist before the window.
+        let (page, has_more) = store
+            .events_raw_page("s1", Some(u64::MAX), 0, 2, 0)
+            .unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+        assert!(has_more);
+
+        let (page, has_more) = store.events_raw_page("s1", Some(2), 0, 2, 0).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(!has_more);
+        assert_eq!(
+            store.payload_parses(),
+            before,
+            "the raw page must not decode payloads into Value"
+        );
+    }
+
+    #[test]
+    fn events_raw_page_honours_byte_budget_and_returns_the_first_row() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        // Five ~1 KiB payloads: a 2.5 KiB budget keeps the first two and stops.
+        let blob = "x".repeat(1000);
+        for _ in 0..5 {
+            store
+                .append_event(
+                    "s1",
+                    EventKind::UserMessage,
+                    serde_json::json!({"text": blob}),
+                )
+                .unwrap();
+        }
+        let (page, has_more) = store
+            .events_raw_page("s1", Some(u64::MAX), 0, 2000, 2400)
+            .unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+        assert!(has_more, "stopping early on bytes must report has_more");
+
+        // Continuing from the oldest seq returned fills in the rest.
+        let (older, older_more) = store
+            .events_raw_page("s1", Some(page[0].seq), 0, 2000, 2400)
+            .unwrap();
+        assert_eq!(
+            older.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert!(older_more);
+        let (oldest, oldest_more) = store
+            .events_raw_page("s1", Some(older[0].seq), 0, 2000, 2400)
+            .unwrap();
+        assert_eq!(
+            oldest.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(!oldest_more);
+
+        // The first row is always returned even when it alone exceeds the
+        // budget, so a single huge event cannot stall a client.
+        let (single, has_more) = store.events_raw_page("s1", Some(2), 0, 2000, 10).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].seq, 1);
+        assert!(!has_more);
+    }
+
+    #[test]
+    fn events_raw_page_skips_undone_rows_and_filters_by_session() {
+        let store = Store::in_memory().unwrap();
+        store.create_session(&session("s1")).unwrap();
+        store.create_session(&session("s2")).unwrap();
+        for i in 0..4u64 {
+            store
+                .append_event("s1", EventKind::UserMessage, serde_json::json!({"i": i}))
+                .unwrap();
+        }
+        store
+            .append_event(
+                "s2",
+                EventKind::UserMessage,
+                serde_json::json!({"other": true}),
+            )
+            .unwrap();
+        // Undo the newest turn: seq 4 becomes invisible to every reader.
+        store.rewind_to("s1", 4, 1).unwrap();
+        let (page, has_more) = store.events_raw_page("s1", None, 0, 10, 0).unwrap();
+        assert_eq!(
+            page.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(!has_more);
+        let (page, _) = store.events_raw_page("s2", None, 0, 10, 0).unwrap();
+        assert_eq!(page.len(), 1);
+        assert!(page[0].payload.contains("other"));
     }
 
     #[test]

@@ -758,6 +758,7 @@ impl TestClient {
                     id: response_id,
                     result,
                     error,
+                    ..
                 }) if response_id == id => {
                     if let Some(error) = error {
                         anyhow::bail!("{}: {}", error.code, error.message);
@@ -798,6 +799,7 @@ impl TestClient {
                     id: response_id,
                     result,
                     error,
+                    ..
                 }) if response_id == id => {
                     if let Some(error) = error {
                         return Ok(error.code);

@@ -295,6 +295,7 @@ mod tests {
             id: 1,
             result: Some(json!({"ok": true})),
             error: None,
+            raw_result: None,
         })
         .unwrap();
         let outcome = task.await.unwrap();

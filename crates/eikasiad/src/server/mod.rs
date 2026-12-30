@@ -120,6 +120,12 @@ const MAX_EVENTS_PAGE: usize = 5_000;
 /// reachable through `session.events` with `before_seq`, and `has_more` on the
 /// reply says the window is partial. An explicit `tail` is honoured unchanged.
 const DEFAULT_ATTACH_EVENTS: usize = 2_000;
+/// Byte budget for one `session.attach` / `session.events` page's stored
+/// payloads. A page stops early once the accumulated payload text would cross
+/// this limit, with `has_more` telling the client to continue from the oldest
+/// (or newest, for forward paging) sequence it already holds. The first event
+/// is always returned so a single huge event cannot stall a client.
+const EVENT_PAGE_BYTE_BUDGET: usize = 4 * 1024 * 1024;
 /// Upper bound for `session.wait`. A caller that asks for more has probably
 /// confused seconds with milliseconds, and a day is longer than any turn.
 const MAX_WAIT_SECS: u64 = 24 * 60 * 60;

@@ -884,17 +884,17 @@ async fn rest_call(
     scope: TokenScope,
     origin: Origin,
 ) -> std::result::Result<Value, RestError> {
-    let response = daemon
+    let mut response = daemon
         .handle_remote_scoped(&Request::new(0, method, params), scope, origin)
         .await;
-    if let Some(error) = response.error {
+    if let Some(error) = response.error.take() {
         return Err(RestError::new(
             rest_status(&error.code),
             &error.code,
             error.message,
         ));
     }
-    Ok(response.result.unwrap_or(Value::Null))
+    Ok(response.into_result())
 }
 
 /// Owner-scoped image bytes: `GET /api/v1/blob/<session_id>/<blob>`.

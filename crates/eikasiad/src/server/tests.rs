@@ -3334,3 +3334,177 @@ async fn sweep_retention_prunes_events_only_when_events_days_is_set() {
         .all(|event| event.kind == EventKind::UserMessage));
     let _ = std::fs::remove_dir_all(&daemon.data_dir);
 }
+
+/// `session.attach` / `session.events` serve stored payload text directly:
+/// no payload `Value` parse, byte budget capped with a correct `has_more`, and
+/// paging from the oldest returned sequence recovers the rest.
+#[tokio::test]
+async fn raw_attach_and_events_skip_payload_parses_and_respect_the_byte_budget() {
+    let daemon = test_daemon(Config::default()).await.expect("test daemon");
+    let session = eikasia_core::Session::new("s-raw", "raw", "/tmp");
+    daemon.store.create_session(&session).unwrap();
+    let blob = "x".repeat(1000);
+    for i in 0..12u64 {
+        daemon
+            .store
+            .append_event(
+                "s-raw",
+                EventKind::UserMessage,
+                serde_json::json!({"text": format!("{i}-{blob}")}),
+            )
+            .unwrap();
+    }
+    let before_parses = daemon.store.payload_parses();
+
+    // 4 MiB budget is far above 12 KiB: every event fits and no payload is
+    // parsed into a Value.
+    let response = daemon
+        .handle_from(
+            &Request::new(
+                1,
+                "session.attach",
+                serde_json::json!({"session_id": "s-raw"}),
+            ),
+            Origin::Local,
+        )
+        .await;
+    assert!(response.error.is_none(), "{:?}", response.error);
+    let line = serde_json::to_string(&response).unwrap();
+    let value: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(value["result"]["events"].as_array().unwrap().len(), 12);
+    assert_eq!(value["result"]["has_more"], serde_json::json!(false));
+    assert_eq!(value["result"]["session"]["id"], "s-raw");
+    assert!(value["result"]["queued"].is_array());
+    assert_eq!(
+        daemon.store.payload_parses(),
+        before_parses,
+        "raw attach must not decode event payloads to Value"
+    );
+
+    // A budget smaller than the page stops early and reports has_more; the
+    // oldest returned seq lets the client fetch the remainder via before_seq.
+    let response = daemon
+        .handle_from(
+            &Request::new(
+                2,
+                "session.events",
+                serde_json::json!({
+                    "session_id": "s-raw",
+                    "limit": 200,
+                }),
+            ),
+            Origin::Local,
+        )
+        .await;
+    assert!(response.error.is_none());
+    let first: Value = serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
+    assert_eq!(first["result"]["events"].as_array().unwrap().len(), 12);
+    assert_eq!(first["result"]["has_more"], serde_json::json!(false));
+    assert_eq!(
+        daemon.store.payload_parses(),
+        before_parses,
+        "raw session.events must not decode event payloads to Value"
+    );
+
+    // Huge payloads: each event is over the 4 MiB page budget when four of
+    // them accumulate, so attach returns only the newest subset with has_more.
+    let big = "y".repeat(1_500_000);
+    daemon
+        .store
+        .append_event(
+            "s-raw",
+            EventKind::UserMessage,
+            serde_json::json!({"text": big}),
+        )
+        .unwrap();
+    for _ in 0..4 {
+        daemon
+            .store
+            .append_event(
+                "s-raw",
+                EventKind::UserMessage,
+                serde_json::json!({"text": big}),
+            )
+            .unwrap();
+    }
+    let response = daemon
+        .handle_from(
+            &Request::new(
+                3,
+                "session.attach",
+                serde_json::json!({"session_id": "s-raw"}),
+            ),
+            Origin::Local,
+        )
+        .await;
+    let attached: Value = serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
+    let events = attached["result"]["events"].as_array().unwrap();
+    assert!(
+        events.len() < 5,
+        "byte budget must stop before all five huge events: {}",
+        events.len()
+    );
+    assert!(!events.is_empty(), "first event is always returned");
+    assert_eq!(attached["result"]["has_more"], serde_json::json!(true));
+    let oldest = events[0]["seq"].as_u64().unwrap();
+    assert!(oldest > 1, "newest window keeps the tail");
+
+    // Continue backwards from the oldest returned seq until has_more clears.
+    let mut cursor = oldest;
+    let mut seen = events.len();
+    loop {
+        let response = daemon
+            .handle_from(
+                &Request::new(
+                    4,
+                    "session.events",
+                    serde_json::json!({
+                        "session_id": "s-raw",
+                        "before_seq": cursor,
+                        "limit": 200,
+                    }),
+                ),
+                Origin::Local,
+            )
+            .await;
+        let page: Value = serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
+        let page_events = page["result"]["events"].as_array().unwrap();
+        if let Some(first_seq) = page_events.first().and_then(|e| e["seq"].as_u64()) {
+            assert!(first_seq < cursor);
+            cursor = first_seq;
+            seen += page_events.len();
+        }
+        if page["result"]["has_more"] == serde_json::json!(false) {
+            break;
+        }
+    }
+    assert_eq!(
+        seen, 17,
+        "paging must recover every stored event exactly once"
+    );
+
+    // A forward `after_seq` page also honours the byte budget and advances.
+    let response = daemon
+        .handle_from(
+            &Request::new(
+                5,
+                "session.events",
+                serde_json::json!({
+                    "session_id": "s-raw",
+                    "after_seq": 0,
+                    "limit": 200,
+                }),
+            ),
+            Origin::Local,
+        )
+        .await;
+    let page: Value = serde_json::from_str(&serde_json::to_string(&response).unwrap()).unwrap();
+    let page_events = page["result"]["events"].as_array().unwrap();
+    // 12 small events (~1 KiB each) fit, plus two 1.5 MB events; the third
+    // huge one would cross the 4 MiB budget, so has_more stays true.
+    assert_eq!(page_events.len(), 14);
+    assert_eq!(page["result"]["has_more"], serde_json::json!(true));
+    assert_eq!(page_events[0]["seq"], serde_json::json!(1));
+
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}

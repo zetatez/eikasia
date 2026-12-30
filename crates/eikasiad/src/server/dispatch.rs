@@ -8,12 +8,39 @@ struct ApplyPatchParams {
     unstage: bool,
 }
 
+#[allow(clippy::needless_range_loop)]
+fn append_raw_events(
+    out: &mut String,
+    session_id: &str,
+    events: &[crate::store::RawEvent],
+) -> Result<()> {
+    use std::fmt::Write as _;
+    let session = serde_json::to_string(session_id)?;
+    for (index, event) in events.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"session_id\":{session},\"seq\":{},\"ts\":{},\"kind\":\"{}\",\"payload\":{}}}",
+            event.seq,
+            event.ts,
+            event.kind.as_str(),
+            event.payload
+        );
+    }
+    Ok(())
+}
+
 impl Daemon {
     pub(super) async fn handle_from(
         self: &Arc<Self>,
         request: &Request,
         origin: Origin,
     ) -> Response {
+        if let Some(response) = self.raw_event_page(request).await {
+            return response;
+        }
         match self.dispatch(request, origin).await {
             Ok(result) => Response::ok(request.id, result),
             Err(err) => match err.downcast_ref::<RpcError>() {
@@ -21,6 +48,129 @@ impl Daemon {
                 None => Response::err(request.id, "internal", format!("{err:#}")),
             },
         }
+    }
+
+    /// `session.attach` and `session.events` answered straight from the stored
+    /// payload JSON text: the event list is spliced into the result instead of
+    /// decoding every row to a `Value` and re-encoding it. The wire shape is
+    /// the same as [`AttachResult`] / [`EventsResult`].
+    async fn raw_event_page(&self, request: &Request) -> Option<Response> {
+        let method = request.method.as_str();
+        if method != "session.attach" && method != "session.events" {
+            return None;
+        }
+        let result = if method == "session.attach" {
+            self.raw_attach(request).await
+        } else {
+            self.raw_events(request).await
+        };
+        Some(match result {
+            Ok(raw) => Response::ok_raw(request.id, raw),
+            Err(err) => match err.downcast_ref::<RpcError>() {
+                Some(rpc) => Response::err(request.id, rpc.code.clone(), rpc.message.clone()),
+                None => Response::err(request.id, "internal", format!("{err:#}")),
+            },
+        })
+    }
+
+    async fn raw_attach(&self, request: &Request) -> Result<String> {
+        let params: AttachParams = parse_params(request.params.clone())?;
+        let session = self.require_session(&params.session_id)?;
+        // Opening a session is the signal retention treats as "still wanted".
+        self.store.touch_session_access(&params.session_id)?;
+        let (events, has_more) = match params.since_seq {
+            // A resync delta is bounded only by the log itself: the caller
+            // already holds the transcript and takes every newer event.
+            Some(since_seq) => {
+                self.store
+                    .events_raw_page_async(&params.session_id, None, since_seq, usize::MAX, 0)
+                    .await?
+            }
+            None => {
+                self.store
+                    .events_raw_page_async(
+                        &params.session_id,
+                        Some(u64::MAX),
+                        0,
+                        params.tail.unwrap_or(DEFAULT_ATTACH_EVENTS),
+                        EVENT_PAGE_BYTE_BUDGET,
+                    )
+                    .await?
+            }
+        };
+        let queued: Vec<String> = self
+            .store
+            .list_queued(&params.session_id)?
+            .into_iter()
+            .map(|prompt| prompt.text)
+            .collect();
+        let goal = self.store.goal(&params.session_id)?;
+        let mut out = String::with_capacity(
+            256 + events
+                .iter()
+                .map(|event| event.payload.len() + 96)
+                .sum::<usize>(),
+        );
+        out.push_str("{\"session\":");
+        out.push_str(&serde_json::to_string(&session)?);
+        out.push_str(",\"events\":[");
+        append_raw_events(&mut out, &session.id, &events)?;
+        out.push_str("],\"has_more\":");
+        out.push_str(if has_more { "true" } else { "false" });
+        out.push_str(",\"queued\":");
+        out.push_str(&serde_json::to_string(&queued)?);
+        if let Some(goal) = &goal {
+            out.push_str(",\"goal\":");
+            out.push_str(&serde_json::to_string(goal)?);
+        }
+        out.push('}');
+        Ok(out)
+    }
+
+    async fn raw_events(&self, request: &Request) -> Result<String> {
+        let params: EventsParams = parse_params(request.params.clone())?;
+        self.require_session(&params.session_id)?;
+        let limit = params
+            .limit
+            .unwrap_or(MAX_EVENTS_PAGE)
+            .clamp(1, MAX_EVENTS_PAGE);
+        let (events, has_more) = match params.before_seq {
+            Some(before_seq) => {
+                self.store
+                    .events_raw_page_async(
+                        &params.session_id,
+                        Some(before_seq),
+                        0,
+                        limit,
+                        EVENT_PAGE_BYTE_BUDGET,
+                    )
+                    .await?
+            }
+            None => {
+                self.store
+                    .events_raw_page_async(
+                        &params.session_id,
+                        None,
+                        params.after_seq,
+                        limit,
+                        EVENT_PAGE_BYTE_BUDGET,
+                    )
+                    .await?
+            }
+        };
+        let session_id = params.session_id;
+        let mut out = String::with_capacity(
+            64 + events
+                .iter()
+                .map(|event| event.payload.len() + 96)
+                .sum::<usize>(),
+        );
+        out.push_str("{\"events\":[");
+        append_raw_events(&mut out, &session_id, &events)?;
+        out.push_str("],\"has_more\":");
+        out.push_str(if has_more { "true" } else { "false" });
+        out.push('}');
+        Ok(out)
     }
 
     pub(super) async fn dispatch(

@@ -179,13 +179,38 @@ impl ErrorObject {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Response {
     pub id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorObject>,
+    /// Pre-encoded JSON result. Serialized in place of `result` when set so a
+    /// large payload (an event page) never round-trips through `Value`.
+    #[serde(skip)]
+    pub raw_result: Option<Arc<serde_json::value::RawValue>>,
+}
+
+/// Serializes `Response` with the raw result spliced in verbatim when set.
+impl Serialize for Response {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let fields = 1
+            + usize::from(self.result.is_some() || self.raw_result.is_some())
+            + usize::from(self.error.is_some());
+        let mut state = serializer.serialize_struct("Response", fields)?;
+        state.serialize_field("id", &self.id)?;
+        if let Some(raw) = &self.raw_result {
+            state.serialize_field("result", raw.as_ref())?;
+        } else if let Some(result) = &self.result {
+            state.serialize_field("result", result)?;
+        }
+        if let Some(error) = &self.error {
+            state.serialize_field("error", error)?;
+        }
+        state.end()
+    }
 }
 
 impl Response {
@@ -194,6 +219,27 @@ impl Response {
             id,
             result: Some(serde_json::to_value(result).unwrap_or(Value::Null)),
             error: None,
+            raw_result: None,
+        }
+    }
+
+    /// Answer with already-serialized JSON text. The text is validated once
+    /// here and then written verbatim as `result`, so a large page is parsed
+    /// without ever becoming a `Value` tree.
+    pub fn ok_raw(id: u64, result: String) -> Self {
+        match serde_json::value::RawValue::from_string(result) {
+            Ok(raw) => Self {
+                id,
+                result: None,
+                error: None,
+                raw_result: Some(Arc::from(raw)),
+            },
+            Err(err) => Self {
+                id,
+                result: None,
+                error: Some(ErrorObject::new("internal", err.to_string())),
+                raw_result: None,
+            },
         }
     }
 
@@ -202,11 +248,22 @@ impl Response {
             id,
             result: None,
             error: Some(ErrorObject::new(code, message)),
+            raw_result: None,
         }
     }
 
     pub fn is_error(&self) -> bool {
         self.error.is_some()
+    }
+
+    /// The result as a `Value`, decoding the raw form when that is what was
+    /// stored. Used by in-process callers (REST facade, tests) that do not
+    /// serialize the response to bytes.
+    pub fn into_result(self) -> Value {
+        if let Some(raw) = self.raw_result {
+            return serde_json::from_str(raw.get()).unwrap_or(Value::Null);
+        }
+        self.result.unwrap_or(Value::Null)
     }
 }
 
@@ -1796,6 +1853,45 @@ mod tests {
         let line = serde_json::to_string(&note).unwrap();
         let back: ServerMessage = serde_json::from_str(&line).unwrap();
         assert!(matches!(back, ServerMessage::Notification(n) if n.method == "session.updated"));
+    }
+
+    #[test]
+    fn response_ok_raw_serializes_like_an_equivalent_value() {
+        let value = json!({
+            "events": [
+                {"session_id": "s1", "seq": 1, "ts": 5, "kind": "user_message", "payload": {"text": "hi"}},
+                {"session_id": "s1", "seq": 2, "ts": 6, "kind": "assistant_message", "payload": {"text": "yo"}}
+            ],
+            "has_more": true
+        });
+        let text = serde_json::to_string(&value).unwrap();
+        let raw = Response::ok_raw(9, text);
+        let plain = Response::ok(9, value);
+        let raw_line = serde_json::to_string(&raw).unwrap();
+        let plain_line = serde_json::to_string(&plain).unwrap();
+        assert_eq!(raw_line, plain_line, "wire bytes must match Response::ok");
+
+        // Decoding the wire form restores the same `result` and no error.
+        let back: Response = serde_json::from_str(&raw_line).unwrap();
+        assert!(back.error.is_none());
+        assert_eq!(back.result.as_ref().unwrap()["has_more"], json!(true));
+        assert_eq!(
+            back.result.as_ref().unwrap()["events"][0]["payload"]["text"],
+            json!("hi")
+        );
+        assert_eq!(raw.into_result()["events"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn response_ok_raw_rejects_text_that_is_not_one_json_value() {
+        // Not valid JSON: the response carries an error instead of emitting a
+        // malformed `result` field.
+        let bad = Response::ok_raw(1, "not json".to_string());
+        assert!(bad.is_error());
+        let line = serde_json::to_string(&bad).unwrap();
+        let back: Response = serde_json::from_str(&line).unwrap();
+        assert!(back.result.is_none());
+        assert!(back.error.is_some());
     }
 
     #[test]
