@@ -674,6 +674,56 @@ fn command_palette_groups_common_first() {
 }
 
 #[test]
+fn command_palette_uses_help_spacing_and_command_hit_boxes() {
+    let mut app = App::new(None);
+    let mut picker = Picker::new(PickerKind::Commands);
+    picker.items = vec![
+        command_header("common"),
+        PickerItem::new("help")
+            .with_label("/help")
+            .with_detail("search the reference"),
+        command_header("files & search"),
+        PickerItem::new("fzf")
+            .with_label("/fzf")
+            .with_detail("browse workspace files"),
+    ];
+    picker.selected = 1;
+    app.picker = Some(picker);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    terminal
+        .draw(|frame| app.draw_picker(frame, frame.area()))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let row_text = |y| {
+        (0..100)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    let (help, help_index) = app.picker_row_areas[0];
+    let (fzf, fzf_index) = app.picker_row_areas[1];
+    assert_eq!((help_index, fzf_index), (1, 3));
+    assert_eq!(
+        fzf.y,
+        help.y + 3,
+        "blank row and section header separate groups"
+    );
+    assert!(row_text(help.y - 1).contains("common  1"));
+    assert!(row_text(fzf.y - 1).contains("files & search  1"));
+    assert!(!row_text(help.y + 1).contains("files & search"));
+    let text = row_text(help.y);
+    assert!(text.contains("/help search the reference"), "{text}");
+    assert_eq!(buffer[(help.x + 2, help.y)].fg, composer_accent(app.theme));
+
+    // Scrolling through display-only spacing still exposes the selected command.
+    app.picker.as_mut().unwrap().selected = 3;
+    let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 8)).unwrap();
+    short
+        .draw(|frame| app.draw_picker(frame, frame.area()))
+        .unwrap();
+    assert!(app.picker_row_areas.iter().any(|(_, index)| *index == 3));
+}
+
+#[test]
 fn default_theme_keeps_the_prompt_transparent() {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(None);

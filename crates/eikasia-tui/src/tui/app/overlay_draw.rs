@@ -904,10 +904,19 @@ impl App {
             .filter(|picker| picker.kind == PickerKind::Plugin)
             .and_then(|picker| picker.provider.as_ref())
             .map(|provider| provider.title.clone());
+        let count = if kind == PickerKind::Commands {
+            let picker = self.picker.as_ref().unwrap();
+            filtered
+                .iter()
+                .filter(|&&index| !is_command_header(&picker.items[index]))
+                .count()
+        } else {
+            filtered.len()
+        };
         let title = format!(
             " {} ({}) ",
             provider_title.as_deref().unwrap_or_else(|| kind.title()),
-            filtered.len()
+            count
         );
         let hint = if provider_title.is_some() {
             "type to search · Enter choose · Esc close"
@@ -947,14 +956,16 @@ impl App {
             muted,
             dialog_bg,
         );
-        let (list_area, preview_area) = if body.width >= 64 && kind.shows_preview() {
-            let list_width = picker_list_width(kind, body.width);
-            let columns = Layout::horizontal([Constraint::Length(list_width), Constraint::Min(0)])
-                .split(body);
-            (columns[0], Some(columns[1]))
-        } else {
-            (body, None)
-        };
+        let (list_area, preview_area) =
+            if body.width >= 64 && kind.shows_preview() && kind != PickerKind::Commands {
+                let list_width = picker_list_width(kind, body.width);
+                let columns =
+                    Layout::horizontal([Constraint::Length(list_width), Constraint::Min(0)])
+                        .split(body);
+                (columns[0], Some(columns[1]))
+            } else {
+                (body, None)
+            };
 
         if filtered.is_empty() {
             let text = if loading {
@@ -968,6 +979,8 @@ impl App {
                 Paragraph::new(text).style(Style::default().fg(muted).bg(dialog_bg)),
                 list_area,
             );
+        } else if kind == PickerKind::Commands {
+            self.draw_command_rows(frame, list_area, &filtered, selected);
         } else {
             // Build rows only for the visible window. A file picker can hold
             // thousands of rows, and every idle frame used to rebuild them all
@@ -1065,6 +1078,129 @@ impl App {
         // The picker covers the transcript, which may have been redrawn by the
         // image pipeline; resend the whole popup so its border stays on top.
         repaint_overlay(frame, rect);
+    }
+
+    /// Help-style command rows. Spacer rows are display-only: selection and
+    /// mouse hit boxes still refer to the filtered command list.
+    fn draw_command_rows(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        filtered: &[usize],
+        selected: usize,
+    ) {
+        let Some(picker) = self.picker.as_mut() else {
+            return;
+        };
+        let mut display = Vec::with_capacity(filtered.len() + 8);
+        for (ordinal, &index) in filtered.iter().enumerate() {
+            if is_command_header(&picker.items[index]) && !display.is_empty() {
+                display.push(None);
+            }
+            display.push(Some(ordinal));
+        }
+        let height = area.height as usize;
+        if height == 0 || area.width == 0 {
+            return;
+        }
+        let selected_row = display
+            .iter()
+            .position(|ordinal| *ordinal == Some(selected))
+            .unwrap_or(0);
+        let mut start = picker.scroll.min(display.len().saturating_sub(height));
+        if selected_row < start {
+            start = selected_row;
+        } else if selected_row >= start + height {
+            start = selected_row + 1 - height;
+        }
+        picker.scroll = start;
+        let width = area.width as usize;
+        // As in help, keep the key column stable while filtering and leave
+        // room for descriptions on narrow terminals.
+        let key_width = picker
+            .items
+            .iter()
+            .filter(|item| !is_command_header(item))
+            .map(|item| glyphs::width(&item.label))
+            .max()
+            .unwrap_or(0)
+            .min(HELP_KEY_MAX)
+            .min(width.saturating_sub(3) / 2);
+        let theme = self.theme;
+        let accent = composer_accent(theme);
+        let muted = composer_muted(theme);
+        let text = composer_text(theme);
+        let show_scores = picker_query_parts(PickerKind::Commands, &picker.query).0;
+        let mut lines = Vec::with_capacity(height);
+        for (offset, ordinal) in display.iter().skip(start).take(height).enumerate() {
+            let Some(ordinal) = *ordinal else {
+                lines.push(Line::default());
+                continue;
+            };
+            let index = filtered[ordinal];
+            let item = &picker.items[index];
+            if is_command_header(item) {
+                let count = filtered[ordinal + 1..]
+                    .iter()
+                    .take_while(|&&index| !is_command_header(&picker.items[index]))
+                    .count();
+                let prefix = format!("{}{}  {count} ", glyphs::pick("▍ ", "| "), item.label);
+                lines.push(Line::from(vec![
+                    Span::styled(glyphs::pick("▍ ", "| "), Style::default().fg(accent)),
+                    Span::styled(
+                        item.label.clone(),
+                        Style::default().fg(accent).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("  {count} "), Style::default().fg(muted)),
+                    Span::styled(
+                        glyphs::repeat_to(
+                            glyphs::current().rule,
+                            width.saturating_sub(glyphs::width(&prefix)),
+                        ),
+                        Style::default().fg(muted),
+                    ),
+                ]));
+                continue;
+            }
+            self.picker_row_areas.push((
+                Rect::new(area.x, area.y + offset as u16, area.width, 1),
+                ordinal,
+            ));
+            let mut line = Line::from(vec![
+                Span::styled(
+                    if ordinal == selected {
+                        glyphs::pick("› ", "> ")
+                    } else {
+                        "  "
+                    },
+                    Style::default().fg(if ordinal == selected { accent } else { muted }),
+                ),
+                Span::styled(
+                    format!("{} ", pad_to(&truncate(&item.label, key_width), key_width)),
+                    Style::default().fg(accent).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    item.detail.clone().unwrap_or_default(),
+                    Style::default().fg(text),
+                ),
+            ]);
+            if show_scores {
+                if let Some(score) = picker.filter.scores.get(index) {
+                    line.spans.push(Span::styled(
+                        format!("  #{score}"),
+                        Style::default().fg(muted),
+                    ));
+                }
+            }
+            if ordinal == selected {
+                line = line.style(Style::default().bg(composer_selection(theme)));
+            }
+            lines.push(line);
+        }
+        frame.render_widget(
+            Paragraph::new(lines).style(Style::default().fg(text).bg(dialog_background(theme))),
+            area,
+        );
     }
 
     pub(super) fn picker_rows(
