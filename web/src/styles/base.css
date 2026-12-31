@@ -126,7 +126,7 @@ button.primary, button.ghost, button.danger, button.tiny-button, button.small-bu
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent, #fff);
   font-weight: 600;
 }
 button.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
@@ -137,7 +137,7 @@ button.danger {
   border-color: var(--error-border);
   color: var(--error);
 }
-button.danger:hover:not(:disabled) { background: var(--error); color: #fff; }
+button.danger:hover:not(:disabled) { background: var(--error); color: var(--on-error, #fff); }
 button.tiny-button, button.small-button { min-height: 24px; padding: 2px 7px; font-size: var(--font-xs); }
 button.danger.tiny-button { background: var(--error-bg); }
 button.danger.tiny-button:hover:not(:disabled) { background: var(--error); }

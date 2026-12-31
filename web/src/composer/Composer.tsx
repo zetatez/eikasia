@@ -886,6 +886,9 @@ export function Composer({ session }: { session: Session }) {
   const planModel = session.plan_model ?? null;
   const agent = session.agent ?? null;
   const model = session.model ?? null;
+  const mode = session.mode ?? "build";
+  const interrupt = session.interrupt ?? "always";
+  const worktree = session.worktree ?? null;
 
   return (
     <div
@@ -1015,7 +1018,7 @@ export function Composer({ session }: { session: Session }) {
           <select
             className="mode-select"
             aria-label="Permission mode"
-            value={session.mode ?? "build"}
+            value={mode}
             disabled={modeBusy}
             onChange={(event) => void setMode(event.target.value as SessionMode)}
             title="Permission mode"
@@ -1031,7 +1034,10 @@ export function Composer({ session }: { session: Session }) {
             aria-label={model ? `Model ${model}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
-            {model ? shortModelName(model) : "model"}
+            <span className="composer-chip-label">model</span>
+            <span className="composer-chip-value">
+              {model ? shortModelName(model) : "default"}
+            </span>
           </button>
           {planModel ? (
             <button
@@ -1052,6 +1058,16 @@ export function Composer({ session }: { session: Session }) {
             >
               {agent}
             </button>
+          ) : null}
+          <span className="composer-chip composer-chip-static" title={`Interrupt policy: ${interrupt}`} aria-label={`Interrupt policy ${interrupt}`}>
+            <span className="composer-chip-label">interrupt</span>
+            <span className="composer-chip-value">{interrupt}</span>
+          </span>
+          {worktree ? (
+            <span className="composer-chip composer-chip-static" title={`Worktree branch: ${worktree}`} aria-label={`Worktree branch ${worktree}`}>
+              <span className="composer-chip-label">branch</span>
+              <span className="composer-chip-value">{worktree}</span>
+            </span>
           ) : null}
           <details className="row-menu composer-more">
             <summary className="icon-button tiny" aria-label="More model options" title="More model options">

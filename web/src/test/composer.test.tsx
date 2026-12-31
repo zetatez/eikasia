@@ -181,6 +181,46 @@ describe("Composer toolbar", () => {
     // Interrupt policy is not an inline chip.
     expect(screen.queryByText(/interrupt:/)).toBeNull();
   });
+
+  it("keeps the current model readable in narrow layouts and shows interrupt and branch", () => {
+    const runtime = makeRuntime({ state: initialAppState() });
+    const { rerender } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer
+          session={withModel({
+            model: "openai/gpt-5",
+            interrupt: "never",
+            worktree: "feat/bottom-bar",
+          })}
+        />
+      </RuntimeTestProvider>,
+    );
+    const modelChip = screen.getByRole("button", { name: "Model openai/gpt-5" });
+    expect(modelChip).toHaveTextContent("model");
+    expect(modelChip).toHaveTextContent("gpt-5");
+    expect(modelChip).toHaveAttribute("title", "Model: openai/gpt-5 (click to choose)");
+    expect(screen.getByLabelText("Interrupt policy never")).toHaveTextContent("never");
+    expect(screen.getByLabelText("Worktree branch feat/bottom-bar")).toHaveTextContent(
+      "feat/bottom-bar",
+    );
+
+    rerender(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer
+          session={withModel({
+            model: "anthropic/claude-sonnet-4",
+            interrupt: "focused",
+            worktree: null,
+          })}
+        />
+      </RuntimeTestProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Model anthropic/claude-sonnet-4" })).toHaveTextContent(
+      "claude-sonnet-4",
+    );
+    expect(screen.getByLabelText("Interrupt policy focused")).toHaveTextContent("focused");
+    expect(screen.queryByLabelText(/Worktree branch/)).toBeNull();
+  });
 });
 
 describe("Composer double Escape recalls the last queued prompt", () => {

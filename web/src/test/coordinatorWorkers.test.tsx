@@ -1,0 +1,167 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { Session } from "../../../clients/ts/src/index.ts";
+import { emptyTranscript, initialAppState } from "../state/store";
+import { CoordinatorWorkers, deriveWorkers } from "../transcript/CoordinatorWorkers";
+import { Transcript } from "../transcript/Transcript";
+import { RuntimeTestProvider, makeRuntime } from "./helpers";
+
+function session(id: string, patch: Partial<Session> = {}): Session {
+  return {
+    id,
+    name: id,
+    cwd: "/repo",
+    status: "idle",
+    model: "test-model",
+    plan_model: null,
+    parent_id: null,
+    forked_from_seq: null,
+    worktree: null,
+    origin: "user",
+    mode: "build",
+    interrupt: "always",
+    agent: null,
+    archived: false,
+    project_id: "p1",
+    role: "worker",
+    name_source: "manual",
+    auto_name_turns: 0,
+    created_at: 1,
+    updated_at: 1,
+    ...patch,
+  } as Session;
+}
+
+function stateWith(sessions: Session[], transcripts: Record<string, any> = {}) {
+  const base = initialAppState();
+  const rows = sessions.map((row) => ({
+    ...emptyTranscript(row),
+    loaded: true,
+    ...(transcripts[row.id] ?? {}),
+  }));
+  return {
+    ...base,
+    activeCwd: "/repo",
+    sessions,
+    transcripts: Object.fromEntries(sessions.map((row, index) => [row.id, rows[index]])),
+  };
+}
+
+describe("CoordinatorWorkers", () => {
+  it("shows only active, non-agent workers of the coordinator's project", () => {
+    const workers = deriveWorkers(
+      "p1",
+      [
+        session("c1", { role: "coordinator", status: "running" }),
+        session("w-run", { status: "running" }),
+        session("w-queue", { status: "idle" }),
+        session("w-approval", { status: "awaiting_approval" }),
+        session("w-idle", { status: "idle" }),
+        session("w-agent", { status: "running", origin: "agent" }),
+        session("w-other", { status: "running", project_id: "p2" }),
+      ],
+      {
+        "w-queue": { queued: ["next"] },
+        "w-approval": { pendingApprovals: [{ summary: "apply patch" }] },
+      },
+    );
+    expect(workers.map((worker) => worker.id)).toEqual(["w-run", "w-queue", "w-approval"]);
+    expect(workers[0].detail).toBe("thinking…");
+    expect(workers[1].queued).toBe(1);
+    expect(workers[2].attention).toBe(true);
+    expect(workers[2].detail).toBe("awaiting approval: apply patch");
+  });
+
+  it("reflects worker transitions to completed/failed and hides the strip when none remain", () => {
+    const running = session("w1", { status: "running" });
+    expect(deriveWorkers("p1", [running], {})).toHaveLength(1);
+    for (const status of ["idle", "error", "paused"] as const) {
+      expect(deriveWorkers("p1", [{ ...running, status }], {})).toHaveLength(0);
+    }
+  });
+
+  it("renders nothing for a non-coordinator session", () => {
+    const runtime = makeRuntime({
+      state: stateWith([session("w1", { status: "running" })]),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="w1" />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelector(".worker-strip")).toBeNull();
+  });
+
+  it("hides the strip when a coordinator has no active workers", () => {
+    const runtime = makeRuntime({
+      state: stateWith([
+        session("c1", { role: "coordinator" }),
+        session("w-idle", { status: "idle" }),
+      ]),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="c1" />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelector(".worker-strip")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Running sub-sessions" })).toBeNull();
+  });
+
+  it("shows running workers and expands/collapses on click", () => {
+    const openSession = vi.fn(async () => undefined);
+    const runtime = makeRuntime({
+      state: stateWith([
+        session("c1", { role: "coordinator", status: "running" }),
+        session("worker-a", { name: "alpha", status: "running" }),
+        session("worker-b", { name: "beta", status: "awaiting_input" }),
+      ]),
+      openSession,
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="c1" />
+      </RuntimeTestProvider>,
+    );
+    expect(screen.getByRole("region", { name: "Running sub-sessions" })).toBeInTheDocument();
+    expect(screen.getByText("alpha")).toBeInTheDocument();
+    expect(screen.getByText("beta")).toBeInTheDocument();
+    expect(container.querySelectorAll(".worker-tile")).toHaveLength(2);
+    expect(container.querySelector(".worker-strip-detail")).toBeNull();
+
+    const toggle = screen.getByRole("button", { name: /Sub-sessions/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelectorAll(".worker-detail-row")).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]);
+    expect(openSession).toHaveBeenCalledWith("worker-a", { focus: true });
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".worker-strip-detail")).toBeNull();
+  });
+
+  it("collapses expansion when the coordinator session changes", () => {
+    const openSession = vi.fn(async () => undefined);
+    const state = stateWith([
+      session("c1", { role: "coordinator", status: "running" }),
+      session("c2", { role: "coordinator", status: "running" }),
+      session("worker-a", { status: "running" }),
+    ]);
+    const runtime = makeRuntime({ state, openSession });
+    const { container, rerender } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <CoordinatorWorkers projectId="p1" sessionId="c1" />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Sub-sessions/ }));
+    expect(container.querySelector(".worker-strip-detail")).not.toBeNull();
+    rerender(
+      <RuntimeTestProvider runtime={runtime}>
+        <CoordinatorWorkers projectId="p1" sessionId="c2" />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelector(".worker-strip-detail")).toBeNull();
+  });
+});

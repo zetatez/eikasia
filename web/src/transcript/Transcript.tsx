@@ -23,6 +23,7 @@ import { DiffView, HunkPreview } from "./DiffView";
 import { SummaryContent, TranscriptIcon, type TranscriptIconName } from "./icons";
 import { Markdown } from "./Markdown";
 import { compactJson } from "./utils";
+import { CoordinatorWorkers } from "./CoordinatorWorkers";
 
 export function eventSearchText(event: SessionEvent, resultOutput: string): string {
   const payload = event.payload as Record<string, any>;
@@ -930,6 +931,9 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
 
   return (
     <div className="transcript-wrap">
+      {session?.role === "coordinator" && session.project_id ? (
+        <CoordinatorWorkers projectId={session.project_id} sessionId={sessionId} />
+      ) : null}
       {goal ? (
         <div className={`goal-strip status-${goal.status ?? (goal.done ? "complete" : "active")}`}>
           <span className="goal-label">Goal</span>

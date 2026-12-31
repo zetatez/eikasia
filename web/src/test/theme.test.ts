@@ -37,6 +37,23 @@ afterEach(() => {
     "--rail-selected-bg",
     "--rail-selected-fg",
     "--rail-selected-muted",
+    "--accent-bg",
+    "--accent-border",
+    "--on-accent",
+    "--ok-bg",
+    "--ok-border",
+    "--warn",
+    "--warn-bg",
+    "--warn-border",
+    "--error-bg",
+    "--error-border",
+    "--on-error",
+    "--on-warn",
+    "--user-bubble",
+    "--user-bubble-border",
+    "--user-bubble-fg",
+    "--user-bubble-muted",
+    "--selection",
   ]) {
     document.documentElement.style.removeProperty(key);
   }
@@ -155,5 +172,26 @@ describe("applyColorscheme", () => {
     expect(style.getPropertyValue("--rail-selected-bg")).toBe("");
     expect(style.getPropertyValue("--rail-selected-fg")).toBe("");
     expect(style.getPropertyValue("--rail-selected-muted")).toBe("");
+  });
+
+  it("derives matching user bubble, accent and status tokens for a custom palette", () => {
+    const config = configWith({
+      background: "#ffffff",
+      normal: "#111111",
+      panel: "#f4f4f4",
+      function: "#1d4ed8",
+      error: "#a61f1b",
+      diff_add: "#146c43",
+    });
+    applyColorscheme(config, "test");
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--user-bubble-fg")).toBe("#111111");
+    expect(style.getPropertyValue("--user-bubble")).toContain("color-mix");
+    expect(style.getPropertyValue("--accent-strong")).toContain("color-mix");
+    expect(style.getPropertyValue("--on-accent")).toBe("#ffffff");
+    expect(style.getPropertyValue("--on-error")).toBe("#ffffff");
+    applyColorscheme(config, INHERIT_THEME);
+    expect(style.getPropertyValue("--user-bubble-fg")).toBe("");
+    expect(style.getPropertyValue("--on-accent")).toBe("");
   });
 });
