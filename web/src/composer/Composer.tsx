@@ -45,20 +45,10 @@ interface PickerItem {
 const MODES: SessionMode[] = ["chat", "plan", "build", "auto", "full"];
 const MAX_TEXTAREA_HEIGHT = 220;
 
-/**
- * Short label for a model id, used on composer chips. Strips the provider prefix
- * and a provider name repeated at the start of the tail:
- * "deepseek/deepseek-v4.1" -> "v4.1", "openai/gpt-5" -> "gpt-5", "local" -> "local".
- */
-function shortModelName(model: string): string {
-  const trimmed = model.trim();
-  const slash = trimmed.lastIndexOf("/");
-  if (slash < 0) return trimmed;
-  const provider = trimmed.slice(0, slash).split("/").pop() ?? "";
-  const tail = trimmed.slice(slash + 1);
-  const prefix = provider ? `${provider}-` : "";
-  const short = prefix && tail.startsWith(prefix) ? tail.slice(prefix.length) : tail;
-  return short || tail || trimmed;
+/// Full model id for the composer chips: the provider/model string exactly as
+/// the daemon resolved it, never abbreviated.
+function modelLabel(model: string): string {
+  return model.trim();
 }
 
 function formatSize(bytes: number): string {
@@ -1037,18 +1027,18 @@ export function Composer({ session }: { session: Session }) {
           </select>
           <button
             type="button"
-            className="composer-chip mono"
+            className="composer-chip composer-chip-model mono"
             title={effectiveModel ? `Model: ${effectiveModel} (click to choose)` : "Choose model"}
             aria-label={effectiveModel ? `Model ${effectiveModel}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
             <span className="composer-chip-value">
-              {effectiveModel ? shortModelName(effectiveModel) : "choose model"}
+              {effectiveModel ? modelLabel(effectiveModel) : "choose model"}
             </span>
           </button>
           <button
             type="button"
-            className="composer-chip mono"
+            className="composer-chip composer-chip-model mono"
             title={
               effectivePlanModel
                 ? `Plan model: ${effectivePlanModel} (click to change)`
@@ -1059,7 +1049,7 @@ export function Composer({ session }: { session: Session }) {
           >
             <span className="composer-chip-prefix">plan</span>{" "}
             <span className="composer-chip-value">
-              {effectivePlanModel ? shortModelName(effectivePlanModel) : "choose"}
+              {effectivePlanModel ? modelLabel(effectivePlanModel) : "choose"}
             </span>
           </button>
           <button
@@ -1069,6 +1059,7 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Agent ${agentLabel}`}
             onClick={() => openPanel("picker", { mode: "agents", sessionId })}
           >
+            <span className="composer-chip-prefix">agent</span>{" "}
             <span className="composer-chip-value">{agentLabel}</span>
           </button>
           <button

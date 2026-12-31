@@ -156,18 +156,18 @@ describe("Composer toolbar", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     // No session pin: show the server's effective default model name, not "default".
     const modelChip = screen.getByRole("button", { name: "Model openai/gpt-5.2" });
-    expect(modelChip).toHaveTextContent("gpt-5.2");
+    expect(modelChip).toHaveTextContent("openai/gpt-5.2");
     expect(modelChip).not.toHaveTextContent(/default/);
     expect(modelChip).toHaveAttribute("title", "Model: openai/gpt-5.2 (click to choose)");
     // Plan model follows the effective model when unset; agent/interrupt show their defaults.
     const planChip = screen.getByRole("button", { name: "Plan model openai/gpt-5.2" });
-    expect(planChip).toHaveTextContent("plan gpt-5.2");
+    expect(planChip).toHaveTextContent("plan openai/gpt-5.2");
     expect(planChip).toHaveAttribute(
       "title",
       "Plan model: openai/gpt-5.2 (click to change)",
     );
     const agentChip = screen.getByRole("button", { name: "Agent default" });
-    expect(agentChip).toHaveTextContent("default");
+    expect(agentChip).toHaveTextContent("agent default");
     expect(agentChip).toHaveAttribute("title", "Agent: default (built-in) (click to change)");
     const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused" });
     expect(interruptChip).toHaveTextContent("focused");
@@ -198,16 +198,16 @@ describe("Composer toolbar", () => {
       </RuntimeTestProvider>,
     );
     const planChip = screen.getByRole("button", { name: "Model anthropic/claude-sonnet-4-5" });
-    expect(planChip).toHaveTextContent("claude-sonnet-4-5");
+    expect(planChip).toHaveTextContent("anthropic/claude-sonnet-4-5");
     expect(planChip).toHaveAttribute("title", "Model: anthropic/claude-sonnet-4-5 (click to choose)");
     const inlinePlan = screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" });
-    expect(inlinePlan).toHaveTextContent("plan claude-sonnet-4-5");
+    expect(inlinePlan).toHaveTextContent("plan anthropic/claude-sonnet-4-5");
     rerender(
       <RuntimeTestProvider runtime={runtime}>
         <Composer session={withModel({ model: "openai/gpt-5.2", mode: "build" })} />
       </RuntimeTestProvider>,
     );
-    expect(screen.getByRole("button", { name: "Model openai/gpt-5.2" })).toHaveTextContent("gpt-5.2");
+    expect(screen.getByRole("button", { name: "Model openai/gpt-5.2" })).toHaveTextContent("openai/gpt-5.2");
     expect(screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" })).toBeInTheDocument();
     rerender(
       <RuntimeTestProvider runtime={runtime}>
@@ -216,7 +216,7 @@ describe("Composer toolbar", () => {
     );
     // The plan role beats the session model on a plan turn, as on the daemon.
     expect(screen.getByRole("button", { name: "Model anthropic/claude-sonnet-4-5" })).toHaveTextContent(
-      "claude-sonnet-4-5",
+      "anthropic/claude-sonnet-4-5",
     );
   });
 
@@ -235,7 +235,7 @@ describe("Composer toolbar", () => {
       </RuntimeTestProvider>,
     );
     const modelChip = screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" });
-    expect(modelChip).toHaveTextContent("v4.1");
+    expect(modelChip).toHaveTextContent("deepseek/deepseek-v4.1");
     expect(modelChip).not.toHaveTextContent(/model/i);
     expect(modelChip).toHaveAttribute(
       "title",
@@ -246,9 +246,9 @@ describe("Composer toolbar", () => {
       "title",
       "Plan model: deepseek/deepseek-v4.1-plan (click to change)",
     );
-    expect(planChip).toHaveTextContent("plan v4.1-plan");
+    expect(planChip).toHaveTextContent("plan deepseek/deepseek-v4.1-plan");
     const agentChip = screen.getByRole("button", { name: "Agent reviewer" });
-    expect(agentChip).toHaveTextContent("reviewer");
+    expect(agentChip).toHaveTextContent("agent reviewer");
     expect(agentChip).toHaveAttribute("title", "Agent: reviewer (click to change)");
     const interruptChip = screen.getByRole("button", { name: "Interrupt policy always" });
     expect(interruptChip).toHaveTextContent("always");
@@ -289,13 +289,13 @@ describe("Composer toolbar", () => {
       </RuntimeTestProvider>,
     );
     const modelChip = screen.getByRole("button", { name: "Model openai/gpt-5" });
-    expect(modelChip).toHaveTextContent("gpt-5");
+    expect(modelChip).toHaveTextContent("openai/gpt-5");
     expect(modelChip).not.toHaveTextContent(/model|default/i);
     expect(modelChip).toHaveAttribute("title", "Model: openai/gpt-5 (click to choose)");
     expect(screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" })).toHaveTextContent(
-      "plan claude-sonnet-4-5",
+      "plan anthropic/claude-sonnet-4-5",
     );
-    expect(screen.getByRole("button", { name: "Agent reviewer" })).toHaveTextContent("reviewer");
+    expect(screen.getByRole("button", { name: "Agent reviewer" })).toHaveTextContent("agent reviewer");
     expect(screen.getByRole("button", { name: "Interrupt policy never" })).toHaveTextContent("never");
     // The worktree chip keeps its own "branch" label; model/interrupt labels are gone.
     const labels = Array.from(document.querySelectorAll(".composer-chip-label")).map(
@@ -322,13 +322,13 @@ describe("Composer toolbar", () => {
       </RuntimeTestProvider>,
     );
     expect(screen.getByRole("button", { name: "Model anthropic/claude-sonnet-4" })).toHaveTextContent(
-      "claude-sonnet-4",
+      "anthropic/claude-sonnet-4",
     );
     // Unpinned plan model falls back to the effective daemon default/current model.
     expect(screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4" })).toHaveTextContent(
-      "plan claude-sonnet-4",
+      "plan anthropic/claude-sonnet-4",
     );
-    expect(screen.getByRole("button", { name: "Agent default" })).toHaveTextContent("default");
+    expect(screen.getByRole("button", { name: "Agent default" })).toHaveTextContent("agent default");
     expect(screen.getByRole("button", { name: "Interrupt policy focused" })).toHaveTextContent(
       "focused",
     );
@@ -349,13 +349,41 @@ describe("Composer toolbar", () => {
       </RuntimeTestProvider>,
     );
     expect(screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" })).toHaveTextContent(
-      "v4.1",
+      "deepseek/deepseek-v4.1",
     );
     expect(screen.getByRole("button", { name: "Plan model deepseek/deepseek-v4.1-plan" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Agent explore" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Interrupt policy always" })).toHaveTextContent(
       "always",
     );
+  });
+
+  it("shows full model names for the model and plan chips and labels the agent chip explicitly", () => {
+    const runtime = makeRuntime({ state: initialAppState() });
+    const longModel = "deepseek/deepseek-v4.1-flash";
+    const longPlan = "anthropic/claude-sonnet-4-5-20250929";
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer
+          session={withModel({
+            model: longModel,
+            plan_model: longPlan,
+            agent: null,
+            interrupt: "focused",
+          })}
+        />
+      </RuntimeTestProvider>,
+    );
+    const modelChip = screen.getByRole("button", { name: `Model ${longModel}` });
+    expect(modelChip).toHaveTextContent(longModel);
+    expect(modelChip).toHaveClass("composer-chip-model");
+    const planChip = screen.getByRole("button", { name: `Plan model ${longPlan}` });
+    expect(planChip).toHaveTextContent(`plan ${longPlan}`);
+    expect(planChip).toHaveClass("composer-chip-model");
+    // The bare "default" chip was ambiguous: it now names the setting it shows.
+    const agentChip = screen.getByRole("button", { name: "Agent default" });
+    expect(agentChip).toHaveTextContent("agent default");
+    expect(agentChip).toHaveAttribute("title", "Agent: default (built-in) (click to change)");
   });
 });
 

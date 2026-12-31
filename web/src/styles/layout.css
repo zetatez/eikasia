@@ -713,6 +713,14 @@ button.workspace-title:hover { background: var(--bg-hover); }
 .composer-chip-value { color: inherit; }
 .composer-chip.mono .composer-chip-label { text-transform: uppercase; }
 .composer-chip-prefix { color: var(--muted); margin-right: 4px; font-size: var(--font-xs); }
+.composer-chip-model {
+  max-width: 100%;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 .mode-select { min-height: 24px; padding: 1px 5px; font-size: var(--font-xs); border-radius: var(--radius-sm); }
 .composer-actions { margin-left: auto; }
 .send-button, .abort-button { min-height: 28px; }
@@ -1017,6 +1025,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
   }
   .composer-input { font-size: 16px; min-height: 44px; }
   .composer-chip { max-width: 160px; min-height: 32px; }
+  .composer-chip.composer-chip-model { max-width: 100%; min-height: 32px; }
   .composer-bar { row-gap: 4px; }
   .mode-select { min-height: 32px; }
   .send-button, .abort-button { min-height: 40px; padding: 6px 14px; }
