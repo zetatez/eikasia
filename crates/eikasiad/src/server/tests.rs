@@ -3665,8 +3665,10 @@ async fn remote_create_uses_daemon_workspace_and_keeps_the_fence() {
     let inside = root.join("inside");
     std::fs::create_dir_all(&inside).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
-    let mut config = Config::default();
-    config.load_cwd = root.clone();
+    let config = Config {
+        load_cwd: root.clone(),
+        ..Config::default()
+    };
     let daemon = test_daemon(config).await.expect("test daemon builds");
     let root_canonical = root.canonicalize().unwrap();
 

@@ -5898,38 +5898,41 @@ mod tests {
             matches!(&ready, Message::Text(text) if text.contains("\"type\":\"ready\"")),
             "{ready:?}"
         );
-        let pid_path = daemon.dir.join("terminal.pid");
-        ws.send(Message::text(
-            json!({
-                "type": "input",
-                "data": format!("echo $$ > '{}'; exec sleep 5\r", pid_path.display()),
-            })
-            .to_string(),
-        ))
-        .await
-        .expect("send long command");
-        let mut pid = None;
-        for _ in 0..100 {
-            if let Ok(text) = std::fs::read_to_string(&pid_path) {
-                if let Ok(parsed) = text.trim().parse::<libc::pid_t>() {
-                    if parsed > 1 {
-                        pid = Some(parsed);
-                        break;
+        #[cfg(unix)]
+        {
+            let pid_path = daemon.dir.join("terminal.pid");
+            ws.send(Message::text(
+                json!({
+                    "type": "input",
+                    "data": format!("echo $$ > '{}'; exec sleep 5\r", pid_path.display()),
+                })
+                .to_string(),
+            ))
+            .await
+            .expect("send long command");
+            let mut pid = None;
+            for _ in 0..100 {
+                if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                    if let Ok(parsed) = text.trim().parse::<libc::pid_t>() {
+                        if parsed > 1 {
+                            pid = Some(parsed);
+                            break;
+                        }
                     }
                 }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let pid = pid.expect("shell pid file");
-        let mut gone = false;
-        for _ in 0..100 {
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                gone = true;
-                break;
+            let pid = pid.expect("shell pid file");
+            let mut gone = false;
+            for _ in 0..100 {
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    gone = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(gone, "shell process {pid} survived terminal disconnect");
         }
-        assert!(gone, "shell process {pid} survived terminal disconnect");
     }
 
     #[tokio::test]
