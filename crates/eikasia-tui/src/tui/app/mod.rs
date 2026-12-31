@@ -5502,9 +5502,10 @@ fn columns_capacity(area: Rect) -> usize {
 }
 
 /// The transpose of [`columns_pane_rects`]: one full-width row per pane,
-/// stacked from the top. Two panes split the height evenly; three or more give
-/// the first row half the height and shrink the tail geometrically, same
-/// rounding as the columns layout.
+/// stacked from the bottom so session 1 sits lowest and later sessions rise
+/// above it. Two panes split the height evenly; three or more give the first
+/// pane half the height and shrink the tail geometrically, same rounding as
+/// the columns layout.
 fn rows_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
     if count == 0 {
         return Vec::new();
@@ -5541,12 +5542,13 @@ fn rows_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
             heights[index] += 1;
         }
     }
-    let mut y = area.y;
+    let mut bottom = area.y.saturating_add(area.height);
     heights
         .into_iter()
         .map(|height| {
+            let y = bottom.saturating_sub(height);
+            bottom = y;
             let rect = Rect::new(area.x, y, area.width, height);
-            y = y.saturating_add(height);
             rect
         })
         .collect()

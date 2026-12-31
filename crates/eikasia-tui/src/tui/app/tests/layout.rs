@@ -236,8 +236,14 @@ fn rows_layout_gives_the_first_pane_most_height() {
         assert_eq!(rect.width, area.width);
         assert!(rect.y + rect.height <= area.y + area.height);
     }
-    for pair in rects.windows(2) {
+    // Panes are stacked bottom-up: index 0 is lowest, later indices rise.
+    let mut by_y = rects.clone();
+    by_y.sort_by_key(|rect| rect.y);
+    for pair in by_y.windows(2) {
         assert_eq!(pair[0].y + pair[0].height, pair[1].y);
+    }
+    for pair in rects.windows(2) {
+        assert_eq!(pair[0].y, pair[1].y + pair[1].height);
     }
 }
 
@@ -394,16 +400,16 @@ fn rows_layout_uses_columns_weights_transposed() {
     let two = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 41), 2);
     assert_eq!(
         two,
-        vec![Rect::new(0, 0, 100, 21), Rect::new(0, 21, 100, 20)]
+        vec![Rect::new(0, 20, 100, 21), Rect::new(0, 0, 100, 20)]
     );
-    // Three panes get 1/2, 1/3, 1/6 of the height.
+    // Three panes get 1/2, 1/3, 1/6 of the height, bottom to top.
     let three = layout_pane_rects(PaneLayout::Rows, Rect::new(0, 0, 100, 60), 3);
     assert_eq!(
         three,
         vec![
-            Rect::new(0, 0, 100, 30),
-            Rect::new(0, 30, 100, 20),
-            Rect::new(0, 50, 100, 10),
+            Rect::new(0, 30, 100, 30),
+            Rect::new(0, 10, 100, 20),
+            Rect::new(0, 0, 100, 10),
         ]
     );
     // Four panes follow the same rounding as columns: [15, 9, 4, 2].
@@ -427,6 +433,45 @@ fn rows_layout_uses_columns_weights_transposed() {
         columns.iter().map(|rect| rect.width).collect::<Vec<_>>(),
         rows.iter().map(|rect| rect.height).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn rows_layout_puts_the_first_session_at_the_bottom_and_hits_it() {
+    let mut app = app_with_panes(&["a", "b", "c"]);
+    app.layout = PaneLayout::Rows;
+    app.focused = 0;
+    let rendered = render_text(&mut app, 80, 30);
+    let bottom = app.pane_areas[0];
+    let middle = app.pane_areas[1];
+    let top = app.pane_areas[2];
+    let lowest_edge = [bottom, middle, top]
+        .iter()
+        .map(|rect| rect.y + rect.height)
+        .max()
+        .unwrap();
+    assert_eq!(
+        bottom.y + bottom.height,
+        lowest_edge,
+        "pane 1 reaches the body bottom"
+    );
+    assert!(top.y < middle.y && middle.y < bottom.y);
+    assert_eq!(bottom.y, middle.y + middle.height, "pane 1 sits below pane 2");
+    assert_eq!(middle.y, top.y + top.height, "pane 2 sits below pane 3");
+    assert!(bottom.height > middle.height && middle.height > top.height);
+    assert_eq!(
+        app.pane_at(bottom.x, bottom.y + bottom.height - 1),
+        Some(0),
+        "clicking the bottom row focuses session 1"
+    );
+    assert_eq!(
+        app.pane_at(middle.x, middle.y + middle.height - 1),
+        Some(1)
+    );
+    assert_eq!(app.pane_at(top.x, top.y), Some(2), "the top row is the last session");
+    let bottom_title_row = usize::from(bottom.y);
+    let top_title_row = usize::from(top.y);
+    assert!(rendered.lines().nth(bottom_title_row).is_some_and(|line| line.contains("session a")));
+    assert!(rendered.lines().nth(top_title_row).is_some_and(|line| line.contains("session c")));
 }
 
 #[test]

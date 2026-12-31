@@ -476,6 +476,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
   overflow: hidden;
 }
 .pane-grid-scroll.scroll-x { overflow-x: auto; overflow-y: hidden; }
+.pane-grid-scroll.scroll-y { overflow-x: hidden; overflow-y: auto; }
 .pane-stage { position: relative; width: 100%; height: 100%; }
 .pane-slot {
   position: absolute;

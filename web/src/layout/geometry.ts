@@ -290,10 +290,14 @@ export function rowsPaneRects(
       if (heights[index] < minHeight) heights[index] = minHeight;
     }
   }
+  // Rows stack bottom-up: session 1 (index 0) sits at the bottom and later
+  // sessions stack above it, so the visual top-to-bottom order is reversed
+  // while rects[index] still belongs to sessions[index].
   const rects: Rect[] = [];
   let y = area.y;
-  for (const h of heights) {
-    rects.push(rect(area.x, y, area.w, h));
+  for (let index = visible - 1; index >= 0; index--) {
+    const h = heights[index];
+    rects[index] = rect(area.x, y, area.w, h);
     y += h;
   }
   return rects;

@@ -19,6 +19,7 @@ import {
 import {
   shallowEqual,
   useRuntimeActions,
+  useRuntimeStateGetter,
   useRuntimeSelector,
   workspaceKeyForSession,
 } from "../state/runtime";
@@ -146,6 +147,7 @@ export function SessionRail() {
     setRailOpen,
     setRailWidth,
     openSession,
+    focusPane,
     removePane,
     createSession,
     refreshSessions,
@@ -196,14 +198,19 @@ export function SessionRail() {
     return statuses;
   }, sameStatusMap);
   const { runCommand } = useCommandRunner();
+  const getRuntimeState = useRuntimeStateGetter();
   const keymap = useMemo(() => resolveKeymap(config), [config]);
   const newThreadShortcut = actionHint(keymap, "new_session");
   const [query, setQuery] = useState("");
   // Workspaces start collapsed; expanding one is a per-view choice, not persisted.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [, bumpPromotion] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
+  // Pending workspace promotions started from an async openSession; applied on
+  // the next render once the store reflects the opened workspace.
+  const pendingPromotionsRef = useRef<Map<string, string>>(new Map());
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -451,14 +458,69 @@ export function SessionRail() {
     }
   };
 
-  // Toggle like the TUI worker tile / CoordinatorWorkers strip: an open pane
-  // closes, an unopened session opens and takes focus.
-  const toggleFromRail = (session: Session, open: boolean) => {
-    if (open) {
-      removePane(session.id);
+  // Row clicks keep toggle semantics: a closed row opens and takes the front
+  // slot; an open but unfocused row focuses and moves to the front; clicking
+  // the already focused row closes its pane. Order changes are persisted
+  // through workspace.set by dirtifying the workspace.
+  const promotePane = (key: string, sessionId: string): boolean => {
+    const workspace = getRuntimeState().workspaces[key];
+    const sessions = workspace?.sessions ?? [];
+    if (!workspace || !sessions.includes(sessionId)) return false;
+    const promoted = [sessionId, ...sessions.filter((id) => id !== sessionId)];
+    const changedOrder =
+      promoted.length !== sessions.length ||
+      promoted.some((id, index) => id !== sessions[index]);
+    if (changedOrder || workspace.focused !== sessionId) {
+      dispatch({
+        type: "workspace/update",
+        cwd: key,
+        patch: { sessions: promoted, focused: sessionId, dirty: true },
+      });
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    for (const [key, sessionId] of pendingPromotionsRef.current) {
+      if (promotePane(key, sessionId)) pendingPromotionsRef.current.delete(key);
+    }
+  });
+
+  const closeNarrowRail = () => {
+    if (typeof window !== "undefined" && window.innerWidth < 960) {
+      closeRail();
+    }
+  };
+
+  const openRowFromRail = async (session: Session) => {
+    const state = getRuntimeState();
+    const key = workspaceKeyForSession(session, state.projects);
+    await openSession(session.id, { focus: true });
+    pendingPromotionsRef.current.set(key, session.id);
+    // Trigger a render so the effect can promote against the post-open store
+    // state, even if openSession flushed before this continuation ran.
+    bumpPromotion((value) => value + 1);
+    closeNarrowRail();
+  };
+
+  const toggleFromRail = (session: Session) => {
+    const current = getRuntimeState();
+    const key = workspaceKeyForSession(session, current.projects);
+    const workspace = current.workspaces[key];
+    const isActive = key === current.activeCwd;
+    const open = workspace?.sessions.includes(session.id) ?? false;
+    if (!isActive || !open || !workspace) {
+      void openRowFromRail(session);
       return;
     }
-    void openFromRail(session);
+    if (workspace.focused === session.id) {
+      removePane(session.id);
+      closeNarrowRail();
+      return;
+    }
+    focusPane(session.id);
+    promotePane(key, session.id);
+    closeNarrowRail();
   };
 
   return (
@@ -607,6 +669,7 @@ export function SessionRail() {
                       const waiting = status.waiting;
                       const isFocused = activeCwd === group.key && activeWorkspace?.focused === session.id;
                       const inPane = activeCwd === group.key && openIds.has(session.id);
+                      const rowLabel = isFocused ? "Close" : inPane ? "Focus" : "Open";
                       return (
                         <div
                           key={session.id}
@@ -615,16 +678,16 @@ export function SessionRail() {
                           <button
                             type="button"
                             className="rail-session-main"
-                            onClick={() => toggleFromRail(session, inPane)}
+                            onClick={() => toggleFromRail(session)}
                             onKeyDown={(event) => {
-                              if (event.nativeEvent.isComposing) return;
+                              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                               if (event.key !== "Enter" && event.key !== " ") return;
                               event.preventDefault();
-                              toggleFromRail(session, inPane);
+                              toggleFromRail(session);
                             }}
+                            aria-label={`${rowLabel} session ${session.name}`}
+                            title={`${rowLabel} session ${session.name}\n${session.cwd}`}
                             aria-pressed={inPane}
-                            aria-label={`${inPane ? "Close" : "Open"} session ${session.name}`}
-                            title={`${inPane ? "Close" : "Open"} session ${session.name}\n${session.cwd}`}
                             aria-current={isFocused ? "true" : undefined}
                           >
                             <span
@@ -641,7 +704,12 @@ export function SessionRail() {
                             {waiting > 0 ? <span className="badge badge-warn">{waiting}</span> : null}
                             {session.archived ? <span className="badge badge-neutral">archived</span> : null}
                             {inPane && !isFocused ? (
-                              <span className="pane-mark" title="Open in pane" aria-hidden="true">
+                              <span
+                                className="pane-mark"
+                                title="Open in pane"
+                                aria-hidden="true"
+                                onClick={(event) => event.stopPropagation()}
+                              >
                                 <TranscriptIcon name="pane" size={12} />
                               </span>
                             ) : null}
@@ -651,26 +719,26 @@ export function SessionRail() {
                               ⋯
                             </summary>
                             <div className="row-menu-pop" role="menu">
-                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); void openFromRail(session); }}>
+                              <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); void openFromRail(session); }}>
                                 Open / focus
                               </button>
-                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("details", { sessionId: session.id }); }}>
+                              <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); openPanel("details", { sessionId: session.id }); }}>
                                 Details
                               </button>
-                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("rename", { sessionId: session.id }); }}>
+                              <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); openPanel("rename", { sessionId: session.id }); }}>
                                 Rename…
                               </button>
-                              <button type="button" role="menuitem" onClick={(event) => { closeDetails(event.currentTarget); openPanel("picker", { mode: "fork", sessionId: session.id }); }}>
+                              <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); openPanel("picker", { mode: "fork", sessionId: session.id }); }}>
                                 Fork…
                               </button>
-                              <button type="button" role="menuitem" disabled={busy !== null} onClick={(event) => { closeDetails(event.currentTarget); void exportSession(session); }}>
+                              <button type="button" role="menuitem" disabled={busy !== null} onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); void exportSession(session); }}>
                                 Export JSON
                               </button>
-                              <button type="button" role="menuitem" disabled={busy !== null} onClick={(event) => { closeDetails(event.currentTarget); void toggleArchive(session); }}>
+                              <button type="button" role="menuitem" disabled={busy !== null} onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); void toggleArchive(session); }}>
                                 {session.archived ? "Restore" : "Archive"}
                               </button>
                               <hr />
-                              <button type="button" role="menuitem" className="danger-text" disabled={busy !== null} onClick={(event) => { closeDetails(event.currentTarget); void deleteSession(session); }}>
+                              <button type="button" role="menuitem" className="danger-text" disabled={busy !== null} onClick={(event) => { event.stopPropagation(); closeDetails(event.currentTarget); void deleteSession(session); }}>
                                 Delete…
                               </button>
                             </div>

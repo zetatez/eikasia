@@ -16,14 +16,14 @@ const AREA = { x: 0, y: 0, w: 800, h: 600 };
 describe("TUI layout geometry", () => {
   it("rows splits 2 panes evenly and 3+ with columns-style geometric weights", () => {
     expect(rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 2)).toEqual([
-      { x: 0, y: 0, w: 800, h: 300 },
       { x: 0, y: 300, w: 800, h: 300 },
-    ]);
-    // 600h, 3 panes: weights 3/6, 2/6, 1/6 => 300, 200, 100.
-    expect(rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 3)).toEqual([
       { x: 0, y: 0, w: 800, h: 300 },
-      { x: 0, y: 300, w: 800, h: 200 },
-      { x: 0, y: 500, w: 800, h: 100 },
+    ]);
+    // 600h, 3 panes: weights 3/6, 2/6, 1/6 => 300, 200, 100, laid out bottom-up.
+    expect(rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 3)).toEqual([
+      { x: 0, y: 300, w: 800, h: 300 },
+      { x: 0, y: 100, w: 800, h: 200 },
+      { x: 0, y: 0, w: 800, h: 100 },
     ]);
     // n=4 uses the same rounding as columns on 30px: [15, 9, 4, 2].
     expect(rowsPaneRects({ x: 0, y: 0, w: 100, h: 30 }, 4).map((rect) => rect.h)).toEqual([
@@ -39,10 +39,10 @@ describe("TUI layout geometry", () => {
     const rows = rowsPaneRects({ x: 0, y: 0, w: 800, h: 600 }, 4);
     expect(rows.map((rect) => rect.h)).toEqual(columns.map((rect) => rect.w));
     expect(rows.map((rect) => rect.y)).toEqual([
+      600 - rows[0].h,
+      600 - rows[0].h - rows[1].h,
+      600 - rows[0].h - rows[1].h - rows[2].h,
       0,
-      rows[0].h,
-      rows[0].h + rows[1].h,
-      rows[0].h + rows[1].h + rows[2].h,
     ]);
     const readable = rowsPaneRects(AREA, 4, { minRowHeight: 200 });
     expect(readable.map((rect) => rect.h)).toEqual([300, 200, 200, 200]);

@@ -1,4 +1,4 @@
-import { memo, useMemo, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { layoutPaneRects, paneDrawOrder, shouldTabbyFallback, type Rect } from "../layout/geometry";
 import { useElementSize } from "../layout/hooks";
 import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
@@ -70,9 +70,17 @@ export const PaneGrid = memo(function PaneGrid({
   const activeTab = tabby ? sessions.find((item) => item.id === activeId) : null;
   const boundsWidth = Math.max(size.width, ...rects.map((item) => item.x + item.w));
   const boundsHeight = Math.max(size.height, ...rects.map((item) => item.y + item.h));
-  const scrollable =
-    (layout === "columns" && boundsWidth > size.width) ||
-    (layout === "rows" && boundsHeight > size.height);
+  const scrollX = layout === "columns" && boundsWidth > size.width;
+  const scrollY = layout === "rows" && boundsHeight > size.height;
+  const scrollClass = scrollX ? "scroll-x" : scrollY ? "scroll-y" : "";
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!scrollY || !scrollRef.current) return;
+    // Rows are bottom-anchored: start at the bottom so session 1 is visible
+    // when the configured minimum row height makes the stack overflow.
+    scrollRef.current.scrollTop = boundsHeight - size.height;
+  }, [boundsHeight, scrollY, size.height]);
 
   return (
     // The measuring root stays mounted across empty/tabby/pane-grid states so
@@ -129,7 +137,7 @@ export const PaneGrid = memo(function PaneGrid({
           />
         </div>
       ) : (
-        <div className={`pane-grid-scroll ${scrollable ? "scroll-x" : ""}`}>
+        <div ref={scrollRef} className={`pane-grid-scroll ${scrollClass}`}>
           <div
             className={`pane-stage ${layout === "hacker" ? "hacker" : ""}`}
             style={{ width: `${boundsWidth}px`, height: `${boundsHeight}px` }}

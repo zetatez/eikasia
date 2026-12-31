@@ -151,4 +151,96 @@ describe("PaneGrid responsive layout fallback", () => {
     expect(document.querySelectorAll(".pane-session")).toHaveLength(1);
     expect(document.querySelector(".pane-head")).not.toHaveClass("compact");
   });
+
+  it("lays rows out bottom-up with the first session at the bottom", () => {
+    viewportWidth = 1000;
+    viewportHeight = 600;
+    const list = [
+      session("s1", "First"),
+      session("s2", "Second"),
+      session("s3", "Third"),
+    ];
+    renderGrid("rows", list);
+    const slots = Array.from(document.querySelectorAll<HTMLElement>(".pane-slot.rows"));
+    expect(slots).toHaveLength(3);
+    expect(slots[0]).toHaveTextContent("First");
+    expect(slots[1]).toHaveTextContent("Second");
+    expect(slots[2]).toHaveTextContent("Third");
+    // PaneGrid enforces minRowHeight 200 for rows: 600 -> 700 total height, so
+    // sessions 2 and 3 stretch to 200 while session 1 keeps its 300 share.
+    expect([slots[0].style.top, slots[0].style.height]).toEqual(["400px", "300px"]);
+    expect([slots[1].style.top, slots[1].style.height]).toEqual(["200px", "200px"]);
+    expect([slots[2].style.top, slots[2].style.height]).toEqual(["0px", "200px"]);
+    // The overflowing stack scrolls vertically and starts at the bottom so the
+    // primary session is visible without manual scrolling.
+    const scroller = document.querySelector<HTMLElement>(".pane-grid-scroll");
+    expect(scroller).toHaveClass("scroll-y");
+    expect(scroller?.scrollTop).toBe(100);
+    // The first session remains visually focused in the bottom slot.
+    expect(slots[0]).toHaveClass("focused");
+    expect(slots[1]).not.toHaveClass("focused");
+  });
+
+  it("leaves grid and columns ordering unchanged", () => {
+    viewportWidth = 1000;
+    viewportHeight = 600;
+    const list = [session("s1", "First"), session("s2", "Second")];
+    renderGrid("columns", list);
+    const columns = Array.from(document.querySelectorAll<HTMLElement>(".pane-slot.columns"));
+    expect(columns[0]).toHaveTextContent("First");
+    expect(columns[0].style.left).toBe("0px");
+    expect(columns[1]).toHaveTextContent("Second");
+    expect(columns[1].style.left).toBe("500px");
+    renderGrid("grid", list);
+    const grid = Array.from(document.querySelectorAll<HTMLElement>(".pane-slot.grid"));
+    expect(grid[0]).toHaveTextContent("First");
+    expect(grid[0].style.top).toBe("0px");
+  });
+
+  it("keeps bottom-up session focus and click targeting in rows", () => {
+    viewportWidth = 1000;
+    viewportHeight = 600;
+    const list = [
+      session("s1", "First"),
+      session("s2", "Second"),
+      session("s3", "Third"),
+    ];
+    const base = initialAppState();
+    const focusPane = vi.fn();
+    const openSession = vi.fn(async () => undefined);
+    const runtime = makeRuntime({
+      state: {
+        ...base,
+        sessions: list,
+        workspaces: {
+          "/repo": { sessions: list.map((s) => s.id), focused: "s1", layout: "rows", loaded: true, dirty: false },
+        },
+        activeCwd: "/repo",
+      },
+      focusPane,
+      openSession,
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <PaneGrid
+          sessions={list}
+          focusedId="s1"
+          layout="rows"
+          onFocus={vi.fn()}
+          onNew={vi.fn()}
+          onBrowse={vi.fn()}
+        />
+      </RuntimeTestProvider>,
+    );
+    const slots = Array.from(document.querySelectorAll<HTMLElement>(".pane-slot.rows"));
+    expect(slots[0]).toHaveClass("focused");
+    expect(slots[0].style.top).toBe("400px");
+    // Pressing on a pane focuses the session mapped to that visual slot.
+    slots[2].querySelector<HTMLElement>(".pane-session")?.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true }),
+    );
+    expect(focusPane).toHaveBeenCalledWith("s3");
+    // The session order in state remains unchanged.
+    expect(runtime.state.workspaces["/repo"].sessions).toEqual(["s1", "s2", "s3"]);
+  });
 });
