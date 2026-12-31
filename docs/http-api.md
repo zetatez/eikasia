@@ -340,8 +340,9 @@ or without `web/dist` omits the static shell with a warning by default; pass `WE
 
 1. `POST /web/login` with `content-type: application/json` and `{"password":"..."}`. The web
    password is a separate owner credential and is never accepted as a bearer token; `server.token`
-   is never a fallback. Failures are rate-limited globally (10 failures in 60 seconds → `429` with
-   `Retry-After`).
+   is never a fallback. The minted session token is accepted as a bearer token (and over TCP
+   `auth`) with `full` scope, so `eka client login` can reuse it; changing `web_password` revokes
+   it. Failures are rate-limited globally (10 failures in 60 seconds → `429` with `Retry-After`).
 2. On success the response sets `eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax;
    Max-Age=2592000`, plus `Secure` when `public_url` starts with `https://`
    (case-insensitive); without `public_url` or with `http://` the cookie has no

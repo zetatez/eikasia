@@ -491,6 +491,9 @@ enum ClientCmd {
         server: Option<String>,
         name: Option<String>,
     },
+    /// Exchange the web password for a web session token and store it for
+    /// later `--tcp` connections. The password is never accepted as `--token`.
+    Login { server: Option<String>, stdin: bool },
     /// Remove the stored remote token.
     Forget,
 }
@@ -1331,8 +1334,15 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let name = take_flag(&mut args, "--name")?;
                     Ok(Command::Client(ClientCmd::Claim { code, server, name }))
                 }
+                "login" => {
+                    let server = take_flag(&mut args, "--server")?;
+                    let stdin = take_switch(&mut args, "--stdin");
+                    Ok(Command::Client(ClientCmd::Login { server, stdin }))
+                }
                 "forget" | "logout" => Ok(Command::Client(ClientCmd::Forget)),
-                other => bail!("usage: eka client claim <CODE> | forget (got {other:?})"),
+                other => bail!(
+                    "usage: eka client claim <CODE> | login [--server URL] [--stdin] | forget (got {other:?})"
+                ),
             }
         }
         "help" => Ok(Command::Help),
@@ -3371,6 +3381,58 @@ fn write_remote_token(data_dir: &Path, token: &str) -> Result<()> {
     Ok(())
 }
 
+fn normalize_server_url(server: &str) -> String {
+    let server = server.trim().trim_end_matches('/');
+    if server.contains("://") {
+        server.to_string()
+    } else {
+        format!("http://{server}")
+    }
+}
+
+/// Extract `name=value` from one `Set-Cookie` header value.
+fn cookie_value_from_set_cookie(header: &str, name: &str) -> Option<String> {
+    let first = header.split(';').next()?.trim();
+    let (key, value) = first.split_once('=')?;
+    (key.trim() == name && !value.trim().is_empty()).then(|| value.trim().to_string())
+}
+
+/// POST the web password to `/web/login` and return the opaque web session
+/// token from its `Set-Cookie` header. The password travels only in the HTTPS
+/// request body; only the minted session token is stored or sent over TCP.
+async fn web_login_session(server: &str, password: &str) -> Result<String> {
+    const WEB_SESSION_COOKIE: &str = "eikasia_web_session";
+    let base = normalize_server_url(server);
+    let url = format!("{base}/web/login");
+    let response = reqwest::Client::new()
+        .post(&url)
+        .json(&json!({ "password": password }))
+        .send()
+        .await
+        .with_context(|| format!("cannot reach {url}"))?;
+    let status = response.status();
+    if status.as_u16() == 429 {
+        bail!("login rate-limited (HTTP 429); wait a minute and try again");
+    }
+    if !status.is_success() {
+        let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+        let message = body
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| body.get("error").and_then(Value::as_str))
+            .unwrap_or("login failed");
+        bail!("web login failed (HTTP {status}): {message}");
+    }
+    let token = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| cookie_value_from_set_cookie(value, WEB_SESSION_COOKIE))
+        .context("login response did not set a web session cookie")?;
+    Ok(token)
+}
+
 /// Redeem a one-time pairing code over HTTP and keep the token for later
 /// `--tcp` connections. `forget` removes it without touching the daemon.
 async fn client_command(cli: &Cli, cmd: ClientCmd) -> Result<()> {
@@ -3416,6 +3478,38 @@ async fn client_command(cli: &Cli, cmd: ClientCmd) -> Result<()> {
                 .unwrap_or("client");
             println!(
                 "paired {client} · token stored in {} · reconnect with --tcp {}",
+                remote_token_path(&cli.data_dir).display(),
+                server
+                    .trim_start_matches("http://")
+                    .trim_start_matches("https://")
+            );
+            Ok(())
+        }
+        ClientCmd::Login { server, stdin } => {
+            let server = server
+                .or_else(|| match &cli.endpoint {
+                    Endpoint::Tcp { addr, .. } => Some(format!("http://{addr}")),
+                    Endpoint::Unix(_) => None,
+                    #[cfg(windows)]
+                    Endpoint::Pipe(_) => None,
+                })
+                .context("eka client login needs --server https://host (or --tcp)")?;
+            let password = if stdin {
+                read_stdin_secret()?
+            } else if let Some(value) = std::env::var("EIKASIA_WEB_PASSWORD")
+                .ok()
+                .filter(|value| !value.is_empty())
+            {
+                value
+            } else if io::stdin().is_terminal() {
+                prompt_secret("Web password: ")?
+            } else {
+                read_stdin_secret()?
+            };
+            let token = web_login_session(&server, &password).await?;
+            write_remote_token(&cli.data_dir, &token)?;
+            println!(
+                "logged in · session token stored in {} · reconnect with --tcp {}",
                 remote_token_path(&cli.data_dir).display(),
                 server
                     .trim_start_matches("http://")
@@ -4897,6 +4991,10 @@ COMMANDS:
     pair revoke <id>           revoke a paired client
     client claim CODE [--server URL] [--name LABEL]
                                redeem a pairing code and store the remote token
+    client login [--server URL] [--stdin]
+                               log in with the server's web password and store
+                               the session token for --tcp (password from
+                               EIKASIA_WEB_PASSWORD, stdin, or a hidden prompt)
     client forget              remove the stored remote token
     acp                        run the Agent Client Protocol adapter on stdio
     exec [--json] [-o FILE] [--ephemeral] [--session ID | --last]
@@ -5189,7 +5287,76 @@ mod tests {
             Command::Client(ClientCmd::Forget) => {}
             _ => panic!("expected client forget"),
         }
+        match parse_command(
+            "client".to_string(),
+            vec![
+                "login".to_string(),
+                "--server".to_string(),
+                "https://eka.eikasia.space".to_string(),
+                "--stdin".to_string(),
+            ],
+        )
+        .unwrap()
+        {
+            Command::Client(ClientCmd::Login { server, stdin }) => {
+                assert_eq!(server.as_deref(), Some("https://eka.eikasia.space"));
+                assert!(stdin);
+            }
+            _ => panic!("expected client login"),
+        }
         assert!(parse_command("client".to_string(), Vec::new()).is_err());
+    }
+
+    #[test]
+    fn client_login_normalizes_server_urls_and_parses_the_session_cookie() {
+        assert_eq!(
+            normalize_server_url("https://eka.eikasia.space/"),
+            "https://eka.eikasia.space"
+        );
+        assert_eq!(
+            normalize_server_url("127.0.0.1:7777"),
+            "http://127.0.0.1:7777"
+        );
+        // Multiple Set-Cookie values: only the exact session cookie matches.
+        assert_eq!(
+            cookie_value_from_set_cookie(
+                "eikasia_web_session=abc123; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000; Secure",
+                "eikasia_web_session"
+            )
+            .as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(
+            cookie_value_from_set_cookie("eikasia_other=zzz; Path=/", "eikasia_web_session"),
+            None
+        );
+        assert_eq!(
+            cookie_value_from_set_cookie("eikasia_web_session=; Path=/", "eikasia_web_session"),
+            None
+        );
+    }
+
+    #[test]
+    fn remote_token_is_written_with_owner_only_permissions() {
+        let dir = std::env::temp_dir().join(format!(
+            "eikasia-remote-token-test-{}-{}",
+            std::process::id(),
+            eikasia_core::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_remote_token(&dir, "session-token").unwrap();
+        assert_eq!(read_remote_token(&dir).as_deref(), Some("session-token"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(remote_token_path(&dir))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

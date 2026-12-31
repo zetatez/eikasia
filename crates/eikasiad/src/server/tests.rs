@@ -3614,3 +3614,44 @@ async fn context_window_prefers_the_catalog_then_explicit_config_over_metadata()
     );
     let _ = std::fs::remove_dir_all(&daemon.data_dir);
 }
+
+/// A web login session token is accepted as a TCP/HTTP bearer credential (as
+/// `full`), while the raw web password is not; rotating the password revokes
+/// the session, and the configured server token and paired tokens keep working.
+#[tokio::test]
+async fn web_session_tokens_are_accepted_by_token_scope_and_revoked_by_password_change() {
+    let mut config = Config::default();
+    config.server.token = Some("server-token".to_string());
+    config.server.web_password = Some("web-password".to_string());
+    let daemon = test_daemon(config).await.expect("test daemon");
+
+    // The web password itself is not a bearer/TCP credential.
+    assert!(daemon
+        .token_scope("web-password", Some("server-token"))
+        .is_none());
+
+    // A token minted by POST /web/login is accepted with full scope.
+    let (token, _expires_at) = daemon.web_login("web-password").expect("web login");
+    assert_eq!(
+        daemon.token_scope(&token, Some("server-token")),
+        Some(TokenScope::Full)
+    );
+    // The configured server token still works.
+    assert_eq!(
+        daemon.token_scope("server-token", Some("server-token")),
+        Some(TokenScope::Full)
+    );
+    // A wrong or empty token is refused.
+    assert!(daemon
+        .token_scope("not-a-token", Some("server-token"))
+        .is_none());
+    assert!(daemon.token_scope("", Some("server-token")).is_none());
+
+    // Changing the web password revokes the old session immediately.
+    let mut rotated = (**daemon.config.load()).clone();
+    rotated.server.web_password = Some("new-web-password".to_string());
+    daemon.config.store(Arc::new(rotated));
+    assert!(daemon.token_scope(&token, Some("server-token")).is_none());
+
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}
