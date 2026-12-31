@@ -579,44 +579,41 @@ fn the_focused_window_looks_different_from_the_background_one() {
         "the cursor row says which window is live"
     );
 
-    // Every band draws its own box now, and the focused band's box takes the
-    // accent edge: which band owns the keys is readable from its outline, not
-    // only from the cursor row inside it.
-    let edge_of = |app: &mut App, section: Section| {
+    // The outer frame and every band's corners, rules and sides must use the
+    // same colour. The active tab and cursor row carry the band focus instead.
+    let edges_of = |app: &mut App| {
         let backend = ratatui::backend::TestBackend::new(60, 24);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| app.draw_git_changes(frame, area))
             .unwrap();
-        let band = app.git_changes.section_areas[section.index()];
         let buffer = terminal.backend().buffer();
-        (
-            buffer[(band.x, band.y)].fg,
-            buffer[(band.x, band.y)].symbol().to_string(),
-        )
+        let mut edges = vec![buffer[(0, 1)].fg];
+        for section in Section::ALL {
+            let band = app.git_changes.section_areas[section.index()];
+            for (x, y) in [
+                (band.x, band.y),
+                (band.x + band.width - 2, band.y),
+                (band.x + band.width - 1, band.y),
+                (band.x, band.y + 1),
+                (band.x + band.width - 1, band.y + 1),
+                (band.x, band.y + band.height - 1),
+            ] {
+                edges.push(buffer[(x, y)].fg);
+            }
+        }
+        edges
     };
-    app.focus_git_changes();
-    app.select_panel(Panel::Files);
-    let (live_files_edge, corner) = edge_of(&mut app, Section::Top);
-    assert_eq!(corner, "┌", "the band is a box with a rounded corner");
-    let (quiet_branches_edge, _) = edge_of(&mut app, Section::Middle);
-    assert_ne!(
-        live_files_edge, quiet_branches_edge,
-        "the focused band's box is highlighted, the others stay quiet"
-    );
-
-    // Moving the keys to another band moves the highlight with them.
+    let live_edges = edges_of(&mut app);
+    assert!(live_edges.iter().all(|edge| *edge == live_border));
     app.select_panel(Panel::Branches);
-    let (moved_files_edge, _) = edge_of(&mut app, Section::Top);
-    let (moved_branches_edge, _) = edge_of(&mut app, Section::Middle);
     assert_eq!(
-        moved_files_edge, quiet_branches_edge,
-        "the band that lost the keys goes quiet"
+        edges_of(&mut app),
+        live_edges,
+        "band focus does not recolour borders"
     );
-    assert_eq!(
-        moved_branches_edge, live_files_edge,
-        "the band that took the keys lights up"
-    );
+    app.focus = Focus::Transcript;
+    assert!(edges_of(&mut app).iter().all(|edge| *edge == quiet_border));
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::*;
 
 mod files;
+mod filter;
 mod history;
 mod open;
 mod regressions;

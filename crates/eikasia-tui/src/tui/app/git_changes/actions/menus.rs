@@ -448,8 +448,7 @@ impl App {
         }
         let Some(row) = self
             .git_changes
-            .branch_rows
-            .get(self.git_changes.flat[Panel::Branches.index()].selected)
+            .branch_at(self.git_changes.cursor(Panel::Branches).selected)
             .cloned()
         else {
             self.status = "pick a branch to rename".into();
@@ -635,15 +634,13 @@ impl App {
         let target = match self.git_changes.panel {
             Panel::Branches => self
                 .git_changes
-                .branch_rows
-                .get(self.git_changes.cursor(Panel::Branches).selected)
+                .branch_at(self.git_changes.cursor(Panel::Branches).selected)
                 .map(|row| row.name.clone()),
             // Commits carry their hash in a typed row, so `row_of` (which only
             // reads the flat panels) would report an empty list here.
             Panel::Commits => self
                 .git_changes
-                .commit_rows
-                .get(self.git_changes.cursor(Panel::Commits).selected)
+                .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 .map(|row| row.hash.clone()),
             Panel::Reflog => row_of(&self.git_changes, Panel::Reflog).map(|row| row.key.clone()),
             _ => None,
@@ -704,8 +701,7 @@ impl App {
         let row = match self.git_changes.panel {
             Panel::Commits => self
                 .git_changes
-                .commit_rows
-                .get(self.git_changes.cursor(Panel::Commits).selected)
+                .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 .map(|row| (row.hash.clone(), row.short.clone())),
             Panel::Reflog => row_of(&self.git_changes, Panel::Reflog)
                 .map(|row| (row.key.clone(), row.text.clone())),
@@ -726,8 +722,7 @@ impl App {
     pub(in crate::tui::app) fn selected_commit_for_rebase(&self) -> Option<(CommitRow, usize)> {
         let row = self
             .git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)?
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)?
             .clone();
         let cwd = self.git_changes.cwd.clone()?;
         let above = git_capture(
@@ -811,8 +806,7 @@ impl App {
         }
         let Some(row) = self
             .git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)
             .map(|row| (row.hash.clone(), row.short.clone()))
         else {
             self.status = "pick a commit to drop".into();
@@ -837,8 +831,7 @@ impl App {
         }
         let Some(row) = self
             .git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)
             .map(|row| row.hash.clone())
         else {
             self.status = "pick a commit to cherry-pick".into();

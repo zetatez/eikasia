@@ -652,6 +652,37 @@ fn zero_context_keeps_two_hunks_and_stages_only_the_picked_line() {
         lines.iter().filter(|line| line.starts_with("@@")).count(),
         2
     );
+    let hunks = app
+        .git_changes
+        .preview
+        .as_ref()
+        .expect("preview")
+        .hunks
+        .clone();
+    assert_eq!(hunks.len(), 2, "hunk ranges are cached with the diff");
+    for &(start, end) in &hunks {
+        assert!(lines[start].starts_with("@@"));
+        assert!(start <= end && end < lines.len());
+    }
+    // `l` hops to the next cached hunk and `a` selects the whole thing.
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE), &tx);
+    let view = app.git_changes.stage_view.as_ref().unwrap();
+    assert_eq!(view.cursor, hunks[0].0);
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE), &tx);
+    let view = app.git_changes.stage_view.as_ref().unwrap();
+    assert_eq!(view.cursor, hunks[1].0);
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), &tx);
+    let view = app.git_changes.stage_view.as_ref().unwrap();
+    assert_eq!(view.anchor, Some(hunks[1].0));
+    assert_eq!(view.cursor, hunks[1].1);
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), &tx);
+    assert!(app
+        .git_changes
+        .stage_view
+        .as_ref()
+        .unwrap()
+        .anchor
+        .is_none());
     assert!(
         !lines.iter().any(|line| line.starts_with(' ')),
         "zero context drops every context line: {lines:?}"

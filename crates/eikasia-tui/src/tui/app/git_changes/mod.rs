@@ -660,8 +660,9 @@ impl GitChanges {
         &mut self.flat[panel.index()]
     }
 
-    /// Rows the panel lists, which is also the bound of its cursor.
-    fn len(&self, panel: Panel) -> usize {
+    /// Rows of a panel's unfiltered source list. `Files` is excluded because
+    /// its rows are the filtered tree in `entries`.
+    fn raw_len(&self, panel: Panel) -> usize {
         match panel {
             Panel::Files => self.entries.len(),
             Panel::Worktrees => self.worktree_rows.len(),
@@ -673,6 +674,101 @@ impl GitChanges {
             Panel::Reflog => self.reflog_rows.len(),
             Panel::Stash => self.stash_rows.len(),
         }
+    }
+
+    /// The filter text of one panel.
+    fn query(&self, panel: Panel) -> &str {
+        &self.queries[panel.index()]
+    }
+
+    fn query_mut(&mut self, panel: Panel) -> &mut String {
+        &mut self.queries[panel.index()]
+    }
+
+    /// Whether an unfiltered row of a flat panel matches the lowercased
+    /// `needle`. Field choice follows lazygit's per-context filter fields:
+    /// refs match their name, commits their hash and message, worktrees and
+    /// tags their label and detail.
+    fn row_matches_filter(&self, panel: Panel, raw: usize, needle: &str) -> bool {
+        if panel == Panel::Files {
+            return self
+                .entries
+                .get(raw)
+                .and_then(|row| row_key(row, &self.changes))
+                .is_some_and(|key| match key {
+                    RowKey::Dir(path) | RowKey::File(path) => path.to_lowercase().contains(needle),
+                });
+        }
+        let contains = |text: &str| text.to_lowercase().contains(needle);
+        match panel {
+            Panel::Branches => self.branch_rows.get(raw).is_some_and(|row| {
+                contains(&row.name) || row.upstream.as_deref().is_some_and(contains)
+            }),
+            Panel::Commits => self.commit_rows.get(raw).is_some_and(|row| {
+                contains(&row.hash)
+                    || contains(&row.short)
+                    || contains(&row.subject)
+                    || contains(&row.author)
+                    || contains(&row.refs)
+                    || contains(&row.date)
+            }),
+            Panel::Stash => self
+                .stash_rows
+                .get(raw)
+                .is_some_and(|row| contains(&row.reference) || contains(&row.message)),
+            _ => self.rows_of(panel).get(raw).is_some_and(|row| {
+                contains(&row.key) || contains(&row.text) || contains(&row.detail)
+            }),
+        }
+    }
+
+    /// Raw index behind a panel's visible row.
+    fn raw_index(&self, panel: Panel, visible: usize) -> Option<usize> {
+        if panel == Panel::Files {
+            return (visible < self.entries.len()).then_some(visible);
+        }
+        let total = self.raw_len(panel);
+        let needle = self.query(panel).to_lowercase();
+        if needle.is_empty() {
+            return (visible < total).then_some(visible);
+        }
+        (0..total)
+            .filter(|raw| self.row_matches_filter(panel, *raw, &needle))
+            .nth(visible)
+    }
+
+    fn branch_at(&self, visible: usize) -> Option<&BranchRow> {
+        self.branch_rows
+            .get(self.raw_index(Panel::Branches, visible)?)
+    }
+
+    fn commit_at(&self, visible: usize) -> Option<&CommitRow> {
+        self.commit_rows
+            .get(self.raw_index(Panel::Commits, visible)?)
+    }
+
+    fn stash_at(&self, visible: usize) -> Option<&StashRow> {
+        self.stash_rows.get(self.raw_index(Panel::Stash, visible)?)
+    }
+
+    fn line_row_at(&self, panel: Panel, visible: usize) -> Option<&LineRow> {
+        self.rows_of(panel).get(self.raw_index(panel, visible)?)
+    }
+
+    /// Rows the panel lists, which is also the bound of its cursor. Filtered
+    /// panels count only the rows their query leaves visible.
+    fn len(&self, panel: Panel) -> usize {
+        if panel == Panel::Files {
+            return self.entries.len();
+        }
+        let total = self.raw_len(panel);
+        let needle = self.query(panel).to_lowercase();
+        if needle.is_empty() {
+            return total;
+        }
+        (0..total)
+            .filter(|raw| self.row_matches_filter(panel, *raw, &needle))
+            .count()
     }
 
     /// Keep every cursor inside its own list after a scan.
@@ -1039,8 +1135,10 @@ pub(super) struct GitChanges {
     /// ever appears under one stage, but keying on both keeps the staged and
     /// unstaged halves of the same tree independent.
     folded: HashSet<String>,
-    /// Case-insensitive path filter from `/`.
-    query: String,
+    /// Case-insensitive text filter typed with `/`, one per panel and indexed
+    /// by `Panel::index()`. Lazygit keeps a filter on each list view, so
+    /// narrowing branches never hides the files tree.
+    queries: [String; Panel::ALL.len()],
     /// True while `/` is being typed into.
     filtering: bool,
     /// lazygit-style range select in `files`: the row `v` started on. The
@@ -1155,6 +1253,10 @@ struct GitChangesPreview {
     /// cache key so toggling `{`/`}`/`&` never reuses an old rendering.
     diff: DiffOptions,
     view: TextView,
+    /// `(start, end)` line ranges of the hunks in `view.lines`. Built with the
+    /// preview so the line cursor's `h`/`l`/`a` keys do not clone or rescan a
+    /// large diff on every keypress.
+    hunks: Vec<(usize, usize)>,
     /// Split (`W`) rows, built once per width and theme. A big diff otherwise
     /// re-paired and re-styled every line on every frame just to draw the
     /// viewport.
@@ -1162,6 +1264,22 @@ struct GitChangesPreview {
 }
 
 impl GitChangesPreview {
+    fn new(
+        key: Option<PreviewKey>,
+        cwd: Option<std::path::PathBuf>,
+        diff: DiffOptions,
+        view: TextView,
+    ) -> Self {
+        let hunks = diff_hunks(&view.lines);
+        Self {
+            key,
+            cwd,
+            diff,
+            view,
+            hunks,
+            split: None,
+        }
+    }
     /// Rows for the two-column diff view, rebuilt only when the pane width or
     /// palette changes. The preview object is replaced whenever the diff text
     /// changes, so its contents cannot go stale here.
@@ -1178,6 +1296,28 @@ impl GitChangesPreview {
         }
         &self.split.as_ref().expect("just built").2
     }
+}
+
+/// Inclusive line ranges of every `@@` hunk in a unified diff.
+fn diff_hunks(lines: &[String]) -> Vec<(usize, usize)> {
+    let last = lines.len().saturating_sub(1);
+    let starts: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with("@@"))
+        .map(|(index, _)| index)
+        .collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(position, start)| {
+            let end = starts
+                .get(position + 1)
+                .map(|next| next - 1)
+                .unwrap_or(last);
+            (*start, end)
+        })
+        .collect()
 }
 
 /// Line cursor over the diff of one change: the file it belongs to, the half of
@@ -1250,7 +1390,7 @@ impl Default for GitChanges {
             input: None,
             op: None,
             folded: HashSet::new(),
-            query: String::new(),
+            queries: std::array::from_fn(|_| String::new()),
             filtering: false,
             range_anchor: None,
             rename_base: None,

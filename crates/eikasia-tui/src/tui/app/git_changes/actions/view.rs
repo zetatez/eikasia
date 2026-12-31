@@ -65,7 +65,9 @@ impl App {
             self.git_changes.menu = None;
             self.git_changes.pending_target = None;
             self.git_changes.reword_target = None;
-            self.git_changes.query.clear();
+            for query in &mut self.git_changes.queries {
+                query.clear();
+            }
             self.git_changes.range_anchor = None;
             self.git_changes.rename_base = None;
             self.git_changes.tag_target = None;
@@ -187,8 +189,7 @@ impl App {
             (Some(cwd), Panel::Branches) => {
                 match self
                     .git_changes
-                    .branch_rows
-                    .get(self.git_changes.cursor(Panel::Branches).selected)
+                    .branch_at(self.git_changes.cursor(Panel::Branches).selected)
                 {
                     Some(row) => {
                         let (title, text, hint) = branch_preview(cwd, row);
@@ -200,8 +201,7 @@ impl App {
             (Some(cwd), Panel::Commits) => {
                 match self
                     .git_changes
-                    .commit_rows
-                    .get(self.git_changes.cursor(Panel::Commits).selected)
+                    .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 {
                     Some(row) => {
                         let (title, text, hint) = commit_preview(cwd, row, diff);
@@ -213,8 +213,7 @@ impl App {
             (Some(cwd), Panel::Stash) => {
                 match self
                     .git_changes
-                    .stash_rows
-                    .get(self.git_changes.cursor(Panel::Stash).selected)
+                    .stash_at(self.git_changes.cursor(Panel::Stash).selected)
                 {
                     Some(row) => {
                         let (title, text, hint) = stash_preview(cwd, row, diff);
@@ -232,13 +231,7 @@ impl App {
             },
             _ => TextView::new(panel.label(), "j/k to preview an entry"),
         };
-        self.git_changes.preview = Some(GitChangesPreview {
-            key,
-            cwd,
-            diff,
-            view,
-            split: None,
-        });
+        self.git_changes.preview = Some(GitChangesPreview::new(key, cwd, diff, view));
         self.git_changes.preview_stale = false;
     }
 
@@ -259,18 +252,15 @@ impl App {
                 .map(PreviewKey::Files),
             Panel::Branches => self
                 .git_changes
-                .branch_rows
-                .get(self.git_changes.cursor(Panel::Branches).selected)
+                .branch_at(self.git_changes.cursor(Panel::Branches).selected)
                 .map(|row| PreviewKey::Branch(row.name.clone())),
             Panel::Commits => self
                 .git_changes
-                .commit_rows
-                .get(self.git_changes.cursor(Panel::Commits).selected)
+                .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 .map(|row| PreviewKey::Commit(row.hash.clone())),
             Panel::Stash => self
                 .git_changes
-                .stash_rows
-                .get(self.git_changes.cursor(Panel::Stash).selected)
+                .stash_at(self.git_changes.cursor(Panel::Stash).selected)
                 .map(|row| PreviewKey::Stash(row.reference.clone())),
             _ => row_of(&self.git_changes, panel)
                 .map(|row| PreviewKey::Generic(panel, row.key.clone())),
@@ -460,8 +450,8 @@ impl App {
         );
     }
 
-    /// The `/` filter, typed in a dialog so the files tree keeps its height and
-    /// the typed text is not mistaken for a path in the list.
+    /// The `/` filter, typed in a dialog so the panel keeps its height and the
+    /// typed text is not mistaken for a row in the list.
     pub(in crate::tui::app) fn draw_git_changes_filter_popup(
         &mut self,
         frame: &mut Frame,
@@ -471,6 +461,7 @@ impl App {
             return;
         }
         let theme = self.theme;
+        let panel = self.git_changes.panel;
         let width = area.width.saturating_sub(8).clamp(24, 72).min(area.width);
         if width < 8 || area.height < 3 {
             return;
@@ -482,7 +473,7 @@ impl App {
             .border_style(Style::default().fg(composer_focus(theme)))
             .style(Style::default().bg(dialog_background(theme)))
             .title(Span::styled(
-                " filter ",
+                format!(" filter · {} ", panel.label()),
                 Style::default().fg(composer_accent(theme)),
             ))
             .title_bottom(Span::styled(
@@ -497,7 +488,7 @@ impl App {
         }
         // No prompt glyph in front of the text: the dialog title says what is
         // being typed.
-        let text = self.git_changes.query.clone();
+        let text = self.git_changes.query(panel).to_string();
         frame.render_widget(
             Paragraph::new(truncate(&text, inner.width as usize)).style(
                 Style::default()

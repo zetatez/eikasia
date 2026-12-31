@@ -33,32 +33,87 @@ pub(super) fn scan_changes(cwd: &Path) -> ScanOutput {
     let truncated = changes.len() > MAX_FILES;
     changes.truncate(MAX_FILES);
     changes.sort_by(|a, b| a.stage.cmp(&b.stage).then_with(|| a.path.cmp(&b.path)));
-    if changes.iter().any(|change| change.stage == Stage::Unstaged) {
-        if let Some(text) = git_capture(cwd, &["diff", "--numstat", "-z", "--no-renames"]) {
-            attach_counts(&mut changes, Stage::Unstaged, &parse_numstat(&text));
-        }
+    let needs_unstaged = changes.iter().any(|change| change.stage == Stage::Unstaged);
+    let needs_staged = changes.iter().any(|change| change.stage == Stage::Staged);
+    // The remaining queries are independent read-only git calls. Running them
+    // at once (with optional locks off, see `git_capture`) keeps a scan to one
+    // round of process startup instead of a dozen serial forks.
+    let (
+        unstaged,
+        staged,
+        worktree,
+        branches,
+        worktrees,
+        submodules,
+        remote_branches,
+        tags,
+        commits,
+        reflog,
+        stashes,
+    ) = std::thread::scope(|scope| {
+        let unstaged = needs_unstaged.then(|| {
+            scope.spawn(move || {
+                git_capture(cwd, &["diff", "--numstat", "-z", "--no-renames"])
+                    .map(|text| parse_numstat(&text))
+                    .unwrap_or_default()
+            })
+        });
+        let staged = needs_staged.then(|| {
+            scope.spawn(move || {
+                git_capture(
+                    cwd,
+                    &["diff", "--cached", "--numstat", "-z", "--no-renames"],
+                )
+                .map(|text| parse_numstat(&text))
+                .unwrap_or_default()
+            })
+        });
+        let worktree = scope.spawn(move || linked_worktree(cwd));
+        let branches = scope.spawn(move || scan_branches(cwd));
+        let worktrees = scope.spawn(move || scan_worktrees(cwd));
+        let submodules = scope.spawn(move || scan_submodules(cwd));
+        let remote_branches = scope.spawn(move || scan_remote_branches(cwd));
+        let tags = scope.spawn(move || scan_tags(cwd));
+        let commits = scope.spawn(move || scan_commits(cwd));
+        let reflog = scope.spawn(move || scan_reflog(cwd));
+        let stashes = scope.spawn(move || scan_stashes(cwd));
+        (
+            unstaged
+                .map(|handle| handle.join().unwrap_or_default())
+                .unwrap_or_default(),
+            staged
+                .map(|handle| handle.join().unwrap_or_default())
+                .unwrap_or_default(),
+            worktree.join().unwrap_or_default(),
+            branches.join().unwrap_or_default(),
+            worktrees.join().unwrap_or_default(),
+            submodules.join().unwrap_or_default(),
+            remote_branches.join().unwrap_or_default(),
+            tags.join().unwrap_or_default(),
+            commits.join().unwrap_or_default(),
+            reflog.join().unwrap_or_default(),
+            stashes.join().unwrap_or_default(),
+        )
+    });
+    if needs_unstaged {
+        attach_counts(&mut changes, Stage::Unstaged, &unstaged);
     }
-    if changes.iter().any(|change| change.stage == Stage::Staged) {
-        if let Some(text) = git_capture(
-            cwd,
-            &["diff", "--cached", "--numstat", "-z", "--no-renames"],
-        ) {
-            attach_counts(&mut changes, Stage::Staged, &parse_numstat(&text));
-        }
+    if needs_staged {
+        attach_counts(&mut changes, Stage::Staged, &staged);
     }
     ScanOutput {
         changes,
         truncated,
         branch,
-        worktree: linked_worktree(cwd),
-        branches: scan_branches(cwd),
-        worktrees: scan_worktrees(cwd),
-        submodules: scan_submodules(cwd),
-        remote_branches: scan_remote_branches(cwd),
-        tags: scan_tags(cwd),
-        commits: scan_commits(cwd),
-        reflog: scan_reflog(cwd),
-        stashes: scan_stashes(cwd),
+        worktree,
+        branches,
+        worktrees,
+        submodules,
+        remote_branches,
+        tags,
+        commits,
+        reflog,
+        stashes,
     }
 }
 
@@ -294,6 +349,7 @@ pub(super) fn worktree_state(path: &Path, base: Option<&str>) -> Option<(bool, u
         .args(["status", "--porcelain=v2"])
         .current_dir(path)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -580,6 +636,10 @@ pub(super) fn git_capture(cwd: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
         .args(args)
         .current_dir(cwd)
+        // Like lazygit, read-only queries must never take git's optional
+        // index lock: the background scan runs beside writes and beside git in
+        // the user's own terminal, and neither should hit `index.lock`.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -843,6 +903,7 @@ pub(super) fn run_diff(cwd: &Path, stage: Stage, path: &str, diff: DiffOptions) 
     let output = std::process::Command::new("git")
         .args(&args)
         .current_dir(cwd)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output();

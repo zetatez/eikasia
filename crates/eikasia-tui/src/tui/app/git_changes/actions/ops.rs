@@ -122,8 +122,7 @@ impl App {
         };
         let Some(row) = self
             .git_changes
-            .branch_rows
-            .get(self.git_changes.flat[Panel::Branches.index()].selected)
+            .branch_at(self.git_changes.cursor(Panel::Branches).selected)
             .cloned()
         else {
             return;
@@ -172,8 +171,7 @@ impl App {
         };
         let Some(row) = self
             .git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)
             .cloned()
         else {
             return;
@@ -196,8 +194,7 @@ impl App {
     pub(in crate::tui::app) fn apply_selected_stash(&mut self) {
         let Some(row) = self
             .git_changes
-            .stash_rows
-            .get(self.git_changes.flat[Panel::Stash.index()].selected)
+            .stash_at(self.git_changes.cursor(Panel::Stash).selected)
             .cloned()
         else {
             return;
@@ -208,8 +205,7 @@ impl App {
     pub(in crate::tui::app) fn delete_selected_branch(&mut self) {
         let Some(row) = self
             .git_changes
-            .branch_rows
-            .get(self.git_changes.flat[Panel::Branches.index()].selected)
+            .branch_at(self.git_changes.cursor(Panel::Branches).selected)
             .cloned()
         else {
             return;
@@ -242,8 +238,7 @@ impl App {
         // even before the scan has reported a cwd.
         let Some(row) = self
             .git_changes
-            .branch_rows
-            .get(self.git_changes.flat[Panel::Branches.index()].selected)
+            .branch_at(self.git_changes.cursor(Panel::Branches).selected)
             .cloned()
         else {
             return;
@@ -369,8 +364,7 @@ impl App {
     pub(in crate::tui::app) fn drop_selected_stash(&mut self) {
         let Some(row) = self
             .git_changes
-            .stash_rows
-            .get(self.git_changes.flat[Panel::Stash.index()].selected)
+            .stash_at(self.git_changes.cursor(Panel::Stash).selected)
             .cloned()
         else {
             return;
@@ -393,8 +387,7 @@ impl App {
             })
         } else {
             self.git_changes
-                .commit_rows
-                .get(self.git_changes.cursor(Panel::Commits).selected)
+                .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 .cloned()
         };
         let Some(row) = row else {
@@ -732,15 +725,13 @@ impl App {
 
     pub(in crate::tui::app) fn selected_branch(&self) -> Option<BranchRow> {
         self.git_changes
-            .branch_rows
-            .get(self.git_changes.cursor(Panel::Branches).selected)
+            .branch_at(self.git_changes.cursor(Panel::Branches).selected)
             .cloned()
     }
 
     pub(in crate::tui::app) fn selected_commit(&self) -> Option<CommitRow> {
         self.git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)
             .cloned()
     }
 

@@ -59,22 +59,23 @@ impl App {
         }
         // The filter is modal: every key edits it until Enter or Esc.
         if self.git_changes.filtering {
+            let panel = self.git_changes.panel;
             match key.code {
                 KeyCode::Enter => {
                     self.git_changes.filtering = false;
                 }
                 KeyCode::Esc => {
                     self.git_changes.filtering = false;
-                    self.git_changes.query.clear();
-                    self.rebuild_git_changes_rows();
+                    self.git_changes.query_mut(panel).clear();
+                    self.filter_panel_changed(panel);
                 }
                 KeyCode::Backspace => {
-                    self.git_changes.query.pop();
-                    self.rebuild_git_changes_rows();
+                    self.git_changes.query_mut(panel).pop();
+                    self.filter_panel_changed(panel);
                 }
                 KeyCode::Char(character) if !ctrl => {
-                    self.git_changes.query.push(character);
-                    self.rebuild_git_changes_rows();
+                    self.git_changes.query_mut(panel).push(character);
+                    self.filter_panel_changed(panel);
                 }
                 _ => {}
             }
@@ -212,10 +213,11 @@ impl App {
                     "unified diff · W splits the columns".into()
                 };
             }
-            KeyCode::Char('/') if !ctrl && self.git_changes.panel == Panel::Files => {
+            KeyCode::Char('/') if !ctrl => {
+                let panel = self.git_changes.panel;
                 self.git_changes.filtering = true;
-                self.git_changes.query.clear();
-                self.rebuild_git_changes_rows();
+                self.git_changes.query_mut(panel).clear();
+                self.filter_panel_changed(panel);
             }
             // `?` lists the keys of the focused panel plus the shared ones, in
             // the same scrollable overlay as a diff, so it can be read without
@@ -546,12 +548,11 @@ impl App {
             KeyCode::Char('P') if !ctrl => self.push_current_branch(),
             // lazygit pops a stash with `g`.
             KeyCode::Char('g') if !ctrl && self.git_changes.panel == Panel::Stash => {
-                if let Some(row) = self
+                if let Some(reference) = self
                     .git_changes
-                    .stash_rows
-                    .get(self.git_changes.flat[Panel::Stash.index()].selected)
+                    .stash_at(self.git_changes.cursor(Panel::Stash).selected)
+                    .map(|row| row.reference.clone())
                 {
-                    let reference = row.reference.clone();
                     self.git_changes_remote_op(&["stash", "pop", &reference]);
                 }
             }
@@ -680,11 +681,12 @@ impl App {
             ""
         };
         // A committed filter outlives the `/` editor, so the title keeps saying
-        // it is on; otherwise a narrowed tree looks like the whole repository.
-        let filter = if self.git_changes.query.is_empty() {
+        // it is on; otherwise a narrowed panel looks like the whole repository.
+        let query = self.git_changes.query(self.git_changes.panel);
+        let filter = if query.is_empty() {
             String::new()
         } else {
-            format!(" /{}", self.git_changes.query)
+            format!(" /{query}")
         };
         let mut block = Block::default()
             .borders(Borders::ALL)
@@ -786,11 +788,15 @@ impl App {
                 ),
             },
             Panel::Branches => {
-                let row = &self.git_changes.branch_rows[index];
+                let Some(row) = self.git_changes.branch_at(index) else {
+                    return Line::default();
+                };
                 branch_line(row, width, theme)
             }
             Panel::Commits => {
-                let row = &self.git_changes.commit_rows[index];
+                let Some(row) = self.git_changes.commit_at(index) else {
+                    return Line::default();
+                };
                 let yanked = self
                     .git_changes
                     .cherry_pick
@@ -799,10 +805,17 @@ impl App {
                 commit_line(row, yanked, width, theme)
             }
             Panel::Stash => {
-                let row = &self.git_changes.stash_rows[index];
+                let Some(row) = self.git_changes.stash_at(index) else {
+                    return Line::default();
+                };
                 stash_line(row, width, theme)
             }
-            _ => line_row_line(&self.git_changes.rows_of(panel)[index], width, theme),
+            _ => {
+                let Some(row) = self.git_changes.line_row_at(panel, index) else {
+                    return Line::default();
+                };
+                line_row_line(row, width, theme)
+            }
         };
         if index == selected {
             tint_line(&mut line, theme, self.focus == Focus::GitChanges);
@@ -833,17 +846,18 @@ impl App {
         let panel = self.git_changes.shown(section);
         let focused =
             self.focus == Focus::GitChanges && self.git_changes.panel.section() == section;
-        // The focused band's box takes the accent ring, so which band owns the
-        // keys is visible from its edge as well as from the cursor row.
-        let edge = Style::default().fg(if focused {
+        // All boxes share the window's border colour; the active band is
+        // distinguished by its bold tab and highlighted cursor row.
+        let border = if self.focus == Focus::GitChanges {
             composer_focus(theme)
         } else {
             composer_inactive_border(theme)
-        });
+        };
+        let edge = Style::default().fg(border);
         // The box spends a column on each side; the tabs and the rows live
         // inside it.
         let inner_width = width.saturating_sub(2);
-        let (header, tabs) = band_header(section, panel, focused, inner_width, theme);
+        let (header, tabs) = band_header(section, panel, focused, inner_width, theme, border);
         for (column, label_width, panel) in tabs {
             self.git_changes.tabs.push(GitChangesTab {
                 // The top border is the band's first line, and the corner takes

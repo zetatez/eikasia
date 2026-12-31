@@ -359,7 +359,7 @@ fn filter_keeps_only_matching_paths() {
         change("src/a.rs", Stage::Staged, 'A'),
         change("docs/b.md", Stage::Unstaged, 'M'),
     ]);
-    app.git_changes.query = "b.md".into();
+    *app.git_changes.query_mut(Panel::Files) = "b.md".into();
     app.rebuild_git_changes_rows();
     let paths: Vec<&str> = app
         .git_changes

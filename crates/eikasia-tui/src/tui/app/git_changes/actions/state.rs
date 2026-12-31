@@ -146,7 +146,9 @@ impl App {
                 self.git_changes.flat = [FlatCursor::default(); Panel::ALL.len()];
                 // A filter typed for the old checkout would hide everything in
                 // the new one, which reads as an empty repository.
-                self.git_changes.query.clear();
+                for query in &mut self.git_changes.queries {
+                    query.clear();
+                }
                 self.git_changes.filtering = false;
             }
             self.git_changes.changes = result.changes;
@@ -241,7 +243,7 @@ impl App {
             .entries
             .get(self.git_changes.selected)
             .and_then(|row| row_key(row, &self.git_changes.changes));
-        let needle = self.git_changes.query.to_lowercase();
+        let needle = self.git_changes.query(Panel::Files).to_lowercase();
         let mut rows = Vec::new();
         // One tree for the whole worktree: a path that is both staged and
         // unstaged is a single row, coloured by whether it sits in the index.
@@ -319,6 +321,20 @@ impl App {
             .git_changes
             .selected
             .min(self.git_changes.entries.len() - 1);
+    }
+
+    /// A `/` edit changed the focused panel's query. The files tree rebuilds
+    /// from the matching changes; flat panels filter their row indices, so
+    /// their cursor returns to the top of the narrowed list.
+    pub(in crate::tui::app) fn filter_panel_changed(&mut self, panel: Panel) {
+        self.git_changes.preview_due = None;
+        if panel == Panel::Files {
+            self.rebuild_git_changes_rows();
+        } else {
+            let cursor = self.git_changes.cursor_mut(panel);
+            cursor.selected = 0;
+            cursor.scroll = 0;
+        }
     }
 
     /// Keep the cursor on a row `j`/`k` could have stopped on. Expanded stage
@@ -444,8 +460,7 @@ impl App {
             Panel::Branches => {
                 match self
                     .git_changes
-                    .branch_rows
-                    .get(self.git_changes.cursor(Panel::Branches).selected)
+                    .branch_at(self.git_changes.cursor(Panel::Branches).selected)
                 {
                     Some(row) => branch_preview(&cwd, row),
                     None => return,
@@ -454,8 +469,7 @@ impl App {
             Panel::Commits => {
                 match self
                     .git_changes
-                    .commit_rows
-                    .get(self.git_changes.cursor(Panel::Commits).selected)
+                    .commit_at(self.git_changes.cursor(Panel::Commits).selected)
                 {
                     Some(row) => commit_preview(&cwd, row, self.git_changes.diff),
                     None => return,
@@ -464,8 +478,7 @@ impl App {
             Panel::Stash => {
                 match self
                     .git_changes
-                    .stash_rows
-                    .get(self.git_changes.cursor(Panel::Stash).selected)
+                    .stash_at(self.git_changes.cursor(Panel::Stash).selected)
                 {
                     Some(row) => stash_preview(&cwd, row, self.git_changes.diff),
                     None => return,
@@ -574,8 +587,7 @@ impl App {
     pub(in crate::tui::app) fn enter_commit_view(&mut self) -> bool {
         let Some(hash) = self
             .git_changes
-            .commit_rows
-            .get(self.git_changes.cursor(Panel::Commits).selected)
+            .commit_at(self.git_changes.cursor(Panel::Commits).selected)
             .map(|row| row.hash.clone())
         else {
             return false;
@@ -672,29 +684,16 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return false;
         }
-        // The lines the cursor moves over: the preview of the open change.
-        let lines = self
-            .git_changes
-            .preview
-            .as_ref()
-            .map(|preview| preview.view.lines.clone())
-            .unwrap_or_default();
-        let last = lines.len().saturating_sub(1);
-        // Hunk boundaries: lazygit lets `h`/`l` hop between them and `a` take
-        // the whole one, so the same rows are computed once per keypress.
-        let hunks: Vec<(usize, usize)> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| line.starts_with("@@"))
-            .map(|(start, _)| {
-                let end = lines[start + 1..]
-                    .iter()
-                    .position(|line| line.starts_with("@@"))
-                    .map(|offset| start + offset)
-                    .unwrap_or(last);
-                (start, end)
-            })
-            .collect();
+        // The lines the cursor moves over and their hunk boundaries come from
+        // the cached preview, so a large diff is neither cloned nor scanned
+        // again on every keypress.
+        let (last, hunks) = match self.git_changes.preview.as_ref() {
+            Some(preview) => (
+                preview.view.lines.len().saturating_sub(1),
+                preview.hunks.as_slice(),
+            ),
+            None => (0, &[][..]),
+        };
         enum Act {
             Stage,
             Unstage,
@@ -1000,8 +999,7 @@ impl App {
         let name = match self.git_changes.panel {
             Panel::Branches => self
                 .git_changes
-                .branch_rows
-                .get(self.git_changes.cursor(Panel::Branches).selected)
+                .branch_at(self.git_changes.cursor(Panel::Branches).selected)
                 .map(|row| row.name.clone()),
             panel => row_of(&self.git_changes, panel).map(|row| row.key.clone()),
         };

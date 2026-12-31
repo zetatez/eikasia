@@ -20,7 +20,7 @@ pub(super) fn git_changes_help_rows(panel: Panel) -> Vec<(String, String)> {
         ("- =".into(), "fold / unfold everything (files)".into()),
         (
             "/".into(),
-            "filter the working tree: one tree, a staged path reads green and an unstaged one plain".into(),
+            "filter the focused panel: paths, branches, commits, stash, tags, worktrees and the rest · Esc clears it".into(),
         ),
         (
             "R".into(),
@@ -350,6 +350,7 @@ pub(super) fn band_header(
     focused: bool,
     width: usize,
     theme: Theme,
+    border: Color,
 ) -> (Line<'static>, Vec<(u16, u16, Panel)>) {
     let mut spans = Vec::new();
     let mut tabs = Vec::new();
@@ -398,7 +399,7 @@ pub(super) fn band_header(
         // A trailing space keeps the last label off the rule.
         spans.push(Span::styled(
             glyphs::repeat_to(glyphs::current().rule, width - used),
-            Style::default().fg(composer_inactive_border(theme)),
+            Style::default().fg(border),
         ));
     }
     (Line::from(spans), tabs)
@@ -601,9 +602,7 @@ pub(super) fn stash_preview(
 
 /// Row under the cursor of a flat panel.
 pub(super) fn row_of(git_changes: &GitChanges, panel: Panel) -> Option<&LineRow> {
-    git_changes
-        .rows_of(panel)
-        .get(git_changes.flat[panel.index()].selected)
+    git_changes.line_row_at(panel, git_changes.cursor(panel).selected)
 }
 
 pub(super) fn empty_panel_text(panel: Panel) -> &'static str {

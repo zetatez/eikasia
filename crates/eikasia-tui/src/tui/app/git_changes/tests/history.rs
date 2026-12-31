@@ -87,6 +87,40 @@ fn branches_and_commits_are_scanned_from_the_checkout() {
 }
 
 #[test]
+fn a_scan_reads_staged_and_unstaged_counts_together() {
+    let dir = scratch_repo();
+    // One unstaged edit and one staged addition, so both numstat branches run.
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(dir.join("b.txt"), "alpha\nbeta\n").unwrap();
+    let added = std::process::Command::new("git")
+        .args(["add", "b.txt"])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(added.success());
+    let scan = scan_changes(&dir);
+    let staged = scan
+        .changes
+        .iter()
+        .find(|change| change.path == "b.txt")
+        .expect("the staged addition");
+    assert_eq!(staged.stage, Stage::Staged);
+    assert_eq!((staged.added, staged.removed, staged.counted), (2, 0, true));
+    let unstaged = scan
+        .changes
+        .iter()
+        .find(|change| change.path == "a.txt")
+        .expect("the unstaged edit");
+    assert_eq!(unstaged.stage, Stage::Unstaged);
+    assert_eq!(
+        (unstaged.added, unstaged.removed, unstaged.counted),
+        (2, 0, true)
+    );
+    assert_eq!(scan.branches.len(), 1);
+    assert_eq!(scan.commits.len(), 1);
+}
+
+#[test]
 fn track_reports_the_ahead_and_behind_counts() {
     assert_eq!(parse_track("[ahead 2, behind 1]"), (2, 1));
     assert_eq!(parse_track("[ahead 3]"), (3, 0));
@@ -382,7 +416,7 @@ fn confirm_and_filter_are_dialogs_that_never_move_the_bands() {
 
     app.git_changes.confirm = None;
     app.git_changes.filtering = true;
-    app.git_changes.query = "src".into();
+    *app.git_changes.query_mut(Panel::Files) = "src".into();
     terminal.draw(|frame| app.draw(frame)).unwrap();
     assert_eq!(
         app.git_changes.section_areas, plain,
