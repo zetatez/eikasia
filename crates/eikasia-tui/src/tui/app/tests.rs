@@ -435,6 +435,87 @@ fn click_transcript_line(app: &mut App, line: usize, tx: &UnboundedSender<Comman
     app.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left)), tx);
 }
 
+// Streaming an ordered list with continuation blocks (paragraph, fenced code,
+// paragraph, then a second item) through `TailCache` must equal a full render
+// at every chunk, and each item must carry its number exactly once. The
+// closed-block prefix cache must not duplicate markers or renumber.
+#[test]
+fn streaming_ordered_list_stays_identical_to_a_full_render_and_numbers_once() {
+    use crate::tui::transcript::{render_tail, render_tail_into, Live, TailCache};
+
+    let width = 64;
+    let theme = Theme::default();
+    let folds: HashMap<FoldId, bool> = HashMap::new();
+    let chunks = [
+        "1. first item",
+        " paragraph\n\n  ```sh\n  eka pair --name laptop",
+        "\n  ```\n\n  continuation of the first item.",
+        "\n\n2. second item\n\n  ```sh\n  eka client claim <CODE>",
+        "\n  ```\n\n  tail of the second item.",
+    ];
+    let mut text = String::new();
+    let mut cache = TailCache::default();
+    let mut out = crate::tui::transcript::Transcript::new();
+    for chunk in chunks {
+        text.push_str(chunk);
+        let live = || Live {
+            reasoning: "",
+            text: &text,
+            compaction: None,
+        };
+        render_tail_into(
+            &mut out,
+            Some(live()),
+            &[],
+            &folds,
+            width,
+            theme,
+            0,
+            None,
+            &mut cache,
+        );
+        let full = render_tail(Some(live()), &[], &folds, width, theme, 0, None);
+        let cached_text: String = out
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let full_text: String = full
+            .lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(cached_text, full_text, "chunk {chunk:?}");
+    }
+    let numbered = |n: u32| {
+        out.lines
+            .iter()
+            .filter(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .trim_start()
+                    .starts_with(&format!("{n}. "))
+            })
+            .count()
+    };
+    assert_eq!(numbered(1), 1, "first item numbered exactly once");
+    assert_eq!(numbered(2), 1, "second item numbered exactly once");
+}
+
 mod approval;
 mod borders;
 mod clipboard;

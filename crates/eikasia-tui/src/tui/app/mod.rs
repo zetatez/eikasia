@@ -5548,8 +5548,7 @@ fn rows_pane_rects(area: Rect, count: usize) -> Vec<Rect> {
         .map(|height| {
             let y = bottom.saturating_sub(height);
             bottom = y;
-            let rect = Rect::new(area.x, y, area.width, height);
-            rect
+            Rect::new(area.x, y, area.width, height)
         })
         .collect()
 }

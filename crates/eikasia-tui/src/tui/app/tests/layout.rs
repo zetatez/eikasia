@@ -455,7 +455,11 @@ fn rows_layout_puts_the_first_session_at_the_bottom_and_hits_it() {
         "pane 1 reaches the body bottom"
     );
     assert!(top.y < middle.y && middle.y < bottom.y);
-    assert_eq!(bottom.y, middle.y + middle.height, "pane 1 sits below pane 2");
+    assert_eq!(
+        bottom.y,
+        middle.y + middle.height,
+        "pane 1 sits below pane 2"
+    );
     assert_eq!(middle.y, top.y + top.height, "pane 2 sits below pane 3");
     assert!(bottom.height > middle.height && middle.height > top.height);
     assert_eq!(
@@ -463,15 +467,22 @@ fn rows_layout_puts_the_first_session_at_the_bottom_and_hits_it() {
         Some(0),
         "clicking the bottom row focuses session 1"
     );
+    assert_eq!(app.pane_at(middle.x, middle.y + middle.height - 1), Some(1));
     assert_eq!(
-        app.pane_at(middle.x, middle.y + middle.height - 1),
-        Some(1)
+        app.pane_at(top.x, top.y),
+        Some(2),
+        "the top row is the last session"
     );
-    assert_eq!(app.pane_at(top.x, top.y), Some(2), "the top row is the last session");
     let bottom_title_row = usize::from(bottom.y);
     let top_title_row = usize::from(top.y);
-    assert!(rendered.lines().nth(bottom_title_row).is_some_and(|line| line.contains("session a")));
-    assert!(rendered.lines().nth(top_title_row).is_some_and(|line| line.contains("session c")));
+    assert!(rendered
+        .lines()
+        .nth(bottom_title_row)
+        .is_some_and(|line| line.contains("session a")));
+    assert!(rendered
+        .lines()
+        .nth(top_title_row)
+        .is_some_and(|line| line.contains("session c")));
 }
 
 #[test]
