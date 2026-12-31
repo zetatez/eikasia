@@ -400,7 +400,7 @@ fn spawn_pty(spec: &TerminalSpec) -> Result<SpawnedPty> {
             if libc::setsid() < 0 {
                 return Err(io::Error::last_os_error());
             }
-            if libc::ioctl(slave_fd, libc::TIOCSCTTY, 0) < 0 {
+            if libc::ioctl(slave_fd, ioctl_request(libc::TIOCSCTTY), 0) < 0 {
                 return Err(io::Error::last_os_error());
             }
             for target in [0i32, 1, 2] {
@@ -427,6 +427,14 @@ fn spawn_pty(spec: &TerminalSpec) -> Result<SpawnedPty> {
     })
 }
 
+/// Convert an ioctl request constant to the type the target's `libc::ioctl`
+/// expects. Linux declares `TIOCSCTTY` as `c_ulong` (matching `ioctl`'s
+/// parameter), while macOS declares it as `c_uint`; letting the call's
+/// expected type drive the conversion keeps both targets warning-free.
+fn ioctl_request<T: Into<U>, U>(request: T) -> U {
+    request.into()
+}
+
 fn set_winsize(fd: RawFd, cols: u16, rows: u16) -> io::Result<()> {
     let size = libc::winsize {
         ws_col: cols,
@@ -434,7 +442,7 @@ fn set_winsize(fd: RawFd, cols: u16, rows: u16) -> io::Result<()> {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &size) } != 0 {
+    if unsafe { libc::ioctl(fd, ioctl_request(libc::TIOCSWINSZ), &size) } != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
