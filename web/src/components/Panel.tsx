@@ -8,6 +8,8 @@ export interface PanelProps {
   children: ReactNode;
   size?: "normal" | "wide" | "narrow";
   footer?: ReactNode;
+  /** Extra class on the dialog section, e.g. to scope panel-specific styling. */
+  className?: string;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -42,7 +44,7 @@ function releaseInert(element: Element) {
   }
 }
 
-export function Panel({ title, subtitle, onClose, children, size = "normal", footer }: PanelProps) {
+export function Panel({ title, subtitle, onClose, children, size = "normal", footer, className }: PanelProps) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -118,7 +120,7 @@ export function Panel({ title, subtitle, onClose, children, size = "normal", foo
     }}>
       <section
         ref={dialogRef}
-        className={`modal panel-${size}`}
+        className={`modal panel-${size}${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}

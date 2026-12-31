@@ -1393,6 +1393,305 @@ curl -s "$EIKASIA/rpc" \
 }
 ```
 
+### `git.state`
+
+Repository status, branch, ahead/behind and changed files for a session workspace. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.state","params":{"session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "repo": false
+}
+```
+
+### `git.diff`
+
+Diff of one work-tree path, staged or unstaged, bounded for large/binary files. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.diff","params":{"path":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `session_id` | string | yes |  |
+| `staged` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "diff": "string",
+  "path": "string"
+}
+```
+
+### `git.log`
+
+Recent commits for the session repository. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.log","params":{"session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `limit` | integer | no |  |
+| `session_id` | string | yes |  |
+| `skip` | integer | no |  |
+
+**Response**
+
+```json
+{
+  "commits": [
+    {}
+  ],
+  "has_more": false
+}
+```
+
+### `git.show`
+
+Metadata and diff of one commit by hex id. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.show","params":{"session_id":"string","sha":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `session_id` | string | yes |  |
+| `sha` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "sha": "string"
+}
+```
+
+### `git.branches`
+
+Local and remote branches of the session repository. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.branches","params":{"session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "branches": [
+    {}
+  ]
+}
+```
+
+### `git.stage`
+
+Stage one work-tree path into the index. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.stage","params":{"path":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
+### `git.unstage`
+
+Unstage one work-tree path. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.unstage","params":{"path":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
+### `git.discard`
+
+Discard work-tree changes for one path. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.discard","params":{"path":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `path` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
+### `git.commit`
+
+Commit the index with a message (optionally amending HEAD). Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.commit","params":{"message":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `amend` | boolean | no |  |
+| `message` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
+### `git.checkout`
+
+Check out an existing branch. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.checkout","params":{"name":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `name` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
+### `git.branch.create`
+
+Create and check out a new branch. Scope: `submit`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"git.branch.create","params":{"name":"string","session_id":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `name` | string | yes |  |
+| `session_id` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "message": "string",
+  "ok": false
+}
+```
+
 ### `session.apply_patch`
 
 Stage or unstage one unified diff patch in the workspace index. Scope: `submit`. Mutating.

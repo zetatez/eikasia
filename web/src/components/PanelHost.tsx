@@ -15,6 +15,7 @@ const BrowsePanel = lazyPanel(() => import("../features/BrowsePanel"), "BrowsePa
 const ContextPanel = lazyPanel(() => import("../features/ContextPanel"), "ContextPanel");
 const DetailsPanel = lazyPanel(() => import("../features/DetailsPanel"), "DetailsPanel");
 const DiffPanel = lazyPanel(() => import("../features/DiffPanel"), "DiffPanel");
+const GitPanel = lazyPanel(() => import("../features/GitPanel"), "GitPanel");
 const DoctorPanel = lazyPanel(() => import("../features/DoctorPanel"), "DoctorPanel");
 const HelpPanel = lazyPanel(() => import("../features/HelpPanel"), "HelpPanel");
 const IntegrationsPanel = lazyPanel(() => import("../features/IntegrationsPanel"), "IntegrationsPanel");
@@ -74,6 +75,8 @@ function PanelSwitch({ panel, context }: { panel: string; context: Record<string
       return <WorktreePanel context={context} />;
     case "diff":
       return <DiffPanel context={context} />;
+    case "git":
+      return <GitPanel context={context} />;
     case "search":
       return <SearchPanel context={context} />;
     case "terminal":

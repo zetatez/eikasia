@@ -8,6 +8,58 @@ struct ApplyPatchParams {
     unstage: bool,
 }
 
+#[derive(Deserialize)]
+struct GitSessionParams {
+    session_id: eikasia_core::SessionId,
+}
+
+#[derive(Deserialize)]
+struct GitDiffParams {
+    session_id: eikasia_core::SessionId,
+    path: String,
+    #[serde(default)]
+    staged: bool,
+}
+
+#[derive(Deserialize)]
+struct GitPathParams {
+    session_id: eikasia_core::SessionId,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct GitCommitParams {
+    session_id: eikasia_core::SessionId,
+    message: String,
+    #[serde(default)]
+    amend: bool,
+}
+
+#[derive(Deserialize)]
+struct GitCheckoutParams {
+    session_id: eikasia_core::SessionId,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GitShowParams {
+    session_id: eikasia_core::SessionId,
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct GitLogParams {
+    session_id: eikasia_core::SessionId,
+    #[serde(default = "default_git_log_limit")]
+    limit: usize,
+    #[serde(default)]
+    skip: usize,
+}
+
+fn default_git_log_limit() -> usize {
+    30
+}
+
 #[allow(clippy::needless_range_loop)]
 fn append_raw_events(
     out: &mut String,
@@ -1766,6 +1818,89 @@ impl Daemon {
                 let result = workspace_diff(&session.cwd, params.staged)
                     .await
                     .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(result)?)
+            }
+            "git.state" => {
+                let params: GitSessionParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let state = crate::git::web::state(&session.cwd)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(state)?)
+            }
+            "git.diff" => {
+                let params: GitDiffParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let diff = crate::git::web::diff(&session.cwd, &params.path, params.staged)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(diff)?)
+            }
+            "git.log" => {
+                let params: GitLogParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let log = crate::git::web::log(&session.cwd, params.limit, params.skip)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(log)?)
+            }
+            "git.branches" => {
+                let params: GitSessionParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let branches = crate::git::web::branches(&session.cwd)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(branches)?)
+            }
+            "git.show" => {
+                let params: GitShowParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                let show = crate::git::web::show(&session.cwd, &params.sha)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                Ok(serde_json::to_value(show)?)
+            }
+            "git.stage" | "git.unstage" | "git.discard" => {
+                let params: GitPathParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                if origin == Origin::Remote {
+                    self.validate_remote_cwd(&session.cwd)?;
+                }
+                let result = match request.method.as_str() {
+                    "git.stage" => crate::git::web::stage(&session.cwd, &params.path).await,
+                    "git.unstage" => crate::git::web::unstage(&session.cwd, &params.path).await,
+                    _ => crate::git::web::discard(&session.cwd, &params.path).await,
+                }
+                .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                self.read_cache.lock().await.invalidate();
+                Ok(serde_json::to_value(result)?)
+            }
+            "git.commit" => {
+                let params: GitCommitParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                if origin == Origin::Remote {
+                    self.validate_remote_cwd(&session.cwd)?;
+                }
+                let result =
+                    crate::git::web::commit(&session.cwd, &params.message, params.amend)
+                        .await
+                        .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                self.read_cache.lock().await.invalidate();
+                Ok(serde_json::to_value(result)?)
+            }
+            "git.checkout" | "git.branch.create" => {
+                let params: GitCheckoutParams = parse_params(request.params.clone())?;
+                let session = self.require_session(&params.session_id)?;
+                if origin == Origin::Remote {
+                    self.validate_remote_cwd(&session.cwd)?;
+                }
+                let result = if request.method.as_str() == "git.checkout" {
+                    crate::git::web::checkout(&session.cwd, &params.name).await
+                } else {
+                    crate::git::web::create_branch(&session.cwd, &params.name).await
+                }
+                .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                self.read_cache.lock().await.invalidate();
                 Ok(serde_json::to_value(result)?)
             }
             "session.apply_patch" => {

@@ -32,7 +32,11 @@ function session(id: string, patch: Partial<Session> = {}): Session {
   } as Session;
 }
 
-function stateWith(sessions: Session[], transcripts: Record<string, any> = {}) {
+function stateWith(
+  sessions: Session[],
+  transcripts: Record<string, any> = {},
+  openSessionIds: string[] = [],
+) {
   const base = initialAppState();
   const rows = sessions.map((row) => ({
     ...emptyTranscript(row),
@@ -44,6 +48,15 @@ function stateWith(sessions: Session[], transcripts: Record<string, any> = {}) {
     activeCwd: "/repo",
     sessions,
     transcripts: Object.fromEntries(sessions.map((row, index) => [row.id, rows[index]])),
+    workspaces: {
+      "/repo": {
+        sessions: openSessionIds,
+        focused: openSessionIds[0] ?? null,
+        layout: null,
+        loaded: true,
+        dirty: false,
+      },
+    },
   };
 }
 
@@ -108,7 +121,7 @@ describe("CoordinatorWorkers", () => {
     expect(screen.queryByRole("region", { name: "Running sub-sessions" })).toBeNull();
   });
 
-  it("shows running workers and expands/collapses on click", () => {
+  it("shows compact worker tiles without a SUB-SESSIONS header or running count", () => {
     const openSession = vi.fn(async () => undefined);
     const runtime = makeRuntime({
       state: stateWith([
@@ -127,19 +140,69 @@ describe("CoordinatorWorkers", () => {
     expect(screen.getByText("alpha")).toBeInTheDocument();
     expect(screen.getByText("beta")).toBeInTheDocument();
     expect(container.querySelectorAll(".worker-tile")).toHaveLength(2);
+    expect(screen.queryByText(/sub-sessions/i)).toBeNull();
+    expect(screen.queryByText(/running/i)).toBeNull();
+    expect(screen.queryByText(/show|hide/i)).toBeNull();
     expect(container.querySelector(".worker-strip-detail")).toBeNull();
 
-    const toggle = screen.getByRole("button", { name: /Sub-sessions/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(container.querySelectorAll(".worker-detail-row")).toHaveLength(2);
+    const details = screen.getByRole("button", { name: "Show details for alpha" });
+    expect(details).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelectorAll(".worker-detail-row")).toHaveLength(1);
+    expect(openSession).not.toHaveBeenCalled();
+
     fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]);
     expect(openSession).toHaveBeenCalledWith("worker-a", { focus: true });
 
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "false");
     expect(container.querySelector(".worker-strip-detail")).toBeNull();
+  });
+
+  it("opens a closed worker tile and closes an already-open worker pane on toggle", () => {
+    const openSession = vi.fn(async () => undefined);
+    const removePane = vi.fn();
+    const runtime = makeRuntime({
+      state: stateWith(
+        [
+          session("c1", { role: "coordinator", status: "running" }),
+          session("worker-a", { name: "alpha", status: "running" }),
+          session("worker-b", { name: "beta", status: "awaiting_input" }),
+        ],
+        {},
+        ["c1", "worker-b"],
+      ),
+      openSession,
+      removePane,
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <CoordinatorWorkers projectId="p1" sessionId="c1" />
+      </RuntimeTestProvider>,
+    );
+
+    const alpha = screen.getByRole("button", { name: "Open sub-session alpha" });
+    const beta = screen.getByRole("button", { name: "Close sub-session beta" });
+    expect(alpha).toHaveAttribute("aria-pressed", "false");
+    expect(beta).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(alpha);
+    expect(openSession).toHaveBeenCalledWith("worker-a", { focus: true });
+    expect(removePane).not.toHaveBeenCalled();
+
+    fireEvent.click(beta);
+    expect(removePane).toHaveBeenCalledWith("worker-b");
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    // Keyboard activation on the native button follows the same toggle path.
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: "Enter" });
+    expect(openSession).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(alpha, { key: " " });
+    expect(openSession).toHaveBeenCalledTimes(3);
+    fireEvent.keyDown(beta, { key: "Enter" });
+    expect(removePane).toHaveBeenCalledTimes(2);
   });
 
   it("collapses expansion when the coordinator session changes", () => {
@@ -155,7 +218,7 @@ describe("CoordinatorWorkers", () => {
         <CoordinatorWorkers projectId="p1" sessionId="c1" />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Sub-sessions/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Show details for worker-a" }));
     expect(container.querySelector(".worker-strip-detail")).not.toBeNull();
     rerender(
       <RuntimeTestProvider runtime={runtime}>

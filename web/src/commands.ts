@@ -149,6 +149,7 @@ export const BUILTIN_COMMANDS: CommandDef[] = [
 /** Web-only entry points kept out of the TUI-compatible command menu. */
 export const WEB_COMMANDS: CommandDef[] = [
   { id: "open", name: "open", args: "", label: "Open project", hint: "browse folders and start a thread there", description: "browse folders and start a thread there", slash: "open", keys: "", needsArg: false, web: true, source: "web", action: false },
+  { id: "git", name: "git", args: "", label: "Git", hint: "lazygit-style status, diff, stage, commit and branches", description: "lazygit-style status, diff, stage, commit and branches", slash: "git", keys: "", needsArg: false, web: true, source: "web", action: false },
   { id: "terminal", name: "terminal", args: "", label: "Terminal panel", hint: "run build, test and git commands", description: "run build, test and git commands", slash: "terminal", keys: "", needsArg: false, web: true, source: "web", action: false },
   { id: "details", name: "details", args: "", label: "Thread details", hint: "workspace, worktree, todos, goal and timeline", description: "workspace, worktree, todos, goal and timeline", slash: "details", keys: "", needsArg: false, web: true, source: "web", action: false },
   { id: "search", name: "search", args: "", label: "Search transcript", hint: "filter the conversation by text", description: "filter the conversation by text", slash: "search", keys: "", needsArg: false, web: true, source: "web", action: false },

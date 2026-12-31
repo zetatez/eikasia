@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { SummaryContent, TranscriptIcon } from "./icons";
 import { Markdown } from "./Markdown";
 import { attachmentUrl, type ImageAttachmentInfo } from "./utils";
@@ -43,10 +43,17 @@ export function ImageGrid({
 export const UserMessage = memo(function UserMessage({
   payload,
   sessionId,
+  onOpenActions,
+  actionsOpen = false,
+  actionLabel,
 }: {
   payload: Record<string, any>;
   sessionId: string;
+  onOpenActions?: () => void;
+  actionsOpen?: boolean;
+  actionLabel?: string;
 }) {
+  const suppressClickRef = useRef(false);
   const relay = payload.origin === "relay";
   const text = typeof payload.text === "string" ? payload.text : "";
   if (relay) {
@@ -61,11 +68,45 @@ export const UserMessage = memo(function UserMessage({
       </article>
     );
   }
+  const onBubbleMouseDown = () => {
+    const selection = window.getSelection?.();
+    suppressClickRef.current = Boolean(
+      selection && !selection.isCollapsed && selection.toString().trim(),
+    );
+  };
+  const onBubbleClick = (event: MouseEvent<HTMLElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (!onOpenActions) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("a, button, input, textarea, select, summary")) return;
+    const selection = window.getSelection?.();
+    if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+    if (actionsOpen) return;
+    onOpenActions();
+  };
+  const onBubbleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!onOpenActions || actionsOpen) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onOpenActions();
+  };
   return (
-    <article className="msg msg-user">
-      <header className="msg-head">
-        <span className="msg-author">you</span>
-      </header>
+    <article
+      className={`msg msg-user${onOpenActions ? " msg-user-actionable" : ""}`}
+      aria-label="You"
+      aria-haspopup={onOpenActions ? "dialog" : undefined}
+      aria-expanded={onOpenActions ? actionsOpen : undefined}
+      title={onOpenActions ? actionLabel : undefined}
+      role={onOpenActions ? "button" : undefined}
+      tabIndex={onOpenActions ? 0 : undefined}
+      data-role="user"
+      onMouseDown={onOpenActions ? onBubbleMouseDown : undefined}
+      onClick={onBubbleClick}
+      onKeyDown={onBubbleKeyDown}
+    >
       {text ? <div className="msg-plain">{text}</div> : null}
       <ImageGrid sessionId={sessionId} images={payload.images} />
     </article>

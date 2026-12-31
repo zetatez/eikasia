@@ -97,7 +97,7 @@ describe("theme contrast", () => {
 
   it("user bubbles and filled buttons consume theme foreground tokens", () => {
     expect(transcriptCss).toMatch(/\.msg-user\s*\{[^}]*color:\s*var\(--user-bubble-fg/);
-    expect(transcriptCss).toMatch(/\.msg-user\s+\.msg-author[^{]*\{[^}]*color:\s*var\(--user-bubble-muted/);
+    expect(transcriptCss).toMatch(/\.msg-user\s+\.msg-usage[^{]*\{[^}]*color:\s*var\(--user-bubble-muted/);
     expect(baseCss).toMatch(/button\.primary\s*\{[^}]*color:\s*var\(--on-accent/);
     expect(baseCss).toMatch(/button\.danger:hover[^{]*\{[^}]*color:\s*var\(--on-error/);
   });

@@ -1364,6 +1364,10 @@ export function useCommandRunner() {
             toast("success", "Thread exported");
             return;
           }
+          case "git":
+            if (state.ui.panel === "git") closePanel();
+            else openPanel("git", { sessionId: sessionId ?? undefined });
+            return;
           case "worktree":
             openPanel("worktree", { sessionId: sessionId ?? undefined });
             return;

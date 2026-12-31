@@ -409,3 +409,6 @@ Caddy/nginx examples are in [`DESIGN-web.md`](./DESIGN-web.md#42-三种访问形
   with hidden entries, git markers, truncation, and common `places`.
 - `workspace.get` / `workspace.set` read and write the same per-workspace pane/focus/layout state
   as the TUI (`workspaces.json`), including legacy layout migration.
+### Web Git workflow RPCs
+
+The Web Git panel uses controlled, work-tree-scoped methods (no shell): `git.state`, `git.diff`, `git.log`, `git.show`, `git.branches`, `git.stage`, `git.unstage`, `git.discard`, `git.commit`, `git.checkout`, and `git.branch.create`. Read methods require read scope; mutations require submit scope and remote callers are fenced to the daemon workspace. Paths are rejected if absolute, traversing outside the work tree, or empty, and are passed as literal Git pathspecs. Commit ids are hex-only; branch names reject leading `-` and whitespace.

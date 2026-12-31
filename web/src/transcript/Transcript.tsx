@@ -326,6 +326,7 @@ const EventRow = memo(function EventRow({
   highlighted,
   expandSignal,
   openPanel,
+  actionsOpen = false,
 }: {
   event: SessionEvent;
   sessionId: string;
@@ -337,12 +338,30 @@ const EventRow = memo(function EventRow({
   highlighted?: boolean;
   expandSignal?: number;
   openPanel: (panel: string, context?: Record<string, unknown>) => void;
+  actionsOpen?: boolean;
 }) {
   const p = event.payload as Record<string, any>;
   let content: ReactNode;
   switch (event.kind) {
     case "user_message":
-      content = <UserMessage payload={p} sessionId={sessionId} />;
+      content = (
+        <UserMessage
+          payload={p}
+          sessionId={sessionId}
+          actionsOpen={actionsOpen}
+          actionLabel="Message actions: revert, rewind, fork or copy here"
+          onOpenActions={
+            p.origin === "relay"
+              ? undefined
+              : () =>
+                  openPanel("picker", {
+                    mode: "message-actions",
+                    sessionId,
+                    seq: event.seq,
+                  })
+          }
+        />
+      );
       break;
     case "assistant_message":
       content = <AssistantMessage payload={p} sessionId={sessionId} />;
@@ -382,23 +401,6 @@ const EventRow = memo(function EventRow({
     >
       <div className="event-body">
         {content}
-        {event.kind === "user_message" && p.origin !== "relay" ? (
-          <button
-            type="button"
-            className="ghost small-button message-actions"
-            title="Message actions: revert, rewind, fork or copy here"
-            aria-label={`Message actions for #${event.seq}`}
-            onClick={() =>
-              openPanel("picker", {
-                mode: "message-actions",
-                sessionId,
-                seq: event.seq,
-              })
-            }
-          >
-            ⋯
-          </button>
-        ) : null}
       </div>
     </div>
   );
@@ -497,7 +499,7 @@ function notifyTranscriptPanes() {
 
 export function Transcript({ sessionId, focused = false }: { sessionId: string; focused?: boolean }) {
   const { dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel, recallQueued } = useRuntimeActions();
-  const { transcript, search, fallbackSession, historyJump } = useRuntimeSelector(
+  const { transcript, search, fallbackSession, historyJump, panelName, panelContext } = useRuntimeSelector(
     (state) => {
       const current = state.transcripts[sessionId];
       return {
@@ -505,6 +507,8 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
         search: state.ui.search,
         fallbackSession: current?.session ?? state.sessions.find((item) => item.id === sessionId),
         historyJump: state.ui.historyJump,
+        panelName: state.ui.panel,
+        panelContext: state.ui.panelContext,
       };
     },
     shallowEqual,
@@ -589,6 +593,13 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     return visibleEvents.slice(-windowLimit);
   }, [filter, visibleEvents, windowLimit]);
   const hiddenEvents = visibleEvents.length - windowedEvents.length;
+  const activeMessageSeq =
+    panelName === "picker" &&
+    panelContext?.mode === "message-actions" &&
+    panelContext?.sessionId === sessionId &&
+    typeof panelContext?.seq === "number"
+      ? panelContext.seq
+      : null;
 
   const pendingPatchIds = useMemo(
     () => new Set(pendingApprovals.map((item) => item.patch_id ?? item.approval_id)),
@@ -1038,6 +1049,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
                   event.kind === "tool_result" && matchedResultSeq.has(event.seq)
                 }
                 openPanel={openPanel}
+                actionsOpen={event.kind === "user_message" && event.seq === activeMessageSeq}
               />
             );
           })}
@@ -1054,7 +1066,6 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
             }}
           >
             <header className="msg-head">
-              <span className="msg-author">you</span>
               <span className="badge badge-neutral">queued</span>
             </header>
             <div className="msg-plain">{text}</div>

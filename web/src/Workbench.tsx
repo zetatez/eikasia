@@ -220,7 +220,7 @@ export function Workbench() {
           void runCommandRef.current("model");
           break;
         case "git":
-          openPanel("diff", { sessionId: sessionId ?? undefined });
+          openPanel("git", { sessionId: sessionId ?? undefined });
           break;
         case "processes":
           void runCommandRef.current("processes");

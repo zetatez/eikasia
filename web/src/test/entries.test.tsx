@@ -573,8 +573,8 @@ describe("Transcript message actions", () => {
         <Transcript sessionId="s1" />
       </RuntimeTestProvider>,
     );
-    const button = screen.getByRole("button", { name: "Message actions for #7" });
-    fireEvent.click(button);
+    const bubble = screen.getByRole("button", { name: "You" });
+    fireEvent.click(bubble);
     expect(openPanel).toHaveBeenCalledWith("picker", {
       mode: "message-actions",
       sessionId: "s1",
@@ -800,7 +800,10 @@ describe("Transcript icons", () => {
     expect(transcript.querySelector("#event-7091")).not.toBeNull();
     expect(screen.getByText("hello there")).toBeInTheDocument();
     expect(screen.getByText("reasoning answer")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Message actions for #7091" })).toBeInTheDocument();
+    const bubble = transcript.querySelector(".msg-user") as HTMLElement;
+    expect(bubble).not.toBeNull();
+    expect(bubble).toHaveRole("button");
+    expect(transcript.querySelector(".message-actions")).toBeNull();
     expect(transcript.querySelectorAll("svg.transcript-icon").length).toBeGreaterThan(0);
     expect(transcript.textContent).toContain("commentary");
     expect(transcript.textContent).toContain("Reasoning");

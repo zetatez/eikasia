@@ -602,6 +602,183 @@ pub fn specs() -> Vec<MethodSpec> {
             P,
         ),
         d(
+            "git.state",
+            "Repository status, branch, ahead/behind and changed files for a session workspace.",
+            obj(&["session_id"], json!({ "session_id": { "type": "string" } })),
+            obj(
+                &["repo"],
+                json!({
+                    "repo": { "type": "boolean" },
+                    "branch": { "type": ["string", "null"] },
+                    "head": { "type": ["string", "null"] },
+                    "upstream": { "type": ["string", "null"] },
+                    "ahead": { "type": "integer" },
+                    "behind": { "type": "integer" },
+                    "detached": { "type": "boolean" },
+                    "in_rebase": { "type": "boolean" },
+                    "cwd": { "type": "string" },
+                    "files": { "type": "array", "items": { "type": "object" } }
+                }),
+            ),
+            P,
+        ),
+        d(
+            "git.diff",
+            "Diff of one work-tree path, staged or unstaged, bounded for large/binary files.",
+            obj(
+                &["session_id", "path"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "path": { "type": "string" },
+                    "staged": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["path", "diff"],
+                json!({
+                    "path": { "type": "string" },
+                    "staged": { "type": "boolean" },
+                    "diff": { "type": "string" },
+                    "truncated": { "type": "boolean" },
+                    "binary": { "type": "boolean" }
+                }),
+            ),
+            P,
+        ),
+        d(
+            "git.log",
+            "Recent commits for the session repository.",
+            obj(
+                &["session_id"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "limit": { "type": "integer" },
+                    "skip": { "type": "integer" }
+                }),
+            ),
+            obj(
+                &["commits"],
+                json!({
+                    "commits": { "type": "array", "items": { "type": "object" } },
+                    "has_more": { "type": "boolean" }
+                }),
+            ),
+            P,
+        ),
+        d(
+            "git.show",
+            "Metadata and diff of one commit by hex id.",
+            obj(
+                &["session_id", "sha"],
+                json!({ "session_id": { "type": "string" }, "sha": { "type": "string" } }),
+            ),
+            obj(
+                &["sha"],
+                json!({
+                    "sha": { "type": "string" },
+                    "subject": { "type": "string" },
+                    "author": { "type": "string" },
+                    "date": { "type": "string" },
+                    "diff": { "type": "string" },
+                    "truncated": { "type": "boolean" },
+                    "binary": { "type": "boolean" }
+                }),
+            ),
+            P,
+        ),
+        d(
+            "git.branches",
+            "Local and remote branches of the session repository.",
+            obj(&["session_id"], json!({ "session_id": { "type": "string" } })),
+            obj(
+                &[],
+                json!({ "branches": { "type": "array", "items": { "type": "object" } } }),
+            ),
+            P,
+        ),
+        d(
+            "git.stage",
+            "Stage one work-tree path into the index.",
+            obj(
+                &["session_id", "path"],
+                json!({ "session_id": { "type": "string" }, "path": { "type": "string" } }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
+            "git.unstage",
+            "Unstage one work-tree path.",
+            obj(
+                &["session_id", "path"],
+                json!({ "session_id": { "type": "string" }, "path": { "type": "string" } }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
+            "git.discard",
+            "Discard work-tree changes for one path.",
+            obj(
+                &["session_id", "path"],
+                json!({ "session_id": { "type": "string" }, "path": { "type": "string" } }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
+            "git.commit",
+            "Commit the index with a message (optionally amending HEAD).",
+            obj(
+                &["session_id", "message"],
+                json!({
+                    "session_id": { "type": "string" },
+                    "message": { "type": "string" },
+                    "amend": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
+            "git.checkout",
+            "Check out an existing branch.",
+            obj(
+                &["session_id", "name"],
+                json!({ "session_id": { "type": "string" }, "name": { "type": "string" } }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
+            "git.branch.create",
+            "Create and check out a new branch.",
+            obj(
+                &["session_id", "name"],
+                json!({ "session_id": { "type": "string" }, "name": { "type": "string" } }),
+            ),
+            obj(
+                &["ok"],
+                json!({ "ok": { "type": "boolean" }, "message": { "type": "string" } }),
+            ),
+            P,
+        ),
+        d(
             "session.apply_patch",
             "Stage or unstage one unified diff patch in the workspace index.",
             obj(

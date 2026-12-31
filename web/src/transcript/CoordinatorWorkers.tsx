@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import type { Session, SessionStatus } from "../../../clients/ts/src/index.ts";
 import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { compactJson } from "./utils";
@@ -23,6 +23,17 @@ export interface WorkerItem {
   model: string;
   detail: string;
   updatedAt: number;
+}
+
+const NO_OPEN_PANES: string[] = [];
+
+function sameIds(a: string[], b: string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
 }
 
 function isBusy(status: SessionStatus): boolean {
@@ -141,67 +152,92 @@ export const CoordinatorWorkers = memo(function CoordinatorWorkers({
   projectId: string;
   sessionId: string;
 }) {
-  const { openSession } = useRuntimeActions();
-  const [expanded, setExpanded] = useState(false);
+  const { openSession, removePane } = useRuntimeActions();
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   // Switching coordinators collapses the strip so one session's expansion
   // never leaks into another's header.
   useEffect(() => {
-    setExpanded(false);
+    setExpandedId(null);
   }, [sessionId, projectId]);
 
   const workers = useRuntimeSelector(
     (state) => deriveWorkers(projectId, state.sessions, state.transcripts),
     sameWorkers,
   );
+  const openIds = useRuntimeSelector(
+    (state) => state.workspaces[state.activeCwd]?.sessions ?? NO_OPEN_PANES,
+    sameIds,
+  );
 
-  const title = useMemo(() => {
-    const running = workers.filter((worker) => worker.busy).length;
-    const queued = workers.reduce((total, worker) => total + worker.queued, 0);
-    const parts = [`${running} running`];
-    if (queued > 0) parts.push(`${queued} queued`);
-    return parts.join(", ");
-  }, [workers]);
+  const toggleWorker = useCallback(
+    (workerId: string, open: boolean) => {
+      if (open) removePane(workerId);
+      else void openSession(workerId, { focus: true });
+    },
+    [openSession, removePane],
+  );
 
   if (workers.length === 0) return null;
 
   return (
     <section className="worker-strip" aria-label="Running sub-sessions">
-      <button
-        type="button"
-        className="worker-strip-head"
-        aria-expanded={expanded}
-        aria-controls={`worker-strip-${sessionId}`}
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className={`worker-strip-caret${expanded ? " open" : ""}`} aria-hidden="true">
-          <TranscriptIcon name="chevron-right" size={12} />
-        </span>
-        <span className="worker-strip-title">Sub-sessions</span>
-        <span className="worker-strip-summary">{title}</span>
-        <span className="worker-strip-toggle">{expanded ? "Hide" : "Show"}</span>
-      </button>
       <div className="worker-strip-row" role="list">
-        {workers.map((worker) => (
-          <div
-            key={worker.id}
-            role="listitem"
-            className={[
-              "worker-tile",
-              worker.attention ? "worker-tile-attention" : worker.busy ? "worker-tile-busy" : "",
-            ].join(" ")}
-          >
-            <div className="worker-tile-head">
-              <span className="worker-tile-id mono" title={worker.id}>{worker.shortId}</span>
-              <span className="worker-tile-name" title={worker.name}>{worker.name}</span>
-              <span className="worker-tile-counts mono">{counts(worker)}</span>
+        {workers.map((worker) => {
+          const open = openIds.includes(worker.id);
+          const expanded = expandedId === worker.id;
+          return (
+            <div
+              key={worker.id}
+              role="listitem"
+              data-open={open ? "true" : "false"}
+              className={[
+                "worker-tile",
+                worker.attention ? "worker-tile-attention" : worker.busy ? "worker-tile-busy" : "",
+                open ? "worker-tile-open" : "",
+                expanded ? "worker-tile-expanded" : "",
+              ].join(" ")}
+            >
+              <button
+                type="button"
+                className="worker-tile-main"
+                aria-pressed={open}
+                aria-label={`${open ? "Close" : "Open"} sub-session ${worker.name}`}
+                title={`${open ? "Close" : "Open"} ${worker.name} (${worker.id})`}
+                onClick={() => toggleWorker(worker.id, open)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  toggleWorker(worker.id, open);
+                }}
+              >
+                <span className="worker-tile-head">
+                  <span className="worker-tile-id mono" title={worker.id}>{worker.shortId}</span>
+                  <span className="worker-tile-name" title={worker.name}>{worker.name}</span>
+                  <span className="worker-tile-counts mono">{counts(worker)}</span>
+                </span>
+                <span className="worker-tile-detail" title={worker.detail}>{worker.detail}</span>
+              </button>
+              <button
+                type="button"
+                className="worker-tile-more"
+                aria-label={`${expanded ? "Hide" : "Show"} details for ${worker.name}`}
+                aria-expanded={expanded}
+                aria-controls={`worker-strip-${sessionId}-${worker.id}`}
+                title={`${expanded ? "Hide" : "Show"} details for ${worker.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExpandedId((current) => (current === worker.id ? null : worker.id));
+                }}
+              >
+                <TranscriptIcon name="chevron-right" size={11} />
+              </button>
             </div>
-            <div className="worker-tile-detail" title={worker.detail}>{worker.detail}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
-      {expanded ? (
-        <div className="worker-strip-detail" id={`worker-strip-${sessionId}`}>
-          {workers.map((worker) => (
+      {expandedId ? (
+        <div className="worker-strip-detail" id={`worker-strip-${sessionId}-${expandedId}`}>
+          {workers.filter((worker) => worker.id === expandedId).map((worker) => (
             <div key={worker.id} className="worker-detail-row">
               <div className="worker-detail-main">
                 <div className="row gap-sm wrap align-center">

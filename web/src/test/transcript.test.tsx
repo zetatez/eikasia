@@ -212,3 +212,59 @@ describe("Transcript history jump", () => {
     expect(container.querySelectorAll(".event-row")).toHaveLength(3);
   });
 });
+
+describe("Message role labels", () => {
+  it("hides the visible 'you' label on user bubbles while keeping role semantics", () => {
+    const row = session();
+    const base = initialAppState();
+    const runtime = makeRuntime({
+      state: {
+        ...base,
+        activeCwd: "/repo",
+        sessions: [row],
+        workspaces: {
+          "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+        },
+        transcripts: {
+          s1: {
+            ...emptyTranscript(row),
+            loaded: true,
+            queued: ["next prompt"],
+            events: [
+              { session_id: "s1", seq: 1, ts: 1, kind: "user_message", payload: { text: "hello there" } },
+              { session_id: "s1", seq: 2, ts: 1, kind: "user_message", payload: { origin: "relay", text: "worker report" } },
+              { session_id: "s1", seq: 3, ts: 1, kind: "assistant_message", payload: { text: "assistant reply" } },
+            ],
+          },
+        },
+        ui: { ...base.ui, search: "" },
+      } as never,
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    const userBubble = container.querySelector(".msg-user:not(.msg-queued)") as HTMLElement;
+    expect(userBubble).not.toBeNull();
+    expect(userBubble).toHaveAttribute("aria-label", "You");
+    expect(userBubble).toHaveAttribute("data-role", "user");
+    // The author header is gone entirely so no empty spacing or visible "you" remains.
+    expect(userBubble.querySelector(".msg-head")).toBeNull();
+    expect(userBubble.querySelector(".msg-author")).toBeNull();
+    expect(userBubble.textContent).not.toMatch(/\byou\b/i);
+    expect(screen.queryByText(/^you$/i)).toBeNull();
+
+    // Queued user prompts keep their badge but also drop the redundant author text.
+    const queued = container.querySelector(".msg-queued") as HTMLElement;
+    expect(queued).not.toBeNull();
+    expect(queued.querySelector(".msg-author")).toBeNull();
+    expect(queued.textContent).toContain("queued");
+    expect(queued.textContent).not.toMatch(/\byou\b/i);
+
+    // Non-user roles keep their existing visible labels.
+    expect(screen.getByText("relay")).toBeInTheDocument();
+    expect(screen.getByText("eikasia")).toBeInTheDocument();
+    expect(container.querySelectorAll(".msg-author")).toHaveLength(2);
+  });
+});
