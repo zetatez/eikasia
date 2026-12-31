@@ -124,6 +124,7 @@ impl App {
             memory_suggestion: None,
             quit_on_dismiss: false,
             connected: false,
+            remote: false,
             reconnecting: false,
             last_reconnect_reason: None,
             tick: 0,
@@ -863,7 +864,11 @@ impl App {
     /// startup. The focused id is discarded when its pane is gone.
     pub(super) fn take_restore_sessions(&mut self) -> Vec<String> {
         let requested = std::mem::take(&mut self.restore_sessions);
-        let workspace = self.launch_cwd.as_deref().map(crate::tui::workspace::key);
+        let workspace = if self.remote {
+            None
+        } else {
+            self.launch_cwd.as_deref().map(crate::tui::workspace::key)
+        };
         let mut seen = HashSet::new();
         let restored: Vec<String> = requested
             .into_iter()
@@ -911,6 +916,13 @@ impl App {
         }
     }
 
+    /// Mark whether this UI talks to a remote daemon rather than the local
+    /// socket. Remote endpoints use the daemon workspace instead of client
+    /// paths for new sessions and startup lookups.
+    pub fn set_remote(&mut self, remote: bool) {
+        self.remote = remote;
+    }
+
     /// Record the directory the client was started from. `None` keeps the
     /// process cwd as the fallback.
     pub fn set_launch_cwd(&mut self, cwd: &Path) {
@@ -919,7 +931,13 @@ impl App {
 
     /// Directory this launch belongs to: the recorded cwd, else the process
     /// cwd. Both startup lookups use the same value so they cannot disagree.
+    /// A remote daemon has its own filesystem, so a client path is never a
+    /// valid key there: remote launches fall back to the daemon's sessions
+    /// instead of matching local directories.
     fn startup_cwd(&self) -> Option<PathBuf> {
+        if self.remote {
+            return None;
+        }
         self.launch_cwd
             .clone()
             .or_else(|| std::env::current_dir().ok())

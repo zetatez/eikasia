@@ -327,6 +327,10 @@ pub async fn run(
         loaded.ui.reduce_motion,
         std::env::var(REDUCE_MOTION_ENV).ok().as_deref(),
     );
+    // A remote daemon has its own filesystem: the client's launch directory
+    // is meaningless there, so skip the local-cwd coordinator lookup below.
+    let remote = matches!(endpoint, Endpoint::Tcp { .. });
+    app.set_remote(remote);
     app.set_launch_cwd(&cli_cwd);
     let saved_workspace = workspace::load(&data_dir, &cli_cwd);
     let mut saved_workspaces = BTreeMap::new();
@@ -342,7 +346,7 @@ pub async fn run(
     // Before listing sessions, resolve (and create when needed) the coordinator
     // for the launch directory. Commands run in order, so the first session
     // list already carries the project and its coordinator.
-    if !explicit_session {
+    if !explicit_session && !remote {
         app.expect_startup_coordinator();
         let _ = cmd_tx.send(Command::EnsureCoordinatorForCwd {
             cwd: cli_cwd.clone(),

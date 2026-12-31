@@ -2062,6 +2062,15 @@ impl App {
                 }
             }
             Event::Error { context, message } => {
+                let message = if self.remote && message.contains("cannot open") {
+                    // The daemon host has no such directory: a local client
+                    // path must never be read as a remote session cwd.
+                    format!(
+                        "{message}\n(the daemon host has no such directory; remote sessions live in the daemon workspace)"
+                    )
+                } else {
+                    message
+                };
                 self.error = Some(message.clone());
                 self.status = format!("{context} failed");
                 match context.as_str() {

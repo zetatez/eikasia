@@ -843,7 +843,12 @@ async fn run(
     mut cmd_rx: UnboundedReceiver<Command>,
     ev_tx: UnboundedSender<Event>,
 ) -> Result<()> {
-    let cwd = std::env::current_dir().context("cannot determine current directory")?;
+    // A remote daemon has its own workspace: a local path means nothing on
+    // the daemon host, so remote launches omit the fallback cwd and let the
+    // daemon choose its workspace root. Local launches keep resolving the
+    // launch directory here.
+    let local_cwd = std::env::current_dir().ok();
+    let cwd = default_create_cwd(&endpoint, local_cwd);
     // Capture lives in the client, so dictation is driven here rather than by
     // the request dispatcher: it owns a long-lived task and a stop handle.
     let capture = eikasia_core::Config::load(config.as_deref())
@@ -960,7 +965,9 @@ async fn run(
                         let cwd = cwd.clone();
                         let (finished, rx) = tokio::sync::oneshot::channel();
                         tokio::spawn(async move {
-                            if let Err(err) = dispatch(command, &requester, &events, &cwd).await {
+                            if let Err(err) =
+                                dispatch(command, &requester, &events, cwd.as_deref()).await
+                            {
                                 let _ = events.send(Event::Error {
                                     context: label.to_string(),
                                     message: format!("{err:#}"),
@@ -1026,11 +1033,22 @@ async fn run(
     Ok(())
 }
 
+/// Fallback `cwd` for `session.create`: local endpoints use the launch
+/// directory; remote (TCP) endpoints return `None` so the daemon creates the
+/// session in its own workspace instead of receiving a path that only exists
+/// on the client.
+fn default_create_cwd(endpoint: &Endpoint, local_cwd: Option<PathBuf>) -> Option<PathBuf> {
+    match endpoint {
+        Endpoint::Tcp { .. } => None,
+        _ => local_cwd,
+    }
+}
+
 async fn dispatch(
     command: Command,
     requester: &Requester,
     events: &UnboundedSender<Event>,
-    default_cwd: &Path,
+    default_cwd: Option<&Path>,
 ) -> Result<()> {
     match command {
         Command::ListIntegrations => {
@@ -1224,7 +1242,7 @@ async fn dispatch(
             agent,
             mode,
         } => {
-            let cwd = cwd.unwrap_or_else(|| default_cwd.to_path_buf());
+            let cwd = cwd.or_else(|| default_cwd.map(Path::to_path_buf));
             let value = requester
                 .request(
                     "session.create",
@@ -2347,4 +2365,21 @@ async fn toggle_mcp(
 
 fn send(events: &UnboundedSender<Event>, event: Event) -> Result<()> {
     events.send(event).map_err(|_| anyhow::anyhow!("ui closed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_create_never_defaults_to_the_local_cwd() {
+        let local = PathBuf::from("/home/me/repo");
+        let remote = Endpoint::Tcp {
+            addr: "eka.example:7821".into(),
+            token: None,
+        };
+        assert_eq!(default_create_cwd(&remote, Some(local.clone())), None);
+        let unix = Endpoint::Unix(PathBuf::from("/tmp/eikasia.sock"));
+        assert_eq!(default_create_cwd(&unix, Some(local.clone())), Some(local));
+    }
 }

@@ -286,6 +286,60 @@ fn startup_falls_back_to_the_latest_workspace_session_for_stale_restore_ids() {
 }
 
 #[test]
+fn remote_startup_ignores_local_cwd_and_opens_a_daemon_session() {
+    let mut app = App::new(None);
+    app.set_remote(true);
+    app.set_launch_cwd(Path::new("/home/me/local-repo"));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    // Daemon sessions live under the daemon's own workspace, never the
+    // client's launch directory.
+    let daemon = Session::new("remote-1", "remote", "/opt/eikasia/projects/demo");
+    app.handle_event(Event::Sessions(vec![daemon], Vec::new(), Vec::new()), &tx);
+
+    assert!(matches!(rx.try_recv(), Ok(Command::Attach(id)) if id == "remote-1"));
+    // No local-cwd project lookup and no session.create carrying a client path.
+    assert!(!matches!(rx.try_recv(), Ok(Command::Create { .. })));
+}
+
+#[test]
+fn remote_failed_create_allows_switching_to_the_remote_workspace() {
+    let mut app = App::new(None);
+    app.set_remote(true);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.handle_event(
+        Event::Error {
+            context: "create".into(),
+            message: "invalid_params: cannot open /home/me/local-repo: No such file or directory (os error 2)".into(),
+        },
+        &tx,
+    );
+    let message = app.error.clone().unwrap_or_default();
+    assert!(
+        message.contains("daemon host has no such directory"),
+        "remote create error must explain the path is not on the daemon host: {message}"
+    );
+    assert!(!app.creating, "a failed create clears the in-flight guard");
+    assert!(
+        rx.try_recv().is_err(),
+        "no automatic retry command is emitted"
+    );
+    // The user can still open the picker or create a session in the daemon workspace.
+    assert!(app.sessions.is_empty());
+}
+
+#[test]
+fn local_startup_still_uses_the_launch_directory() {
+    let mut app = App::new(None);
+    app.set_remote(false);
+    let cwd = std::env::current_dir().expect("cwd");
+    app.set_launch_cwd(&cwd);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let here = Session::new("here", "here", cwd);
+    app.handle_event(Event::Sessions(vec![here], Vec::new(), Vec::new()), &tx);
+    assert!(matches!(rx.try_recv(), Ok(Command::Attach(id)) if id == "here"));
+}
+
+#[test]
 fn explicit_session_ignores_saved_restore_state() {
     let cwd = std::env::current_dir().expect("cwd");
     let mut app = App::new(Some("explicit".into()));

@@ -3061,6 +3061,9 @@ pub struct App {
     /// returning to a UI that can no longer reach the daemon.
     quit_on_dismiss: bool,
     connected: bool,
+    /// The endpoint is a remote TCP daemon with its own filesystem, so client
+    /// paths cannot be sent to it as session working directories.
+    remote: bool,
     /// True while the controller is reconnecting after a dropped connection;
     /// the UI stays usable and keeps its panes, draft and pending submit.
     reconnecting: bool,
