@@ -1448,13 +1448,13 @@ fn changed_split_spans(
 }
 
 /// Changed byte spans of the paired deleted and added lines of one block.
-fn split_line_emphasis(
-    deleted: &[String],
-    added: &[String],
-) -> (
+type LineEmphasis = (
     Vec<Vec<std::ops::Range<usize>>>,
     Vec<Vec<std::ops::Range<usize>>>,
-) {
+);
+
+/// Changed byte spans of the paired deleted and added lines of one block.
+fn split_line_emphasis(deleted: &[String], added: &[String]) -> LineEmphasis {
     let mut in_deleted = vec![Vec::new(); deleted.len()];
     let mut in_added = vec![Vec::new(); added.len()];
     if deleted.is_empty() || added.is_empty() {

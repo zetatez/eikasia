@@ -1881,10 +1881,9 @@ impl Daemon {
                 if origin == Origin::Remote {
                     self.validate_remote_cwd(&session.cwd)?;
                 }
-                let result =
-                    crate::git::web::commit(&session.cwd, &params.message, params.amend)
-                        .await
-                        .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
+                let result = crate::git::web::commit(&session.cwd, &params.message, params.amend)
+                    .await
+                    .map_err(|err| rpc("invalid_params", format!("{err:#}")))?;
                 self.read_cache.lock().await.invalidate();
                 Ok(serde_json::to_value(result)?)
             }

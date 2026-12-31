@@ -1766,11 +1766,7 @@ async fn serve_static(
             cached.brotli_data()
         } {
             Some(bytes) => (bytes, StaticEncoding::Brotli, "Content-Encoding: br\r\n"),
-            None => (
-                cached.data.as_slice(),
-                StaticEncoding::Identity,
-                "",
-            ),
+            None => (cached.data.as_slice(), StaticEncoding::Identity, ""),
         },
         StaticEncoding::Gzip => match if head_only {
             cached.gzip_cached()
@@ -1778,11 +1774,7 @@ async fn serve_static(
             cached.gzip_data()
         } {
             Some(bytes) => (bytes, StaticEncoding::Gzip, "Content-Encoding: gzip\r\n"),
-            None => (
-                cached.data.as_slice(),
-                StaticEncoding::Identity,
-                "",
-            ),
+            None => (cached.data.as_slice(), StaticEncoding::Identity, ""),
         },
         StaticEncoding::Identity => (cached.data.as_slice(), StaticEncoding::Identity, ""),
     };
@@ -1920,17 +1912,21 @@ struct CachedStatic {
 
 impl CachedStatic {
     fn gzip_data(&self) -> Option<&[u8]> {
-        self.gzip.get_or_init(|| {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::new(6));
-            encoder.write_all(&self.data).ok()?;
-            let bytes = encoder.finish().ok()?;
-            // An incompressible payload must not be announced as gzip.
-            (!bytes.is_empty()).then_some(bytes)
-        }).as_deref()
+        self.gzip
+            .get_or_init(|| {
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::new(6));
+                encoder.write_all(&self.data).ok()?;
+                let bytes = encoder.finish().ok()?;
+                // An incompressible payload must not be announced as gzip.
+                (!bytes.is_empty()).then_some(bytes)
+            })
+            .as_deref()
     }
 
     fn brotli_data(&self) -> Option<&[u8]> {
-        self.brotli.get_or_init(|| brotli_compress(&self.data)).as_deref()
+        self.brotli
+            .get_or_init(|| brotli_compress(&self.data))
+            .as_deref()
     }
 
     /// Already-computed variants only; never triggers compression.
@@ -5677,11 +5673,7 @@ mod tests {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
             .await
             .expect("connect");
-        let request = raw(
-            "GET",
-            "/assets/app-abc123.js",
-            "Accept-Encoding: gzip\r\n",
-        );
+        let request = raw("GET", "/assets/app-abc123.js", "Accept-Encoding: gzip\r\n");
         stream
             .write_all(request.as_bytes())
             .await
@@ -5798,14 +5790,8 @@ mod tests {
         );
         assert_eq!(negotiated_encoding(Some("gzip")), StaticEncoding::Gzip);
         // A wildcard covers unnamed codings, but an explicit refusal beats it.
-        assert_eq!(
-            negotiated_encoding(Some("*")),
-            StaticEncoding::Brotli
-        );
-        assert_eq!(
-            negotiated_encoding(Some("br;q=0, *")),
-            StaticEncoding::Gzip
-        );
+        assert_eq!(negotiated_encoding(Some("*")), StaticEncoding::Brotli);
+        assert_eq!(negotiated_encoding(Some("br;q=0, *")), StaticEncoding::Gzip);
         assert_eq!(
             negotiated_encoding(Some("br;q=0, gzip;q=0, *")),
             StaticEncoding::Identity
@@ -5856,7 +5842,9 @@ mod tests {
     #[test]
     fn cached_static_reuses_compressed_variants_and_keeps_tags_distinct() {
         // Repetitive text compresses; the exact payload must round-trip.
-        let payload = "eikasia wasm and js module payload; ".repeat(512).into_bytes();
+        let payload = "eikasia wasm and js module payload; "
+            .repeat(512)
+            .into_bytes();
         let entry = CachedStatic {
             len: payload.len() as u64,
             modified: None,
@@ -5915,10 +5903,7 @@ mod tests {
             let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
                 .await
                 .expect("connect");
-            stream
-                .write_all(request.as_bytes())
-                .await
-                .expect("write");
+            stream.write_all(request.as_bytes()).await.expect("write");
             stream.flush().await.expect("flush");
             read_http_response_bytes(&mut stream).await
         };
@@ -5926,10 +5911,7 @@ mod tests {
             let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
                 .await
                 .expect("connect");
-            stream
-                .write_all(request.as_bytes())
-                .await
-                .expect("write");
+            stream.write_all(request.as_bytes()).await.expect("write");
             stream.flush().await.expect("flush");
             read_http_response_head(&mut stream).await
         };
@@ -5985,8 +5967,7 @@ mod tests {
         assert_eq!(decoded, "console.log('eikasia')");
 
         // identity tag stays separate, and a refused br falls back to gzip.
-        let (status, head, body) =
-            send_bytes(raw("GET", "/assets/app-abc123.js", "")).await;
+        let (status, head, body) = send_bytes(raw("GET", "/assets/app-abc123.js", "")).await;
         assert_eq!(status, 200, "{head}");
         assert!(
             !head.to_ascii_lowercase().contains("content-encoding"),
@@ -6012,8 +5993,12 @@ mod tests {
         assert!(head.contains("Content-Encoding: gzip"), "{head}");
 
         // A wildcard offers br, and q=0 on both leaves identity.
-        let (status, head, _) =
-            send_bytes(raw("GET", "/assets/app-abc123.js", "Accept-Encoding: *\r\n")).await;
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: *\r\n",
+        ))
+        .await;
         assert_eq!(status, 200, "{head}");
         assert!(head.contains("Content-Encoding: br"), "{head}");
         let (status, head, _) = send_bytes(raw(
@@ -6242,11 +6227,7 @@ mod tests {
         assert!(head.contains("Vary: Accept-Encoding"), "{head}");
     }
 
-    async fn read_sse_until(
-        client: &mut tokio::net::TcpStream,
-        needle: &str,
-        buf: &mut Vec<u8>,
-    ) {
+    async fn read_sse_until(client: &mut tokio::net::TcpStream, needle: &str, buf: &mut Vec<u8>) {
         use tokio::io::AsyncReadExt as _;
         let mut chunk = [0u8; 1024];
         let start = std::time::Instant::now();
@@ -6340,29 +6321,36 @@ mod tests {
                 .expect("connect");
             // Pipeline a second request after the oversized declared body.
             stream
-                .write_all(format!("{head}GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+                .write_all(
+                    format!("{head}GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes(),
+                )
                 .await
                 .expect("write");
             stream.flush().await.expect("flush");
             let (status, response_head, _) = read_http_response_bytes(&mut stream).await;
             assert_eq!(status, 413, "{label}: {response_head}");
-            assert!(response_head.contains("Connection: close"), "{label}: {response_head}");
-            assert!(!response_head.contains("100 Continue"), "{label}: {response_head}");
+            assert!(
+                response_head.contains("Connection: close"),
+                "{label}: {response_head}"
+            );
+            assert!(
+                !response_head.contains("100 Continue"),
+                "{label}: {response_head}"
+            );
             let mut extra = Vec::new();
             let mut buf = [0u8; 64];
             loop {
-                match tokio::time::timeout(
-                    Duration::from_millis(500),
-                    stream.read(&mut buf),
-                )
-                .await
+                match tokio::time::timeout(Duration::from_millis(500), stream.read(&mut buf)).await
                 {
                     Ok(Ok(0)) | Err(_) => break,
                     Ok(Ok(n)) => extra.extend_from_slice(&buf[..n]),
                     Ok(Err(_)) => break,
                 }
             }
-            assert!(extra.is_empty(), "{label}: pipelined bytes answered: {extra:?}");
+            assert!(
+                extra.is_empty(),
+                "{label}: pipelined bytes answered: {extra:?}"
+            );
         }
     }
 }

@@ -396,8 +396,8 @@ mod tests {
 pub(crate) mod web {
     use super::*;
     use anyhow::Context;
-    use std::path::PathBuf;
     use serde::Serialize;
+    use std::path::PathBuf;
 
     const MAX_DIFF_BYTES: usize = 256 * 1024;
     const MAX_LOG_LIMIT: usize = 100;
@@ -581,7 +581,11 @@ pub(crate) mod web {
                 }
             }
             let path = raw.trim_matches('"').to_string();
-            let staged = if untracked { false } else { x != ' ' && x != '?' };
+            let staged = if untracked {
+                false
+            } else {
+                x != ' ' && x != '?'
+            };
             let unstaged = if untracked { true } else { y != ' ' };
             files.push(GitFile {
                 path,
@@ -601,7 +605,9 @@ pub(crate) mod web {
         for line in numstat.lines() {
             let mut parts = line.splitn(3, '\t');
             let Some(added) = parts.next() else { continue };
-            let Some(removed) = parts.next() else { continue };
+            let Some(removed) = parts.next() else {
+                continue;
+            };
             let Some(path) = parts.next() else {
                 continue;
             };
@@ -652,16 +658,17 @@ pub(crate) mod web {
         let mut ahead = 0u32;
         let mut behind = 0u32;
         if upstream.is_some() {
-            if let Ok(out) = run(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]).await {
+            if let Ok(out) = run(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]).await
+            {
                 let mut parts = out.split_whitespace();
                 ahead = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                 behind = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
             }
         }
-        let in_rebase = dir.join(".git/rebase-merge").exists()
-            || dir.join(".git/rebase-apply").exists();
-        let porcelain = run_working(dir, &["status", "--porcelain=v1", "--untracked-files=all"])
-            .await?;
+        let in_rebase =
+            dir.join(".git/rebase-merge").exists() || dir.join(".git/rebase-apply").exists();
+        let porcelain =
+            run_working(dir, &["status", "--porcelain=v1", "--untracked-files=all"]).await?;
         let mut files = parse_porcelain(&porcelain);
         if let Ok(numstat) = run_working(dir, &["diff", "--numstat", "--no-ext-diff"]).await {
             apply_numstat(&mut files, &numstat, false);
@@ -687,7 +694,9 @@ pub(crate) mod web {
 
     pub async fn diff(dir: &Path, path: &str, staged: bool) -> anyhow::Result<GitDiff> {
         let rel = validate_rel(path)?;
-        let root = worktree_root(dir).await.unwrap_or_else(|| dir.to_path_buf());
+        let root = worktree_root(dir)
+            .await
+            .unwrap_or_else(|| dir.to_path_buf());
         if !root.join(&rel).starts_with(&root) {
             anyhow::bail!("path escapes the work tree");
         }
@@ -704,7 +713,14 @@ pub(crate) mod web {
                 &spec,
             ]
         } else if staged {
-            vec!["diff", "--cached", "--no-color", "--no-ext-diff", "--", &spec]
+            vec![
+                "diff",
+                "--cached",
+                "--no-color",
+                "--no-ext-diff",
+                "--",
+                &spec,
+            ]
         } else {
             vec!["diff", "--no-color", "--no-ext-diff", "--", &spec]
         };
@@ -720,7 +736,10 @@ pub(crate) mod web {
             // Untracked file: produce a synthetic all-added diff, bounded.
             let bytes = std::fs::read(root.join(&rel)).unwrap_or_default();
             if bytes.len() > MAX_DIFF_BYTES {
-                diff = format!("Untracked file ({} bytes); diff omitted for size", bytes.len());
+                diff = format!(
+                    "Untracked file ({} bytes); diff omitted for size",
+                    bytes.len()
+                );
                 binary = true;
             } else if bytes.contains(&0) {
                 diff = "Binary file (untracked)".to_string();
@@ -826,11 +845,7 @@ pub(crate) mod web {
         if !(4..=40).contains(&sha.len()) || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
             anyhow::bail!("commit id is invalid");
         }
-        let meta = run(
-            dir,
-            &["show", "-s", "--format=%h%x1f%s%x1f%an%x1f%ar", sha],
-        )
-        .await?;
+        let meta = run(dir, &["show", "-s", "--format=%h%x1f%s%x1f%an%x1f%ar", sha]).await?;
         let mut fields = meta.trim().split('\x1f');
         let resolved = fields.next().unwrap_or("").to_string();
         let subject = fields.next().unwrap_or("").to_string();
@@ -852,10 +867,13 @@ pub(crate) mod web {
             diff.push_str("\n… diff truncated\n");
             truncated = true;
         }
-        let binary =
-            diff.contains("Binary files ") || diff.contains("GIT binary patch");
+        let binary = diff.contains("Binary files ") || diff.contains("GIT binary patch");
         Ok(GitShow {
-            sha: if resolved.is_empty() { sha.to_string() } else { resolved },
+            sha: if resolved.is_empty() {
+                sha.to_string()
+            } else {
+                resolved
+            },
             subject,
             author,
             date,
@@ -894,7 +912,11 @@ pub(crate) mod web {
             .is_err()
         {
             // Unborn branch has no HEAD to reset against.
-            run_working(dir, &["rm", "--cached", "-q", "--ignore-unmatch", "--", &spec]).await?;
+            run_working(
+                dir,
+                &["rm", "--cached", "-q", "--ignore-unmatch", "--", &spec],
+            )
+            .await?;
         }
         Ok(GitResult {
             ok: true,
@@ -911,7 +933,9 @@ pub(crate) mod web {
         if tracked {
             run_working(dir, &["checkout", "--", &spec]).await?;
         } else {
-            let root = worktree_root(dir).await.unwrap_or_else(|| dir.to_path_buf());
+            let root = worktree_root(dir)
+                .await
+                .unwrap_or_else(|| dir.to_path_buf());
             let target = root.join(&rel);
             if !target.starts_with(&root) {
                 anyhow::bail!("path escapes the work tree");
@@ -983,7 +1007,10 @@ mod web_tests {
         let dir = std::env::temp_dir().join(format!(
             "eikasia-git-web-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         for args in [
@@ -991,7 +1018,12 @@ mod web_tests {
             vec!["config", "user.name", "eikasia"],
             vec!["config", "user.email", "eikasia@example.com"],
         ] {
-            assert!(Command::new("git").args(args).current_dir(&dir).status().unwrap().success());
+            assert!(Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success());
         }
         dir
     }
@@ -1008,7 +1040,10 @@ mod web_tests {
         web::commit(&dir, "first", false).await.unwrap();
         assert!(web::log(&dir, 10, 0).await.unwrap().commits[0].subject == "first");
         web::create_branch(&dir, "feature").await.unwrap();
-        assert_eq!(web::state(&dir).await.unwrap().branch.as_deref(), Some("feature"));
+        assert_eq!(
+            web::state(&dir).await.unwrap().branch.as_deref(),
+            Some("feature")
+        );
         web::checkout(&dir, "main").await.unwrap();
         assert!(web::stage(&dir, "../escape").await.is_err());
         assert!(web::stage(&dir, "/etc/passwd").await.is_err());

@@ -23,7 +23,7 @@ pub enum GitKey {
     Blocked,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Keybinds {
     keymap: Keymap,
     /// `[keys] git_<panel>_<action>` overrides for the git window.
@@ -195,15 +195,6 @@ fn to_event(chord: KeyChord) -> KeyEvent {
         modifiers |= KeyModifiers::ALT;
     }
     KeyEvent::new(code, modifiers)
-}
-
-impl Default for Keybinds {
-    fn default() -> Self {
-        Self {
-            keymap: Keymap::default(),
-            git: BTreeMap::new(),
-        }
-    }
 }
 
 impl Keybinds {
