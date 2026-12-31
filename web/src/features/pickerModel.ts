@@ -576,27 +576,38 @@ export interface PickerAgent {
 }
 
 export function agentItems(agents: PickerAgent[]): PickerItem[] {
-  return agents
-    .filter((agent) => agent.role === "both" || agent.role === "primary")
-    .map((agent) => {
-      let detail = agent.description;
-      detail += `  · ${agent.role}`;
-      if (agent.model) detail += `  · ${agent.model}`;
-      const preview = [agent.name, "", agent.description, `role        ${agent.role}`];
-      if (agent.model) preview.push(`model       ${agent.model}`);
-      if (agent.prompt) {
-        preview.push("", agent.prompt);
-      }
-      if (agent.source) {
-        preview.push("", `source      ${agent.source}`);
-      }
-      return {
-        value: agent.name,
-        label: agent.name,
-        detail,
-        preview: preview.join("\n"),
-      };
+  const items: PickerItem[] = [
+    {
+      // Clears the session's primary-agent override back to the built-in
+      // default; `PickerPanel` sends `agent: null` for this row.
+      value: "@default",
+      label: "default (built-in)",
+      detail: "no primary agent override; use the built-in default",
+      preview:
+        "Built-in default agent.\n\nClears the primary agent override for this session; the daemon picks its default behavior until another agent is selected.",
+    },
+  ];
+  for (const agent of agents) {
+    if (agent.role !== "both" && agent.role !== "primary") continue;
+    let detail = agent.description;
+    detail += `  · ${agent.role}`;
+    if (agent.model) detail += `  · ${agent.model}`;
+    const preview = [agent.name, "", agent.description, `role        ${agent.role}`];
+    if (agent.model) preview.push(`model       ${agent.model}`);
+    if (agent.prompt) {
+      preview.push("", agent.prompt);
+    }
+    if (agent.source) {
+      preview.push("", `source      ${agent.source}`);
+    }
+    items.push({
+      value: agent.name,
+      label: agent.name,
+      detail,
+      preview: preview.join("\n"),
     });
+  }
+  return items;
 }
 
 export interface PickerMcpServer {

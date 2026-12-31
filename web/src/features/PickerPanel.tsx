@@ -617,10 +617,13 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
           .then((result) => {
             if (generationRef.current !== gen || kindRef.current !== "agents") return;
             const agents = result.agents ?? [];
-            setItems(agentItems(agents));
-            setSelected(0);
+            const rows = agentItems(agents);
+            setItems(rows);
+            const current = rows.findIndex((item) => item.value === (focused.agent ?? "@default"));
+            setSelected(current >= 0 ? current : 0);
+            selectedRef.current = current >= 0 ? current : 0;
             setLoading(false);
-            setStatus(`${agents.length} agent(s)`);
+            setStatus(`${agents.length} agent(s) · default clears the override`);
           })
           .catch((err) => {
             if (generationRef.current !== gen) return;
