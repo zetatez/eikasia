@@ -192,7 +192,7 @@ describe("entry points open the unified picker", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "error/set", error: null });
   });
 
-  it("Composer keeps defaults quiet and opens pickers from the model chip and overflow menu", () => {
+  it("Composer shows model, plan model, agent and interrupt inline and opens their pickers", () => {
     const openPanel = vi.fn();
     const runtime = makeRuntime({ state: stateWithSession(), openPanel });
     render(
@@ -200,18 +200,14 @@ describe("entry points open the unified picker", () => {
         <Composer session={session()} />
       </RuntimeTestProvider>,
     );
-    // Defaults (no plan model, no agent override, default interrupt) stay hidden.
-    expect(screen.queryByText(/plan: default/)).toBeNull();
-    expect(screen.queryByText("default agent")).toBeNull();
-    expect(screen.queryByText(/interrupt:/)).toBeNull();
+    // No overflow menu for the four settings anymore.
+    expect(document.querySelector("details.composer-more")).toBeNull();
+    expect(screen.queryByTitle("More model options")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Model test-model" }));
-    const more = document.querySelector<HTMLDetailsElement>("details.composer-more");
-    expect(more).not.toBeNull();
-    more!.setAttribute("open", "");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Plan model…" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Agent…" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Interrupt policy…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan model test-model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Interrupt policy always" }));
     expect(openPanel.mock.calls).toEqual([
       ["picker", { mode: "models", sessionId: "s1" }],
       ["picker", { mode: "plan-models", sessionId: "s1" }],
@@ -382,8 +378,8 @@ describe("entry points open the unified picker", () => {
     expect(closedRow!.className).not.toMatch(/\bin-pane\b/);
 
     const layout = readFileSync(resolve(process.cwd(), "src/styles/layout.css"), "utf8");
-    expect(layout).toMatch(/\.rail-session\s*\{[^}]*border:\s*1px solid var\(--border\)/);
-    expect(layout).toMatch(/\.rail-session\.in-pane\s*\{[^}]*border:\s*2px solid var\(--accent\)/);
+    expect(layout).toMatch(/\.rail-session\s*\{[^}]*border:\s*1px solid transparent/);
+    expect(layout).toMatch(/\.rail-session\.in-pane\s*\{[^}]*box-shadow:\s*inset 2px 0 0 var\(--accent\)/);
   });
 
   it("TabbyTabs highlights every opened tab with a thick border and distinguishes focus and hover", () => {

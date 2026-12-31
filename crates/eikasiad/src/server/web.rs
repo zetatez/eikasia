@@ -257,6 +257,11 @@ impl Daemon {
                 "enabled": enabled,
                 "default": enabled[0],
             },
+            "default_model": config
+                .role_model(ModelRole::Execute)
+                .map(str::to_string)
+                .unwrap_or_else(|| self.default_model()),
+            "plan_default_model": config.role_model(ModelRole::Plan),
             "images": {
                 "max_prompt_images": config.images.max_prompt_images,
                 "max_image_bytes": config.images.max_image_bytes,

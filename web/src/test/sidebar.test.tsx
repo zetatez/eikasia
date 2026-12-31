@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +13,13 @@ import {
   loadPrefs,
   railMaxWidth,
 } from "../state/prefs";
-import { initialAppState } from "../state/store";
+import { initialAppState, reducer } from "../state/store";
+import {
+  RuntimeActionsContext,
+  RuntimeContext,
+  RuntimeStoreContext,
+  createRuntimeStore,
+} from "../state/runtime";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
 
 function session(id: string, name: string): Session {
@@ -307,5 +313,277 @@ describe("rail width resize handle", () => {
     expect(clampRailWidth(400, 96)).toBe(RAIL_MIN_WIDTH);
     expect(clampRailWidth(300, 800)).toBe(300);
     expect(clampRailWidth(500, 800)).toBe(360);
+  });
+});
+
+describe("sidebar session row toggle", () => {
+  const s2 = session("s2", "Second thread");
+  function railToggleState(ids: string[]) {
+    const base = initialAppState();
+    return {
+      ...base,
+      auth: "authenticated" as const,
+      ui: { ...base.ui, railOpen: true },
+      sessions: [s1, s2],
+      workspaces: {
+        "/repo": {
+          sessions: ids,
+          focused: ids[0] ?? null,
+          layout: "grid",
+          loaded: true,
+          dirty: false,
+        },
+      },
+      activeCwd: "/repo",
+    } as never;
+  }
+
+  it("toggles open/close from the row body with aria state, focus and menu isolation", () => {
+    const openSession = vi.fn(async () => undefined);
+    const removePane = vi.fn();
+    const openPanel = vi.fn();
+    const runtime = makeRuntime({
+      state: railToggleState(["s1"]),
+      rpc: stubRpc(),
+      openSession,
+      removePane,
+      openPanel,
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+
+    const first = screen.getByRole("button", { name: "Close session First thread" });
+    const second = screen.getByRole("button", { name: "Open session Second thread" });
+    expect(first).toHaveAttribute("aria-pressed", "true");
+    expect(second).toHaveAttribute("aria-pressed", "false");
+    expect(first.closest(".rail-session")).toHaveClass("in-pane");
+    expect(second.closest(".rail-session")).not.toHaveClass("in-pane");
+    expect(first.querySelector(".status-dot")).not.toBeNull();
+
+    // Unopened row opens with focus.
+    fireEvent.click(second);
+    expect(openSession).toHaveBeenCalledWith("s2", { focus: true });
+    // Already-open row closes its pane.
+    fireEvent.click(first);
+    expect(removePane).toHaveBeenCalledWith("s1");
+    expect(openSession).toHaveBeenCalledTimes(1);
+
+    // Keyboard Enter/Space follow the same path; IME/unrelated keys do not.
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter" });
+    fireEvent.keyDown(first, { key: "Enter", isComposing: true } as never);
+    fireEvent.keyDown(first, { key: "a" });
+    expect(removePane).toHaveBeenCalledTimes(2);
+    second.focus();
+    fireEvent.keyDown(second, { key: " " });
+    expect(openSession).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(second);
+
+    // Menu summary and its items must not toggle the row.
+    const summary = screen.getByLabelText("Actions for First thread");
+    fireEvent.click(summary);
+    expect(openSession).toHaveBeenCalledTimes(2);
+    expect(removePane).toHaveBeenCalledTimes(2);
+    const details = container.querySelector<HTMLDetailsElement>("details.row-menu")!;
+    details.setAttribute("open", "");
+    fireEvent.click(within(details).getByRole("menuitem", { name: "Details" }));
+    expect(openPanel).toHaveBeenCalledWith("details", { sessionId: "s1" });
+    expect(openSession).toHaveBeenCalledTimes(2);
+    expect(removePane).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(within(details).getByRole("menuitem", { name: "Open / focus" }));
+    expect(openSession).toHaveBeenLastCalledWith("s1", { focus: true });
+    expect(removePane).toHaveBeenCalledTimes(2);
+  });
+
+  it("updates row toggle state from store workspace updates", () => {
+    const initial = railToggleState(["s1"]);
+    const store = createRuntimeStore(initial);
+    const runtime = makeRuntime({
+      state: initial,
+      rpc: stubRpc(),
+      openSession: vi.fn(async () => undefined),
+      removePane: vi.fn(),
+    });
+    const { container } = render(
+      <RuntimeContext.Provider value={runtime}>
+        <RuntimeStoreContext.Provider value={store}>
+          <RuntimeActionsContext.Provider value={runtime as never}>
+            <SessionRail />
+          </RuntimeActionsContext.Provider>
+        </RuntimeStoreContext.Provider>
+      </RuntimeContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    expect(screen.getByRole("button", { name: "Close session First thread" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    act(() => {
+      store.setState(
+        reducer(store.getState(), {
+          type: "workspace/update",
+          cwd: "/repo",
+          patch: { sessions: [], focused: null, dirty: true },
+        }),
+      );
+      store.notify();
+    });
+    expect(screen.getByRole("button", { name: "Open session First thread" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(container.querySelector(".rail-session.in-pane")).toBeNull();
+  });
+
+  it("reopens a closed row on the next click and only uses the active workspace", () => {
+    const initial = railToggleState(["s1"]);
+    const store = createRuntimeStore(initial);
+    const dispatch = (action: Parameters<typeof reducer>[1]) => {
+      store.setState(reducer(store.getState(), action));
+      store.notify();
+    };
+    const openSession = vi.fn(async (id: string) => {
+      const ws = store.getState().workspaces["/repo"];
+      dispatch({
+        type: "workspace/update",
+        cwd: "/repo",
+        patch: {
+          sessions: ws.sessions.includes(id) ? ws.sessions : [...ws.sessions, id],
+          focused: id,
+          dirty: true,
+        },
+      });
+    });
+    const removePane = vi.fn((id: string) => {
+      const ws = store.getState().workspaces["/repo"];
+      const sessions = ws.sessions.filter((item) => item !== id);
+      dispatch({
+        type: "workspace/update",
+        cwd: "/repo",
+        patch: {
+          sessions,
+          focused: ws.focused === id ? sessions[0] ?? null : ws.focused,
+          dirty: true,
+        },
+      });
+    });
+    const runtime = makeRuntime({ state: initial, rpc: stubRpc(), openSession, removePane });
+    render(
+      <RuntimeContext.Provider value={runtime}>
+        <RuntimeStoreContext.Provider value={store}>
+          <RuntimeActionsContext.Provider value={runtime as never}>
+            <SessionRail />
+          </RuntimeActionsContext.Provider>
+        </RuntimeStoreContext.Provider>
+      </RuntimeContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close session First thread" }));
+    expect(removePane).toHaveBeenCalledWith("s1");
+    expect(screen.getByRole("button", { name: "Open session First thread" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open session First thread" }));
+    expect(openSession).toHaveBeenCalledWith("s1", { focus: true });
+    expect(screen.getByRole("button", { name: "Close session First thread" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("marks rows closed when the row belongs to a non-active workspace", () => {
+    const base = initialAppState();
+    const runtime = makeRuntime({
+      state: {
+        ...base,
+        auth: "authenticated" as const,
+        ui: { ...base.ui, railOpen: true },
+        sessions: [s1, s2],
+        activeCwd: "/elsewhere",
+        workspaces: {
+          "/repo": {
+            sessions: ["s1", "s2"],
+            focused: "s1",
+            layout: "grid",
+            loaded: true,
+            dirty: false,
+          },
+        },
+      } as never,
+      rpc: stubRpc(),
+      openSession: vi.fn(async () => undefined),
+      removePane: vi.fn(),
+    });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    expect(screen.getByRole("button", { name: "Open session First thread" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("keeps open, focused and keyboard-focus states visually distinct without heavy row frames", () => {
+    const layout = readStyle("layout.css");
+    // Rows are quiet by default: transparent border, no thick accent frame.
+    expect(layout).toMatch(/\.rail-session\s*\{[^}]*border:\s*1px solid transparent/);
+    expect(layout).not.toMatch(/\.rail-session\.in-pane\s*\{[^}]*border:\s*2px/);
+    // Open-in-pane uses a restrained left accent bar only.
+    expect(layout).toMatch(/\.rail-session\.in-pane\s*\{[^}]*box-shadow:\s*inset 2px 0 0 var\(--accent\)/);
+    // Focused/selected keeps the paired selected tokens.
+    expect(layout).toMatch(/\.rail-session\.active,\s*\.rail-session\.selected\s*\{[^}]*background:\s*var\(--rail-selected-bg/);
+    // Keyboard focus keeps a 2px accent ring on the row body.
+    expect(layout).toMatch(/\.rail-session-main:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
+    // Secondary actions stay available but quiet until row hover/focus.
+    expect(layout).toMatch(/\.rail-session \.row-menu > summary\s*\{[^}]*opacity:\s*0\.35/);
+    expect(layout).toMatch(/\.rail-session:hover \.row-menu > summary[\s\S]*?opacity:\s*1/);
+    expect(layout).toMatch(/\.rail-session:focus-within \.row-menu > summary[\s\S]*?opacity:\s*1/);
+    // Touch layouts expose secondary actions unconditionally.
+    expect(layout).toMatch(/@media \(max-width: 719px\)[\s\S]*?\.rail-session \.row-menu > summary\s*\{\s*opacity:\s*1/);
+  });
+
+  it("renders long session names with full-title tooltips and truncation rules", () => {
+    const longName = "A very long session name that should truncate in the narrow sidebar ".repeat(2);
+    const longSession = session("long", longName);
+    const runtime = makeRuntime({
+      state: {
+        ...initialAppState(),
+        auth: "authenticated" as const,
+        ui: { ...initialAppState().ui, railOpen: true },
+        sessions: [longSession],
+        workspaces: {
+          "/repo": {
+            sessions: ["long"],
+            focused: "long",
+            layout: "grid",
+            loaded: true,
+            dirty: false,
+          },
+        },
+        activeCwd: "/repo",
+      } as never,
+      rpc: stubRpc(),
+    });
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SessionRail />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    const name = container.querySelector(".rail-session-name")!;
+    expect(name).toHaveTextContent(longName.trim());
+    expect(name).toHaveAttribute("title", longName);
+    const layout = readStyle("layout.css");
+    expect(layout).toMatch(/\.rail-session-name\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(layout).toMatch(/\.rail-group-name\s*\{[^}]*text-overflow:\s*ellipsis/);
   });
 });

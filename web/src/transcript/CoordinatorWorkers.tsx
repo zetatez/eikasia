@@ -1,8 +1,7 @@
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback } from "react";
 import type { Session, SessionStatus } from "../../../clients/ts/src/index.ts";
 import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
 import { compactJson } from "./utils";
-import { TranscriptIcon } from "./icons";
 
 /**
  * The running-worker strip at the top of a coordinator pane, mirroring the TUI
@@ -13,7 +12,6 @@ import { TranscriptIcon } from "./icons";
 
 export interface WorkerItem {
   id: string;
-  shortId: string;
   name: string;
   status: SessionStatus;
   busy: boolean;
@@ -38,10 +36,6 @@ function sameIds(a: string[], b: string[]): boolean {
 
 function isBusy(status: SessionStatus): boolean {
   return status === "running" || status === "awaiting_approval" || status === "awaiting_input";
-}
-
-function shortId(id: string): string {
-  return id.length > 12 ? id.slice(0, 12) : id;
 }
 
 function lastActivity(events: Array<Record<string, any>>): string | undefined {
@@ -103,7 +97,6 @@ export function deriveWorkers(
     }
     workers.push({
       id: session.id,
-      shortId: shortId(session.id),
       name: session.name,
       status: session.status,
       busy,
@@ -116,10 +109,6 @@ export function deriveWorkers(
     });
   }
   return workers;
-}
-
-function counts(worker: WorkerItem): string {
-  return worker.queued === 0 ? `~${worker.running}` : `~${worker.running} +${worker.queued}`;
 }
 
 function sameWorkers(a: WorkerItem[], b: WorkerItem[]): boolean {
@@ -147,18 +136,10 @@ function sameWorkers(a: WorkerItem[], b: WorkerItem[]): boolean {
 
 export const CoordinatorWorkers = memo(function CoordinatorWorkers({
   projectId,
-  sessionId,
 }: {
   projectId: string;
-  sessionId: string;
 }) {
   const { openSession, removePane } = useRuntimeActions();
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  // Switching coordinators collapses the strip so one session's expansion
-  // never leaks into another's header.
-  useEffect(() => {
-    setExpandedId(null);
-  }, [sessionId, projectId]);
 
   const workers = useRuntimeSelector(
     (state) => deriveWorkers(projectId, state.sessions, state.transcripts),
@@ -184,7 +165,6 @@ export const CoordinatorWorkers = memo(function CoordinatorWorkers({
       <div className="worker-strip-row" role="list">
         {workers.map((worker) => {
           const open = openIds.includes(worker.id);
-          const expanded = expandedId === worker.id;
           return (
             <div
               key={worker.id}
@@ -194,7 +174,6 @@ export const CoordinatorWorkers = memo(function CoordinatorWorkers({
                 "worker-tile",
                 worker.attention ? "worker-tile-attention" : worker.busy ? "worker-tile-busy" : "",
                 open ? "worker-tile-open" : "",
-                expanded ? "worker-tile-expanded" : "",
               ].join(" ")}
             >
               <button
@@ -205,65 +184,21 @@ export const CoordinatorWorkers = memo(function CoordinatorWorkers({
                 title={`${open ? "Close" : "Open"} ${worker.name} (${worker.id})`}
                 onClick={() => toggleWorker(worker.id, open)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key !== "Enter" && event.key !== " ") return;
                   event.preventDefault();
                   toggleWorker(worker.id, open);
                 }}
               >
                 <span className="worker-tile-head">
-                  <span className="worker-tile-id mono" title={worker.id}>{worker.shortId}</span>
                   <span className="worker-tile-name" title={worker.name}>{worker.name}</span>
-                  <span className="worker-tile-counts mono">{counts(worker)}</span>
                 </span>
                 <span className="worker-tile-detail" title={worker.detail}>{worker.detail}</span>
-              </button>
-              <button
-                type="button"
-                className="worker-tile-more"
-                aria-label={`${expanded ? "Hide" : "Show"} details for ${worker.name}`}
-                aria-expanded={expanded}
-                aria-controls={`worker-strip-${sessionId}-${worker.id}`}
-                title={`${expanded ? "Hide" : "Show"} details for ${worker.name}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setExpandedId((current) => (current === worker.id ? null : worker.id));
-                }}
-              >
-                <TranscriptIcon name="chevron-right" size={11} />
               </button>
             </div>
           );
         })}
       </div>
-      {expandedId ? (
-        <div className="worker-strip-detail" id={`worker-strip-${sessionId}-${expandedId}`}>
-          {workers.filter((worker) => worker.id === expandedId).map((worker) => (
-            <div key={worker.id} className="worker-detail-row">
-              <div className="worker-detail-main">
-                <div className="row gap-sm wrap align-center">
-                  <span className="badge badge-accent">{worker.status}</span>
-                  <strong>{worker.name}</strong>
-                  <span className="mono small muted">{worker.id}</span>
-                </div>
-                <div className="worker-detail-meta small muted">
-                  <span>{counts(worker)}</span>
-                  {worker.model ? <span>model {worker.model}</span> : null}
-                  {worker.attention ? <span className="worker-detail-attention">needs attention</span> : null}
-                </div>
-                <div className="small">{worker.detail}</div>
-              </div>
-              <button
-                type="button"
-                className="ghost small-button"
-                title={`Open ${worker.name}`}
-                onClick={() => void openSession(worker.id, { focus: true })}
-              >
-                Open
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
     </section>
   );
 });

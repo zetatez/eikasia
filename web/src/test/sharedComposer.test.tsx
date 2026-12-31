@@ -167,10 +167,12 @@ describe("shared bottom composer", () => {
     expect(layoutCss).toMatch(/\.pane-session\s*\{[^}]*border:\s*1px solid var\(--border-pane,\s*var\(--border\)\)/);
     expect(layoutCss).toMatch(/\.pane-session\.focused\s*\{[^}]*border-color:\s*var\(--accent\)/);
     expect(layoutCss).not.toMatch(/\.pane-session:not\(\.focused\)\s*\{[^}]*border-color:\s*var\(--accent\)/);
-    // Focus also thickens the frame, tints the header, and underlines its name.
+    // Focus also thickens the frame and marks the header with a quiet accent bar.
     expect(layoutCss).toMatch(/\.pane-session\.focused\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--accent\)/);
-    expect(layoutCss).toMatch(/\.pane-session\.focused \.pane-head\s*\{[^}]*background:/);
-    expect(layoutCss).toMatch(/\.pane-session\.focused \.pane-title h2\s*\{[^}]*text-decoration:\s*underline/);
+    expect(layoutCss).toMatch(/\.pane-session\.focused \.pane-head\s*\{[^}]*background:\s*var\(--bg-elev\)/);
+    expect(layoutCss).not.toMatch(/\.pane-session\.focused \.pane-head\s*\{[^}]*color-mix\([^}]*--accent/);
+    expect(layoutCss).toMatch(/\.pane-session\.focused \.pane-head\s*\{[^}]*box-shadow:\s*inset 2px 0 0 var\(--accent\)/);
+    expect(layoutCss).toMatch(/\.pane-session\.focused \.pane-title h2\s*\{[^}]*text-decoration:\s*none/);
 
     // The resting pane border is defined in both built-in themes and derived per colorscheme.
     const dark = tokensCss.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);

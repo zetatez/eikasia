@@ -162,6 +162,49 @@ describe("every pane follows its own transcript", () => {
     expect(container.querySelector(".jump-latest")).toBeNull();
   });
 
+  it("counts new events while scrolled up and clears the hint on jump", () => {
+    const base = initialAppState();
+    const stateFor = (seq: number) => ({
+      ...base,
+      sessions: [s1],
+      transcripts: {
+        s1: {
+          ...paneTranscript("s1", "first message"),
+          events: [
+            { seq: 1, ts: 1, kind: "user_message", payload: { text: "first message" } },
+            ...(seq > 1
+              ? [{ seq, ts: 2, kind: "assistant_message", payload: { text: "new output" } }]
+              : []),
+          ],
+        },
+      },
+      workspaces: {
+        "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+      },
+      activeCwd: "/repo",
+    } as never);
+    const { container, rerender } = render(
+      <RuntimeTestProvider runtime={makeRuntime({ state: stateFor(1) })}>
+        <Transcript sessionId="s1" focused />
+      </RuntimeTestProvider>,
+    );
+    const el = container.querySelector(".transcript") as HTMLElement;
+    el.scrollTop = 200;
+    fireEvent.scroll(el);
+    scrollHeightValue = 1400;
+    rerender(
+      <RuntimeTestProvider runtime={makeRuntime({ state: stateFor(2) })}>
+        <Transcript sessionId="s1" focused />
+      </RuntimeTestProvider>,
+    );
+    expect(el.scrollTop).toBe(200);
+    expect(screen.getByRole("button", { name: "Jump to latest, 1 new events" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 new events");
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest, 1 new events" }));
+    expect(el.scrollTop).toBe(1400);
+    expect(container.querySelector(".jump-latest")).toBeNull();
+  });
+
   it("does not raise ↓ Latest when the rendered list shrinks and clamps scrollTop", () => {
     const base = initialAppState();
     const runtime = makeRuntime({

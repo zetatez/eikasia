@@ -546,6 +546,8 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   const pinFrameRef = useRef<number | ReturnType<typeof setTimeout> | null>(null);
   const wasFocusedRef = useRef(false);
   const [showJump, setShowJump] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const lastTailSeqRef = useRef(0);
   const [windowLimit, setWindowLimit] = useState(TRANSCRIPT_WINDOW);
   const [btwBusy, setBtwBusy] = useState(false);
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -666,6 +668,8 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   useEffect(() => {
     stickRef.current = true;
     setShowJump(false);
+    setUnreadCount(0);
+    lastTailSeqRef.current = 0;
     setWindowLimit(TRANSCRIPT_WINDOW);
     lastScrollTopRef.current = 0;
     lastScrollHeightRef.current = 0;
@@ -680,6 +684,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     if (focused && !wasFocusedRef.current) {
       stickRef.current = true;
       setShowJump(false);
+      setUnreadCount(0);
       pinToBottom(true);
     }
     wasFocusedRef.current = focused;
@@ -845,6 +850,18 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     pinToBottom,
   ]);
 
+  // While the user is reading history, count events that arrive after the
+  // current tail without moving scrollTop. Returning to the bottom or focusing
+  // the pane clears the hint.
+  useEffect(() => {
+    const tail = events.length > 0 ? events[events.length - 1].seq : 0;
+    const previous = lastTailSeqRef.current;
+    lastTailSeqRef.current = tail;
+    if (stickRef.current || previous === 0 || tail <= previous) return;
+    const fresh = events.filter((event) => event.seq > previous).length;
+    if (fresh > 0) setUnreadCount((count) => count + fresh);
+  }, [events]);
+
   useEffect(() => {
     return () => {
       if (pinFrameRef.current !== null) {
@@ -882,6 +899,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     if (near) {
       stickRef.current = true;
       setShowJump(false);
+      setUnreadCount(0);
     } else if (top < lastScrollTopRef.current - 1) {
       // Only a real upward move away from the tail unlocks following;
       // content-visibility height estimates or window slice changes can move
@@ -895,6 +913,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   const jumpToLatest = () => {
     stickRef.current = true;
     setShowJump(false);
+    setUnreadCount(0);
     lastScrollTopRef.current = Number.POSITIVE_INFINITY;
     pinToBottom(true);
   };
@@ -943,7 +962,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   return (
     <div className="transcript-wrap">
       {session?.role === "coordinator" && session.project_id ? (
-        <CoordinatorWorkers projectId={session.project_id} sessionId={sessionId} />
+        <CoordinatorWorkers projectId={session.project_id} />
       ) : null}
       {goal ? (
         <div className={`goal-strip status-${goal.status ?? (goal.done ? "complete" : "active")}`}>
@@ -1151,9 +1170,19 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
       </div>
 
       {showJump ? (
-        <button type="button" className="jump-latest" onClick={jumpToLatest}>
-          ↓ Latest
+        <button
+          type="button"
+          className="jump-latest"
+          aria-label={unreadCount > 0 ? `Jump to latest, ${unreadCount} new events` : "Jump to latest"}
+          onClick={jumpToLatest}
+        >
+          {unreadCount > 0 ? `↓ Latest · ${unreadCount} new` : "↓ Latest"}
         </button>
+      ) : null}
+      {unreadCount > 0 ? (
+        <span className="sr-only" role="status" aria-live="polite">
+          {unreadCount} new events
+        </span>
       ) : null}
     </div>
   );

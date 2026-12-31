@@ -1,7 +1,13 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { emptyTranscript, initialAppState } from "../state/store";
+import { emptyTranscript, initialAppState, reducer } from "../state/store";
+import {
+  RuntimeActionsContext,
+  RuntimeContext,
+  RuntimeStoreContext,
+  createRuntimeStore,
+} from "../state/runtime";
 import { CoordinatorWorkers, deriveWorkers } from "../transcript/CoordinatorWorkers";
 import { Transcript } from "../transcript/Transcript";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
@@ -121,14 +127,23 @@ describe("CoordinatorWorkers", () => {
     expect(screen.queryByRole("region", { name: "Running sub-sessions" })).toBeNull();
   });
 
-  it("shows compact worker tiles without a SUB-SESSIONS header or running count", () => {
+  it("shows only compact worker tiles without header, detail block or Open button", () => {
     const openSession = vi.fn(async () => undefined);
+    const workerId = "11765dac-eebd-4135-a83a-43242a5d7df6";
+    const workerEvents = [
+      {
+        seq: 1,
+        ts: 1,
+        kind: "assistant_message",
+        payload: { text: "reviewing the patch" },
+      },
+    ];
     const runtime = makeRuntime({
       state: stateWith([
         session("c1", { role: "coordinator", status: "running" }),
-        session("worker-a", { name: "alpha", status: "running" }),
+        session(workerId, { name: "alpha", status: "running" }),
         session("worker-b", { name: "beta", status: "awaiting_input" }),
-      ]),
+      ], { [workerId]: { events: workerEvents } }),
       openSession,
     });
     const { container } = render(
@@ -144,20 +159,25 @@ describe("CoordinatorWorkers", () => {
     expect(screen.queryByText(/running/i)).toBeNull();
     expect(screen.queryByText(/show|hide/i)).toBeNull();
     expect(container.querySelector(".worker-strip-detail")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show details for alpha" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide details for alpha" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /details for/i })).toBeNull();
+    expect(screen.queryByText(workerId)).toBeNull();
+    expect(container.querySelector(".worker-detail-row")).toBeNull();
+    expect(screen.queryByText("~1")).toBeNull();
+    expect(screen.queryByText(/exec_command/)).toBeNull();
+    expect(container.querySelectorAll(".worker-tile-detail")).toHaveLength(2);
+    expect(container.querySelectorAll(".worker-tile-detail")[0]).toHaveTextContent(
+      "reviewing the patch",
+    );
+    expect(container.querySelector(".worker-strip .badge")).toBeNull();
 
-    const details = screen.getByRole("button", { name: "Show details for alpha" });
-    expect(details).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(details);
-    expect(details).toHaveAttribute("aria-expanded", "true");
-    expect(container.querySelectorAll(".worker-detail-row")).toHaveLength(1);
-    expect(openSession).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[0]);
-    expect(openSession).toHaveBeenCalledWith("worker-a", { focus: true });
-
-    fireEvent.click(details);
-    expect(details).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector(".worker-strip-detail")).toBeNull();
+    const alpha = screen.getByRole("button", { name: "Open sub-session alpha" });
+    expect(alpha).toHaveAttribute("aria-pressed", "false");
+    expect(alpha).toHaveAttribute("title", `Open alpha (${workerId})`);
+    fireEvent.click(alpha);
+    expect(openSession).toHaveBeenCalledWith(workerId, { focus: true });
   });
 
   it("opens a closed worker tile and closes an already-open worker pane on toggle", () => {
@@ -178,7 +198,7 @@ describe("CoordinatorWorkers", () => {
     });
     render(
       <RuntimeTestProvider runtime={runtime}>
-        <CoordinatorWorkers projectId="p1" sessionId="c1" />
+        <CoordinatorWorkers projectId="p1" />
       </RuntimeTestProvider>,
     );
 
@@ -186,6 +206,8 @@ describe("CoordinatorWorkers", () => {
     const beta = screen.getByRole("button", { name: "Close sub-session beta" });
     expect(alpha).toHaveAttribute("aria-pressed", "false");
     expect(beta).toHaveAttribute("aria-pressed", "true");
+    expect(beta.closest(".worker-tile")).toHaveClass("worker-tile-open");
+    expect(alpha.closest(".worker-tile")).not.toHaveClass("worker-tile-open");
 
     fireEvent.click(alpha);
     expect(openSession).toHaveBeenCalledWith("worker-a", { focus: true });
@@ -199,32 +221,57 @@ describe("CoordinatorWorkers", () => {
     alpha.focus();
     fireEvent.keyDown(alpha, { key: "Enter" });
     expect(openSession).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(alpha, { key: "Enter", isComposing: true } as never);
+    fireEvent.keyDown(alpha, { key: "a" });
+    expect(openSession).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(alpha, { key: " " });
     expect(openSession).toHaveBeenCalledTimes(3);
     fireEvent.keyDown(beta, { key: "Enter" });
     expect(removePane).toHaveBeenCalledTimes(2);
   });
 
-  it("collapses expansion when the coordinator session changes", () => {
+  it("syncs tile toggle state from store workspace updates and reopens on the next click", () => {
     const openSession = vi.fn(async () => undefined);
-    const state = stateWith([
-      session("c1", { role: "coordinator", status: "running" }),
-      session("c2", { role: "coordinator", status: "running" }),
-      session("worker-a", { status: "running" }),
-    ]);
-    const runtime = makeRuntime({ state, openSession });
-    const { container, rerender } = render(
-      <RuntimeTestProvider runtime={runtime}>
-        <CoordinatorWorkers projectId="p1" sessionId="c1" />
-      </RuntimeTestProvider>,
+    const initial = stateWith(
+      [
+        session("c1", { role: "coordinator", status: "running" }),
+        session("worker-a", { name: "alpha", status: "running" }),
+      ],
+      {},
+      ["c1"],
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show details for worker-a" }));
-    expect(container.querySelector(".worker-strip-detail")).not.toBeNull();
-    rerender(
-      <RuntimeTestProvider runtime={runtime}>
-        <CoordinatorWorkers projectId="p1" sessionId="c2" />
-      </RuntimeTestProvider>,
+    const store = createRuntimeStore(initial);
+    const runtime = makeRuntime({ state: initial, openSession });
+    render(
+      <RuntimeContext.Provider value={runtime}>
+        <RuntimeStoreContext.Provider value={store}>
+          <RuntimeActionsContext.Provider value={runtime as never}>
+            <CoordinatorWorkers projectId="p1" />
+          </RuntimeActionsContext.Provider>
+        </RuntimeStoreContext.Provider>
+      </RuntimeContext.Provider>,
     );
-    expect(container.querySelector(".worker-strip-detail")).toBeNull();
+    const tile = screen.getByRole("button", { name: "Open sub-session alpha" });
+    expect(tile).toHaveAttribute("aria-pressed", "false");
+    expect(tile.closest(".worker-tile")).not.toHaveClass("worker-tile-open");
+
+    act(() => {
+      store.setState(
+        reducer(store.getState(), {
+          type: "workspace/update",
+          cwd: "/repo",
+          patch: { sessions: ["c1", "worker-a"], focused: "worker-a", dirty: true },
+        }),
+      );
+      store.notify();
+    });
+    const opened = screen.getByRole("button", { name: "Close sub-session alpha" });
+    expect(opened).toHaveAttribute("aria-pressed", "true");
+    expect(opened.closest(".worker-tile")).toHaveClass("worker-tile-open");
+    expect(opened).toHaveAttribute("title", "Close alpha (worker-a)");
+
+    fireEvent.click(opened);
+    expect(openSession).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Close sub-session alpha" })).toBeInTheDocument();
   });
 });

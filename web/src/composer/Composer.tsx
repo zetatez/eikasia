@@ -61,11 +61,6 @@ function shortModelName(model: string): string {
   return short || tail || trimmed;
 }
 
-function closeDetails(target: EventTarget | null) {
-  const element = target instanceof Element ? target.closest("details") : null;
-  element?.removeAttribute("open");
-}
-
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -84,11 +79,12 @@ export function Composer({ session }: { session: Session }) {
     toast,
     openPanel,
   } = useRuntimeActions();
-  const { streamingTurnId, config, maxImages, maxImageBytes, composerSignal, queued } =
+  const { streamingTurnId, config, defaultModel, maxImages, maxImageBytes, composerSignal, queued } =
     useRuntimeSelector(
       (state) => ({
         streamingTurnId: state.transcripts[session.id]?.streaming.turnId ?? null,
         config: state.config,
+        defaultModel: state.config?.default_model ?? null,
         maxImages: state.config?.images.max_prompt_images ?? 4,
         maxImageBytes: state.config?.images.max_image_bytes ?? 8 * 1024 * 1024,
         composerSignal: state.composerSignal,
@@ -887,7 +883,19 @@ export function Composer({ session }: { session: Session }) {
   const agent = session.agent ?? null;
   const model = session.model ?? null;
   const mode = session.mode ?? "build";
-  const interrupt = session.interrupt ?? "always";
+  // Mirror the daemon's resolve_model for the model actually in use: Plan-mode
+  // turns (for non-agent sessions) prefer plan_model, then the `plan` role,
+  // then the session model; everything else uses the session model, then
+  // execute/default.
+  const planTurn =
+    mode === "plan" && session.origin !== "agent" && session.role !== "coordinator";
+  const effectiveModel = planTurn
+    ? (planModel ?? config?.plan_default_model ?? model ?? defaultModel)
+    : (model ?? defaultModel);
+  // What a Plan-mode turn would use right now, whatever the current mode is.
+  const effectivePlanModel = planModel ?? config?.plan_default_model ?? effectiveModel;
+  const agentLabel = agent ?? "default";
+  const interrupt = session.interrupt ?? "focused";
   const worktree = session.worktree ?? null;
 
   return (
@@ -1030,92 +1038,54 @@ export function Composer({ session }: { session: Session }) {
           <button
             type="button"
             className="composer-chip mono"
-            title={model ? `Model: ${model} (click to choose)` : "Choose model (daemon default)"}
-            aria-label={model ? `Model ${model}` : "Choose model"}
+            title={effectiveModel ? `Model: ${effectiveModel} (click to choose)` : "Choose model"}
+            aria-label={effectiveModel ? `Model ${effectiveModel}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
-            <span className="composer-chip-label">model</span>
             <span className="composer-chip-value">
-              {model ? shortModelName(model) : "default"}
+              {effectiveModel ? shortModelName(effectiveModel) : "choose model"}
             </span>
           </button>
-          {planModel ? (
-            <button
-              type="button"
-              className="composer-chip"
-              title={`Plan-mode model: ${planModel} (click to change)`}
-              onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
-            >
-              plan: {shortModelName(planModel)}
-            </button>
-          ) : null}
-          {agent ? (
-            <button
-              type="button"
-              className="composer-chip"
-              title={`Agent: ${agent} (click to change)`}
-              onClick={() => openPanel("picker", { mode: "agents", sessionId })}
-            >
-              {agent}
-            </button>
-          ) : null}
-          <span className="composer-chip composer-chip-static" title={`Interrupt policy: ${interrupt}`} aria-label={`Interrupt policy ${interrupt}`}>
-            <span className="composer-chip-label">interrupt</span>
+          <button
+            type="button"
+            className="composer-chip mono"
+            title={
+              effectivePlanModel
+                ? `Plan model: ${effectivePlanModel} (click to change)`
+                : "Plan model: choose (click to change)"
+            }
+            aria-label={`Plan model ${effectivePlanModel ?? "choose"}`}
+            onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
+          >
+            <span className="composer-chip-prefix">plan</span>{" "}
+            <span className="composer-chip-value">
+              {effectivePlanModel ? shortModelName(effectivePlanModel) : "choose"}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="composer-chip"
+            title={`Agent: ${agentLabel}${agent ? "" : " (built-in)"} (click to change)`}
+            aria-label={`Agent ${agentLabel}`}
+            onClick={() => openPanel("picker", { mode: "agents", sessionId })}
+          >
+            <span className="composer-chip-value">{agentLabel}</span>
+          </button>
+          <button
+            type="button"
+            className="composer-chip"
+            title={`Interrupt policy: ${interrupt} (click to change)`}
+            aria-label={`Interrupt policy ${interrupt}`}
+            onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
+          >
             <span className="composer-chip-value">{interrupt}</span>
-          </span>
+          </button>
           {worktree ? (
             <span className="composer-chip composer-chip-static" title={`Worktree branch: ${worktree}`} aria-label={`Worktree branch ${worktree}`}>
               <span className="composer-chip-label">branch</span>
               <span className="composer-chip-value">{worktree}</span>
             </span>
           ) : null}
-          <details className="row-menu composer-more">
-            <summary className="icon-button tiny" aria-label="More model options" title="More model options">
-              ⋯
-            </summary>
-            <div className="row-menu-pop" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={(event) => {
-                  closeDetails(event.currentTarget);
-                  openPanel("picker", { mode: "models", sessionId });
-                }}
-              >
-                Model…
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={(event) => {
-                  closeDetails(event.currentTarget);
-                  openPanel("picker", { mode: "plan-models", sessionId });
-                }}
-              >
-                Plan model{planModel ? `: ${shortModelName(planModel)}` : "…"}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={(event) => {
-                  closeDetails(event.currentTarget);
-                  openPanel("picker", { mode: "agents", sessionId });
-                }}
-              >
-                Agent{agent ? `: ${agent}` : "…"}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={(event) => {
-                  closeDetails(event.currentTarget);
-                  openPanel("picker", { mode: "interrupt", sessionId });
-                }}
-              >
-                Interrupt policy…
-              </button>
-            </div>
-          </details>
         </div>
         <div className="composer-actions">
           {running ? (

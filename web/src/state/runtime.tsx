@@ -358,6 +358,15 @@ function notificationSessionId(notification: Notification): string | undefined {
   return undefined;
 }
 
+function isActiveSession(session: Session | undefined): boolean {
+  if (!session || session.archived) return false;
+  return (
+    session.status === "running" ||
+    session.status === "awaiting_approval" ||
+    session.status === "awaiting_input"
+  );
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) {
@@ -1448,6 +1457,26 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (background.length > 0) scheduleBackgroundHydration(background);
   }, [openSessionKey, focusedSessionId, ensureTranscript, scheduleBackgroundHydration]);
 
+  // Active workers must also have a transcript so the coordinator strip and
+  // background panes show live tool/detail updates, even before they are
+  // opened in a pane. Finished sessions are never hydrated here.
+  const activeSessionKey = useMemo(() => {
+    if (state.auth !== "authenticated") return "";
+    return state.sessions
+      .filter((session) => isActiveSession(session))
+      .map((session) => session.id)
+      .sort()
+      .join("\n");
+  }, [state.auth, state.sessions]);
+  useEffect(() => {
+    if (!activeSessionKey) return;
+    const ids = activeSessionKey.split("\n").filter(Boolean);
+    const focused = focusedSessionId && ids.includes(focusedSessionId) ? focusedSessionId : null;
+    if (focused) void ensureTranscript(focused);
+    const background = ids.filter((id) => id !== focused);
+    if (background.length > 0) scheduleBackgroundHydration(background);
+  }, [activeSessionKey, focusedSessionId, ensureTranscript, scheduleBackgroundHydration]);
+
   // Persist workspace changes with a debounce whenever anything is dirty.
   const saverRef = useRef<WorkspaceSaver | null>(null);
   if (!saverRef.current) {
@@ -1549,6 +1578,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         for (const workspace of Object.values(stateRef.current.workspaces)) {
           for (const id of workspace.sessions ?? []) openIds.add(id);
         }
+        // Background active workers (e.g. coordinator sub-sessions) also need
+        // gap fills even when they are not mounted as a pane.
+        for (const session of stateRef.current.sessions) {
+          if (isActiveSession(session)) openIds.add(session.id);
+        }
         const focused = stateRef.current.workspaces[stateRef.current.activeCwd]?.focused ?? null;
         const orderedLoaded = [...openIds]
           .filter((id) => stateRef.current.transcripts[id]?.loaded)
@@ -1593,6 +1627,30 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         void syncGaps(false);
       }, 100);
     };
+
+    // A tab restored from the background may have missed live updates even if
+    // the SSE socket survived. Re-list sessions and fill every loaded pane.
+    const onVisibility = () => {
+      if (stopped || document.visibilityState === "hidden") return;
+      void syncGaps(true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    // Safety net for long-running sessions when no SSE event arrives for a
+    // while: catch up only when a loaded open session is actually active.
+    // Idle/finished sessions cause no RPC. The single-flight map and syncGaps
+    // serialisation coalesce with reconnect/lagged fills.
+    const activeCatchupTimer = setInterval(() => {
+      if (stopped || document.visibilityState === "hidden") return;
+      const current = stateRef.current;
+      if (current.auth !== "authenticated") return;
+      const hasActive = current.sessions.some(
+        (session) =>
+          Boolean(current.transcripts[session.id]?.loaded) &&
+          (isActiveSession(session) || Boolean(current.transcripts[session.id]?.streaming.turnId)),
+      );
+      if (hasActive) void syncGaps(false);
+    }, 15_000);
 
     // Streaming deltas can arrive dozens of times a second. Coalesce text and
     // reasoning per session and dispatch once per animation frame so React
@@ -1654,6 +1712,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       if (notification.method === "stream.lagged") {
         scheduleLaggedSync();
       }
+      const activeSession = sessionId
+        ? stateRef.current.sessions.find((item) => item.id === sessionId)
+        : undefined;
+      const active = isActiveSession(activeSession);
       const openInPane =
         sessionId !== undefined &&
         Object.values(stateRef.current.workspaces).some((workspace) =>
@@ -1663,15 +1725,16 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         sessionId &&
         transcriptScoped(notification.method) &&
         !stateRef.current.transcripts[sessionId] &&
-        !openInPane
+        !openInPane &&
+        !active
       ) {
         return;
       }
       if (
         sessionId &&
         transcriptScoped(notification.method) &&
-        openInPane &&
-        !stateRef.current.transcripts[sessionId]
+        !stateRef.current.transcripts[sessionId] &&
+        (openInPane || active)
       ) {
         void ensureTranscript(sessionId);
       }
@@ -1806,6 +1869,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     return () => {
       stopped = true;
       abort.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(activeCatchupTimer);
       if (deltaFrame !== null) {
         if (typeof cancelAnimationFrame === "function") {
           cancelAnimationFrame(deltaFrame as number);

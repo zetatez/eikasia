@@ -3073,6 +3073,35 @@ async fn test_daemon_builds_a_usable_daemon_without_background_loops() {
     assert_eq!(wake_debounce(), WAKE_DEBOUNCE);
 }
 
+#[tokio::test]
+async fn web_config_reports_the_effective_default_model() {
+    // No role override: the daemon default model (config or `model.use`).
+    let daemon = test_daemon(Config::default())
+        .await
+        .expect("test daemon builds");
+    let config = daemon.web_config();
+    assert_eq!(
+        config["default_model"].as_str(),
+        Some(daemon.default_model().as_str())
+    );
+    assert_ne!(config["default_model"].as_str(), Some("default"));
+    assert!(config["plan_default_model"].is_null());
+
+    // An `execute` role override is what unpinned sessions actually use.
+    let mut with_role = Config::default();
+    with_role.model_roles.execute = Some("openai/gpt-5-role".to_string());
+    with_role.model_roles.plan = Some("anthropic/claude-sonnet-4-plan".to_string());
+    let daemon = test_daemon(with_role).await.expect("test daemon builds");
+    assert_eq!(
+        daemon.web_config()["default_model"].as_str(),
+        Some("openai/gpt-5-role")
+    );
+    assert_eq!(
+        daemon.web_config()["plan_default_model"].as_str(),
+        Some("anthropic/claude-sonnet-4-plan")
+    );
+}
+
 /// Two tasks that settle in the same millisecond are distinct outcomes: a
 /// timestamp watermark skipped the second one forever. The relay ledger names
 /// them by identity, so both are in the first wake and neither repeats.

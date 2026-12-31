@@ -146,6 +146,7 @@ export function SessionRail() {
     setRailOpen,
     setRailWidth,
     openSession,
+    removePane,
     createSession,
     refreshSessions,
     openPanel,
@@ -444,10 +445,20 @@ export function SessionRail() {
   };
 
   const openFromRail = async (session: Session) => {
-    await openSession(session.id);
+    await openSession(session.id, { focus: true });
     if (typeof window !== "undefined" && window.innerWidth < 960) {
       closeRail();
     }
+  };
+
+  // Toggle like the TUI worker tile / CoordinatorWorkers strip: an open pane
+  // closes, an unopened session opens and takes focus.
+  const toggleFromRail = (session: Session, open: boolean) => {
+    if (open) {
+      removePane(session.id);
+      return;
+    }
+    void openFromRail(session);
   };
 
   return (
@@ -604,8 +615,16 @@ export function SessionRail() {
                           <button
                             type="button"
                             className="rail-session-main"
-                            onClick={() => void openFromRail(session)}
-                            title={`${session.name}\n${session.cwd}`}
+                            onClick={() => toggleFromRail(session, inPane)}
+                            onKeyDown={(event) => {
+                              if (event.nativeEvent.isComposing) return;
+                              if (event.key !== "Enter" && event.key !== " ") return;
+                              event.preventDefault();
+                              toggleFromRail(session, inPane);
+                            }}
+                            aria-pressed={inPane}
+                            aria-label={`${inPane ? "Close" : "Open"} session ${session.name}`}
+                            title={`${inPane ? "Close" : "Open"} session ${session.name}\n${session.cwd}`}
                             aria-current={isFocused ? "true" : undefined}
                           >
                             <span
@@ -617,7 +636,7 @@ export function SessionRail() {
                               title={status.statusText}
                             />
                             <span className="rail-session-text">
-                              <span className="rail-session-name">{session.name}</span>
+                              <span className="rail-session-name" title={session.name}>{session.name}</span>
                             </span>
                             {waiting > 0 ? <span className="badge badge-warn">{waiting}</span> : null}
                             {session.archived ? <span className="badge badge-neutral">archived</span> : null}

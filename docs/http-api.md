@@ -43,7 +43,7 @@ The equivalent environment variables are `EIKASIA_TCP` and `EIKASIA_TCP_TOKEN`.
 | `GET`  | `/web/session`                    | no                                         | `{web, authenticated, version, csrf}` for the SPA login gate      |
 | `POST` | `/web/login`                      | no (JSON password)                          | Exchange the web password for an HttpOnly session cookie          |
 | `POST` | `/web/logout`                     | web cookie + CSRF                          | Revoke the cookie session and clear the cookie                    |
-| `GET`  | `/web/config`                     | yes                                        | Web client feature config (layouts, image limits)                 |
+| `GET`  | `/web/config`                     | yes                                        | Web client feature config (layouts, image limits, effective `default_model`) |
 | `POST` | `/web/uploads`                    | web cookie + CSRF                          | Upload an image blob for a prompt attachment                      |
 | `GET`  | `/*` (static)                     | no                                         | Built SPA from `server.web_dir`, with SPA fallback                |
 | `GET`  | `/share/<share>`                  | no                                         | Share login and chat page                                         |

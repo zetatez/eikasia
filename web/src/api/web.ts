@@ -36,6 +36,10 @@ export interface WebConfig {
   keymap?: Keymap;
   themes?: WebThemes;
   layouts: { enabled: string[]; default: string };
+  /** Effective model for sessions without an explicit pin (execute role, then daemon default). */
+  default_model?: string;
+  /** Configured `plan` role model, when it differs from the execute/default fallback. */
+  plan_default_model?: string | null;
   images: { max_prompt_images: number; max_image_bytes: number };
   features: Record<string, boolean>;
 }

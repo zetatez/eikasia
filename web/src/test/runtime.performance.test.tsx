@@ -64,6 +64,7 @@ afterEach(() => {
 
 interface HarnessOptions {
   sessions?: Session[];
+  openIds?: string[];
   configGate?: Promise<void>;
   attachGate?: (id: string, params: Record<string, any>) => Promise<void> | undefined;
   failFirstAttach?: boolean;
@@ -122,7 +123,11 @@ function createApi(options: HarnessOptions = {}) {
       if (body.method === "workspace.get") {
         return jsonResponse({
           id: body.id,
-          result: { sessions: sessions.map((s) => s.id), focused: sessions[0]?.id, layout: "grid" },
+          result: {
+            sessions: options.openIds ?? sessions.map((s) => s.id),
+            focused: (options.openIds ?? sessions.map((s) => s.id))[0] ?? null,
+            layout: "grid",
+          },
         });
       }
       if (body.method === "session.attach") {
@@ -351,5 +356,54 @@ describe("RuntimeProvider performance", () => {
     // One coalesced sweep: exactly one since_seq attach per loaded pane.
     expect(gapCalls.filter((c) => c.params.session_id === "s1")).toHaveLength(1);
     expect(gapCalls.filter((c) => c.params.session_id === "s2")).toHaveLength(1);
+  });
+
+  it("hydrates unopened active workers and stays quiet afterwards", async () => {
+    const running = { ...session("s-run"), status: "running" as const };
+    const idle = session("s-idle");
+    const api = createApi({ sessions: [idle, running], openIds: ["s-idle"] });
+    renderRuntime({ current: null });
+    await waitFor(() =>
+      expect(
+        api.calls.filter((c) => c.method === "session.attach" && c.params.session_id === "s-run"),
+      ).toHaveLength(1),
+    );
+    const before = api.calls.filter((c) => c.method === "session.attach").length;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(api.calls.filter((c) => c.method === "session.attach").length).toBe(before);
+  });
+
+  it("re-lists and fills gaps when the tab becomes visible again", async () => {
+    const api = createApi({ sessions: [s1] });
+    renderRuntime({ current: null });
+    await waitFor(() =>
+      expect(
+        api.calls.filter((c) => c.method === "session.attach" && c.params.since_seq === undefined),
+      ).toHaveLength(1),
+    );
+    await waitFor(() => expect(api.controllers.length).toBeGreaterThan(0));
+    act(() => {
+      api.controllers[0].enqueue(api.sse({ method: "session.updated", params: s1 }));
+    });
+    const listsBefore = api.calls.filter((c) => c.method === "session.list").length;
+    const gapsBefore = api.calls.filter(
+      (c) => c.method === "session.attach" && c.params.since_seq !== undefined,
+    ).length;
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(api.calls.filter((c) => c.method === "session.list").length).toBeGreaterThan(listsBefore),
+    );
+    await waitFor(() =>
+      expect(
+        api.calls.filter(
+          (c) => c.method === "session.attach" && c.params.since_seq !== undefined,
+        ).length,
+      ).toBeGreaterThan(gapsBefore),
+    );
   });
 });
