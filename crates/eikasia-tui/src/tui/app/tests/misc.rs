@@ -2107,6 +2107,7 @@ fn open_image_view(app: &mut App) {
         rect: Rect::default(),
         magnified: None,
         rendered: false,
+        zoom: 0,
     });
 }
 
@@ -2156,6 +2157,7 @@ fn image_app(source: math_image::ImageSource, label: &str) -> App {
         rect: Rect::default(),
         magnified: None,
         rendered: false,
+        zoom: 0,
     });
     app
 }
@@ -2591,4 +2593,160 @@ fn reconnect_backoff_doubles_to_the_cap() {
             "{jittered:?} exceeds base+25% of {base:?}"
         );
     }
+}
+
+#[test]
+fn ctrl_plus_and_minus_zoom_the_open_image_view() {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = image_app(math_image::ImageSource::None, "diagram.png");
+    assert_eq!(app.image_view.as_ref().unwrap().zoom, 0);
+
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    let view = app.image_view.as_ref().unwrap();
+    assert_eq!(view.zoom, 1, "Ctrl + steps up one level");
+    assert!(!view.rendered, "zooming invalidates the decoded bitmap");
+    assert_eq!(app.input.text(), "", "the key never reaches the prompt");
+
+    // '=' is the unshifted spelling of '+' on most keyboards.
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('='), KeyModifiers::CONTROL),
+        &tx,
+    );
+    assert_eq!(app.image_view.as_ref().unwrap().zoom, 2);
+
+    // Clamped at the largest step; repeated presses never exceed it.
+    for _ in 0..10 {
+        app.handle_key(
+            KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL),
+            &tx,
+        );
+    }
+    let max_zoom = app.image_view.as_ref().unwrap().zoom;
+    assert_eq!(max_zoom, IMAGE_ZOOM_STEPS.len() - 1);
+    assert!(image_zoom(max_zoom) <= *IMAGE_ZOOM_STEPS.last().unwrap());
+
+    // Ctrl - and '_' shrink, and stop at the fit step.
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('-'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    assert_eq!(
+        app.image_view.as_ref().unwrap().zoom,
+        IMAGE_ZOOM_STEPS.len() - 2
+    );
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('_'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    for _ in 0..10 {
+        app.handle_key(
+            KeyEvent::new(KeyCode::Char('-'), KeyModifiers::CONTROL),
+            &tx,
+        );
+    }
+    assert_eq!(app.image_view.as_ref().unwrap().zoom, 0, "never below fit");
+    assert_eq!(image_zoom(0), 1.0);
+}
+
+#[test]
+fn zoom_keys_are_inert_without_an_open_image() {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app_with_panes(&["s1"]);
+    app.focus = Focus::Input;
+    app.input.enter_insert();
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    assert!(
+        app.image_view.is_none(),
+        "no image viewer is opened by zoom keys"
+    );
+}
+
+#[test]
+fn zooming_redraws_the_badge_and_re_rasterizes() {
+    let mut app = image_app(math_image::ImageSource::None, "diagram.png");
+    let fit = render_text(&mut app, 80, 24);
+    assert!(fit.contains("Ctrl +/- zoom (100%)"), "{fit}");
+    assert!(app.image_view.as_ref().unwrap().rendered);
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    app.handle_key(
+        KeyEvent::new(KeyCode::Char('+'), KeyModifiers::CONTROL),
+        &tx,
+    );
+    let view = app.image_view.as_ref().unwrap();
+    assert_eq!(view.zoom, 2);
+    assert!(!view.rendered, "the next draw must rasterise again");
+    let zoomed = render_text(&mut app, 80, 24);
+    assert!(zoomed.contains("Ctrl +/- zoom (200%)"), "{zoomed}");
+    assert!(app.image_view.as_ref().unwrap().rendered);
+
+    // Esc still closes at any zoom level.
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &tx);
+    assert!(app.image_view.is_none());
+}
+
+#[test]
+fn zoom_boxes_grow_monotonically_and_fit_small_terminals() {
+    let content = Rect::new(2, 2, 40, 10);
+    let mut previous = (0, 0);
+    for level in 0..IMAGE_ZOOM_STEPS.len() {
+        let (cols, rows) = image_zoom_box(content, level);
+        assert!(cols >= content.width, "{cols} < {}", content.width);
+        assert!(rows >= content.height, "{rows} < {}", content.height);
+        assert!(cols >= previous.0 && rows >= previous.1);
+        previous = (cols, rows);
+    }
+    let (cols, rows) = image_zoom_box(content, IMAGE_ZOOM_STEPS.len() - 1);
+    assert!(
+        cols <= content.width * 4 + 1 && rows <= content.height * 4 + 1,
+        "{cols}x{rows} exceeds the 4x cap"
+    );
+
+    // A tiny content box keeps at least its own size and never overflows.
+    for (w, h) in [(1, 1), (2, 1), (3, 2)] {
+        let tiny = Rect::new(0, 0, w, h);
+        for level in 0..IMAGE_ZOOM_STEPS.len() {
+            let (cols, rows) = image_zoom_box(tiny, level);
+            assert!(cols >= w && rows >= h);
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn paint_centered_crops_into_the_content_rect() {
+    // A 16x8 image painted into a 6x3 content rect: every written cell
+    // stays inside the content box, and a sentinel outside survives.
+    let image = image_protocol(16, 8);
+    let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 30, 12));
+    buffer[(0, 0)].set_symbol("X");
+    let content = Rect::new(5, 3, 6, 3);
+    math_image::paint_centered(&mut buffer, content, &image);
+
+    for y in 0..12u16 {
+        for x in 0..30u16 {
+            let inside = x >= content.x
+                && x < content.x + content.width
+                && y >= content.y
+                && y < content.y + content.height;
+            if !inside {
+                assert_ne!(
+                    buffer[(x, y)].symbol(),
+                    "\u{2580}",
+                    "a half-block cell leaked outside content at {x},{y}"
+                );
+            }
+        }
+    }
+    assert_eq!(buffer[(0, 0)].symbol(), "X", "outside cells are untouched");
 }

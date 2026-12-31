@@ -2446,10 +2446,36 @@ pub(super) struct ImageView {
     pub label: String,
     /// Dialog rectangle from the last draw, so a click outside can close it.
     pub rect: Rect,
-    /// Magnified render for the dialog's inner box, computed once on open.
+    /// Magnified render for the dialog's inner box at the current zoom.
     pub magnified: Option<math_image::MathImage>,
-    /// Whether the one-shot magnified render has been attempted.
+    /// Whether the magnified render has been attempted at the current zoom.
     pub rendered: bool,
+    /// Index into [`IMAGE_ZOOM_STEPS`]; 0 fits the image to the dialog content.
+    pub zoom: usize,
+}
+
+/// Discrete zoom levels for the image viewer, relative to the fit-to-content
+/// render. Four steps above fit keep the decoded bitmap bounded: the largest
+/// step is at most 4x the dialog's inner box in each dimension, and the
+/// discrete levels bound the per-source cache entries the re-rasterisation
+/// can add.
+pub(super) const IMAGE_ZOOM_STEPS: &[f64] = &[1.0, 1.5, 2.0, 3.0, 4.0];
+
+/// Zoom factor for `level`, clamped to the available steps.
+pub(super) fn image_zoom(level: usize) -> f64 {
+    IMAGE_ZOOM_STEPS[level.min(IMAGE_ZOOM_STEPS.len() - 1)]
+}
+
+/// Rasterisation box for `level` inside the dialog's content area. It is the
+/// content box times the zoom factor so the fit render scales with the zoom
+/// instead of growing only the crop window.
+pub(super) fn image_zoom_box(content: Rect, level: usize) -> (u16, u16) {
+    let zoom = image_zoom(level);
+    let cols = ((f64::from(content.width) * zoom).round() as u32)
+        .clamp(u32::from(content.width), u32::from(u16::MAX)) as u16;
+    let rows = ((f64::from(content.height) * zoom).round() as u32)
+        .clamp(u32::from(content.height), u32::from(u16::MAX)) as u16;
+    (cols, rows)
 }
 
 /// State behind the `/stats` sidebar. It is not modal by design: the charts sit

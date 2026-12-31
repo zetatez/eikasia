@@ -1468,6 +1468,7 @@ impl App {
                 rect: Rect::default(),
                 magnified: None,
                 rendered: false,
+                zoom: 0,
             });
         }
         None

@@ -793,7 +793,10 @@ impl App {
             .title_style(Style::default().bg(dialog_bg).fg(accent))
             .style(Style::default().bg(dialog_bg))
             .title_bottom(Span::styled(
-                " Esc close ",
+                format!(
+                    " Esc close · Ctrl +/- zoom ({:.0}%) ",
+                    image_zoom(view.zoom) * 100.0
+                ),
                 Style::default().fg(muted).bg(dialog_bg),
             ));
         let inner = block.inner(rect);
@@ -815,23 +818,27 @@ impl App {
             height: inner.height.saturating_sub(1),
             ..inner
         };
+        let (zoom_cols, zoom_rows) = image_zoom_box(content, view.zoom);
         if !view.rendered {
             view.rendered = true;
-            view.magnified =
-                magnify_source(&view.source, base.as_deref(), content.width, content.height);
+            view.magnified = magnify_source(&view.source, base.as_deref(), zoom_cols, zoom_rows);
         }
+        // Clear the content box first: a zoom change can shrink the image, and
+        // stale protocol cells outside the new image must not linger.
+        frame.render_widget(ratatui::widgets::Clear, content);
+        frame.render_widget(
+            Block::default().style(Style::default().bg(dialog_bg)),
+            content,
+        );
         if let Some(image) = &view.magnified {
-            let width = image.cols.min(content.width);
-            let height = image.rows.min(content.height);
-            if width > 0 && height > 0 {
-                let paint_rect = Rect {
-                    x: content.x + (content.width - width) / 2,
-                    y: content.y + (content.height - height) / 2,
-                    width,
-                    height,
-                };
-                math_image::paint(frame, paint_rect, image);
-            }
+            // Center and crop to the content box, so a zoomed image never
+            // paints over the title, border, hint or anything outside the
+            // dialog. Android has no terminal graphics protocol and never
+            // produces a magnified image, so only the shared draw path exists.
+            #[cfg(not(target_os = "android"))]
+            math_image::paint_centered(frame.buffer_mut(), content, image);
+            #[cfg(target_os = "android")]
+            let _ = image;
         } else if content.height > 0 {
             frame.render_widget(
                 Paragraph::new(Line::from(Span::styled(

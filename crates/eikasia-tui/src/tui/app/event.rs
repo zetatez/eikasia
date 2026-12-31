@@ -2448,9 +2448,29 @@ impl App {
         // An opened transcript image owns the keyboard until it is closed:
         // `Esc` or `q` dismisses it, every other key is swallowed so it cannot
         // leak into the prompt or a pane behind the overlay.
-        if self.image_view.is_some() {
+        if let Some(view) = self.image_view.as_mut() {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
                 self.image_view = None;
+                return;
+            }
+            // Zoom only inside the image overlay: Ctrl + / Ctrl - (plus the
+            // unshifted `=`/`_` spellings on most keyboards). Changing the
+            // step invalidates the decoded bitmap so the next draw
+            // re-rasterises at the new box.
+            if key.modifiers.contains(KeyModifiers::CONTROL) {
+                match key.code {
+                    KeyCode::Char('+') | KeyCode::Char('=')
+                        if view.zoom + 1 < IMAGE_ZOOM_STEPS.len() =>
+                    {
+                        view.zoom += 1;
+                        view.rendered = false;
+                    }
+                    KeyCode::Char('-') | KeyCode::Char('_') if view.zoom > 0 => {
+                        view.zoom -= 1;
+                        view.rendered = false;
+                    }
+                    _ => {}
+                }
             }
             return;
         }

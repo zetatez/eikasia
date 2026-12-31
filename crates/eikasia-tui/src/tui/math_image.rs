@@ -33,8 +33,10 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use eikasia_core::config::{ImagesConfig, MathConfig, MermaidConfig};
 use image::{imageops, DynamicImage, Rgba, RgbaImage};
-use ratatui::layout::Size;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::Color;
+use ratatui::widgets::Widget;
 #[cfg(unix)]
 use ratatui_image::picker::cap_parser::{Parser, QueryStdioOptions, Response};
 use ratatui_image::picker::{Picker, ProtocolType};
@@ -91,6 +93,52 @@ pub fn paint_slice(
         SlicedImage::new(&image.protocol, (0, -skipped_rows).into()),
         rect,
     );
+}
+
+/// Paint `image` centered and cropped into `rect` on `buf`, so a zoomed image
+/// never paints outside the viewer's content box. Cells outside `rect` keep
+/// their previous value.
+pub fn paint_centered(buf: &mut Buffer, rect: Rect, image: &MathImage) {
+    if rect.is_empty() || image.cols == 0 || image.rows == 0 {
+        return;
+    }
+    let full = Rect::new(0, 0, image.cols, image.rows);
+    let mut staged = Buffer::empty(full);
+    render_image_at(&mut staged, full, image);
+    let visible_w = image.cols.min(rect.width);
+    let visible_h = image.rows.min(rect.height);
+    if visible_w == 0 || visible_h == 0 {
+        return;
+    }
+    let src_x = (image.cols - visible_w) / 2;
+    let src_y = (image.rows - visible_h) / 2;
+    let dst_x = rect.x + (rect.width - visible_w) / 2;
+    let dst_y = rect.y + (rect.height - visible_h) / 2;
+    for row in 0..visible_h {
+        for col in 0..visible_w {
+            let sx = src_x + col;
+            let sy = src_y + row;
+            let dx = dst_x + col;
+            let dy = dst_y + row;
+            let cell = staged[(sx, sy)].clone();
+            buf[(dx, dy)] = cell;
+        }
+    }
+}
+
+/// Render the whole image into `buf` at its natural cell size (top-left at
+/// `origin`), using the same protocol paths as [`paint_slice`].
+fn render_image_at(buf: &mut Buffer, origin: Rect, image: &MathImage) {
+    if let SlicedProtocol::Sliced(rows) = image.protocol.as_ref() {
+        for (offset, row) in rows.iter().take(usize::from(origin.height)).enumerate() {
+            ratatui_image::Image::new(row).render(
+                Rect::new(origin.x, origin.y + offset as u16, origin.width, 1),
+                buf,
+            );
+        }
+        return;
+    }
+    SlicedImage::new(&image.protocol, (0, 0).into()).render(origin, buf);
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
