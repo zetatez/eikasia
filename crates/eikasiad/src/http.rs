@@ -5687,6 +5687,7 @@ mod tests {
         assert!(body.contains("\"url\""), "{body}");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn web_terminal_requires_owner_cookie_and_bridges_a_pty() {
         use futures_util::{SinkExt, StreamExt};
@@ -5933,6 +5934,21 @@ mod tests {
             }
             assert!(gone, "shell process {pid} survived terminal disconnect");
         }
+    }
+
+    #[cfg(not(unix))]
+    #[tokio::test]
+    async fn web_terminal_reports_unsupported_without_a_unix_pty() {
+        let daemon = start_web_daemon("web-terminal-unsupported").await;
+        let cookie = login_cookie(&daemon).await;
+        let request = format!(
+            "GET /web/terminal HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eikasia.example.test\r\nConnection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &request).await;
+        assert_eq!(status, 501, "{body}");
+        assert!(body.contains("unsupported"), "{body}");
     }
 
     #[tokio::test]
