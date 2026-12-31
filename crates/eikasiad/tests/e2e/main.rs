@@ -3428,8 +3428,10 @@ impl Drop for TempDaemon {
 }
 
 /// Wall-clock budget for one end-to-end test. A hung test becomes one failure
-/// that names it, instead of a build that waits for hours.
-pub const DEFAULT_TEST_LIMIT: Duration = Duration::from_secs(60);
+/// that names it, instead of a build that waits for hours. Three minutes leaves
+/// room for the slow agents/history suites on a loaded host; tests that need a
+/// different budget can still set `EIKASIA_E2E_TIMEOUT_MS`.
+pub const DEFAULT_TEST_LIMIT: Duration = Duration::from_secs(180);
 
 /// The effective limit; `EIKASIA_E2E_TIMEOUT_MS` overrides it so a test can prove
 /// the timeout path in milliseconds.

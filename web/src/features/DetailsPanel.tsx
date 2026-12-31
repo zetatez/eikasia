@@ -334,7 +334,14 @@ export function DetailsPanel({ context }: { context: Record<string, unknown> }) 
             <span className="badge badge-neutral">{item.kind}</span>
             <span className="timeline-preview">{item.preview ?? ""}</span>
             <div className="row gap-sm wrap">
-              <button type="button" className="ghost tiny" onClick={() => { closePanel(); setTimeout(() => document.getElementById(`event-${item.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 100); }}>
+              <button
+                type="button"
+                className="ghost tiny"
+                onClick={() => {
+                  closePanel();
+                  dispatch({ type: "ui/historyJump", sessionId, seq: item.seq });
+                }}
+              >
                 Jump
               </button>
               <button type="button" className="ghost tiny" disabled={actionBusy !== null} onClick={() => void rewindTo(item.seq, "both")}>

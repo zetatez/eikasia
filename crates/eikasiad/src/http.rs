@@ -622,10 +622,7 @@ async fn handle_one(
 
     if path == "/events" && method == "GET" {
         let filter = session_filter(&query);
-        // An unfiltered stream (`all=1`, `session_id=all`, or no filter) sees
-        // every session's notifications; only a full/owner credential may ask
-        // for that. A narrower credential must name the sessions it follows.
-        if filter.is_none() && auth_ctx.scope != TokenScope::Full {
+        if !events_filter_allowed(auth_ctx.scope, filter.as_ref()) {
             return write_json(writer, 403, &json!({ "error": "forbidden" })).await;
         }
         return events(Arc::clone(daemon), writer, filter).await;
@@ -2909,6 +2906,16 @@ async fn events(
 /// SSE heartbeat interval: a comment frame keeps half-open connections
 /// detectable without emitting a data event.
 const SSE_HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// Unfiltered `/events` streams (`all=1`, `session_id=all`, or no filter) see
+/// every session's notifications; only a full/owner credential may request
+/// one. A narrower credential must name at least one session. Token scopes are
+/// global (there is no per-session ACL), so a filter narrows delivery by
+/// caller contract rather than enforcing session authorization, and a Read
+/// credential can already inspect every session through the RPC surface.
+fn events_filter_allowed(scope: TokenScope, filter: Option<&HashSet<String>>) -> bool {
+    scope == TokenScope::Full || filter.is_some()
+}
 
 async fn events_with_heartbeat(
     daemon: Arc<Daemon>,
@@ -6151,6 +6158,17 @@ mod tests {
             serde_json::from_str::<Value>(&body).unwrap()["result"]["sessions"],
             json!([])
         );
+    }
+
+    #[test]
+    fn events_filter_only_allows_unfiltered_streams_for_full_scope() {
+        let filter: HashSet<String> = HashSet::from(["s1".to_string()]);
+        assert!(events_filter_allowed(TokenScope::Full, None));
+        assert!(events_filter_allowed(TokenScope::Full, Some(&filter)));
+        for scope in [TokenScope::Read, TokenScope::Submit, TokenScope::Approve] {
+            assert!(!events_filter_allowed(scope, None));
+            assert!(events_filter_allowed(scope, Some(&filter)));
+        }
     }
 
     #[test]

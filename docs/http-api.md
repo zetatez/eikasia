@@ -381,13 +381,17 @@ support `HEAD`/`304`. If `server.web_dir` is unset, static paths return `404`; i
 `web_dir` cannot be read at runtime, they return `503`. Configured `web_dir` must contain
 `index.html` at daemon startup or startup fails.
 
-`GET /events` sends an initial `: connected` comment frame and otherwise only forwards
-notifications (no periodic heartbeat), so proxies must disable buffering and keep long read
-timeouts. When the HTTP SSE subscriber falls behind the notification bus, the server increments
-its lag counter and keeps streaming rather than sending `stream.lagged`; reconnect and catch up
-with `session.attach {since_seq}` or `session.events`. Unfiltered TCP/Unix notification
-forwarders do emit `stream.lagged` on lag; filtered session subscriptions do not receive global
-lag notices.
+`GET /events` sends an initial `: connected` comment frame and a `: ping` comment every 15 s so
+proxies and clients can detect idle connections; comment frames are not events. When an HTTP SSE
+subscriber falls behind the notification bus, the server increments its lag counter and writes a
+`stream.lagged` event directly to that connection, even when it filters sessions; reconnect and
+catch up with `session.attach {since_seq}` or `session.events`. Unfiltered TCP/Unix notification
+forwarders emit `stream.lagged` on lag as well.
+
+Only credentials whose token scope is `full` (the web cookie is one) may open an unfiltered stream.
+Other scopes (`read`, `submit`, `approve`) must pass at least one `session_id`. Scopes are global,
+not per-session: the session filter narrows delivery by caller contract, not as an access control
+boundary.
 
 The frontend uses relative asset URLs and derives its API/SSE base from `document.baseURI`, so it
 works at `/` or behind a stripped subpath reverse proxy without rebuilding. Point `public_url` at
