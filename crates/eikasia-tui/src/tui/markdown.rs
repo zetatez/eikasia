@@ -204,6 +204,10 @@ struct ItemState {
     indent: usize,
     marker: String,
     first: bool,
+    /// Ordered items print their number once, on the item's first line; later
+    /// blocks in the same item align to the content column. Bullets repeat on
+    /// each block so a continuation keeps its list shape.
+    ordered: bool,
 }
 
 /// Zero-width prefix that makes an inline-image span atomic while wrapping.
@@ -469,18 +473,19 @@ impl Renderer {
             Tag::Item => {
                 self.flush();
                 let depth = self.lists.len().saturating_sub(1);
-                let marker = match self.lists.last_mut() {
+                let (marker, ordered) = match self.lists.last_mut() {
                     Some(list) if list.ordered.is_some() => {
                         let number = list.next;
                         list.next += 1;
-                        format!("{number}. ")
+                        (format!("{number}. "), true)
                     }
-                    _ => format!("{} ", glyphs::current().bullet),
+                    _ => (format!("{} ", glyphs::current().bullet), false),
                 };
                 self.items.push(ItemState {
                     indent: depth * 2,
                     marker,
                     first: true,
+                    ordered,
                 });
             }
             Tag::FootnoteDefinition(label) => {
@@ -877,7 +882,9 @@ impl Renderer {
             if item.indent > 0 {
                 spans.push(Span::raw(" ".repeat(item.indent)));
             }
-            if first {
+            // Ordered numbers belong to the item's first block only; later
+            // blocks align to the content column instead of renumbering.
+            if first && (item.first || !item.ordered) {
                 spans.push(Span::styled(
                     item.marker.clone(),
                     Style::default().fg(accent(self.theme)),
@@ -1006,6 +1013,9 @@ impl Renderer {
             dim(self.theme),
         ));
         self.lines.push(Line::from(spans));
+        if let Some(item) = self.items.last_mut() {
+            item.first = false;
+        }
         self.ensure_blank();
     }
 
@@ -1304,6 +1314,17 @@ impl Renderer {
 
     // ----- fenced code ----------------------------------------------------
 
+    /// Label of the code-block copy control. Wider than a bare icon so the
+    /// button is visible and easy to hit; it stays right-aligned on the header
+    /// row and is dropped when a long language label reaches the edge.
+    pub(crate) fn copy_button() -> &'static str {
+        if glyphs::copy().chars().count() == 1 {
+            "⧉ copy"
+        } else {
+            "[copy]"
+        }
+    }
+
     fn code_header(&self, lang: &str) -> Vec<Span<'static>> {
         let mut spans = vec![
             Span::styled(format!("{} ", glyphs::pick("───", "---")), dim(self.theme)),
@@ -1503,7 +1524,7 @@ impl Renderer {
         if source.is_empty() {
             return;
         }
-        let button = glyphs::copy();
+        let button = Self::copy_button();
         let button_width = glyphs::width(button);
         let Some(header) = self.lines.get_mut(line) else {
             return;
@@ -3017,12 +3038,14 @@ mod tests {
             None,
         );
         let output = text(&rendered.lines);
-        assert!(output.contains(glyphs::copy()), "{output}");
+        assert!(output.contains(Renderer::copy_button()), "{output}");
         let copy = rendered.copies.first().expect("copy button");
         assert_eq!(copy.line, 0);
         assert_eq!(copy.content, source);
-        // The button is right-aligned to the render width.
-        assert_eq!(copy.start, 60 - glyphs::width(glyphs::copy()));
+        // The button is wider than a single icon and right-aligned to the
+        // render width, so both the visible control and the hit box grew.
+        assert!(glyphs::width(Renderer::copy_button()) > 1);
+        assert_eq!(copy.start, 60 - glyphs::width(Renderer::copy_button()));
         assert_eq!(copy.end, 60);
         assert_eq!(glyphs::line_width(&rendered.lines[0]), 60);
     }
@@ -3039,7 +3062,7 @@ mod tests {
         );
         let output = text(&rendered.lines);
         assert!(output.contains("text"), "{output}");
-        assert!(output.contains(glyphs::copy()), "{output}");
+        assert!(output.contains(Renderer::copy_button()), "{output}");
         assert_eq!(
             rendered.copies.first().map(|copy| copy.content.as_str()),
             Some("plain code")
@@ -3058,6 +3081,7 @@ mod tests {
         );
         assert!(rendered.copies.is_empty());
         assert!(!text(&rendered.lines).contains(glyphs::copy()));
+        assert!(!text(&rendered.lines).contains(Renderer::copy_button()));
     }
 
     #[test]
@@ -3774,5 +3798,103 @@ mod tests {
             assert!(output.contains('□'), "{output}");
             assert!(output.contains('•'), "{output}");
         });
+    }
+
+    #[test]
+    fn ordered_item_numbers_once_across_paragraphs_and_code() {
+        let source = "1. first para\n\n   ```sh\n   eka pair --name laptop\n   ```\n\n   second para\n\n2. next para\n\n   ```sh\n   eka client claim\n   ```\n\n   closing para";
+        let output = text(&render(source, 60, Theme::default()));
+        // Each item numbers only its first block; later blocks align to the
+        // content column instead of repeating or advancing the number.
+        let numbered: Vec<&str> = output
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim_start();
+                trimmed.starts_with("1. ")
+                    || trimmed.starts_with("2. ")
+                    || trimmed.starts_with("3. ")
+            })
+            .collect();
+        assert_eq!(numbered.len(), 2, "{output}");
+        assert!(numbered[0].contains("1. first para"), "{output}");
+        assert!(numbered[1].contains("2. next para"), "{output}");
+        assert!(!output.contains("3. "), "{output}");
+        // The code header and the continuation paragraph align under the text
+        // column (3 cells after the 2-cell indent), with no second number.
+        assert!(
+            output.contains("   ── sh") || output.contains("   ─── sh"),
+            "{output}"
+        );
+        assert_eq!(
+            output.lines().filter(|l| l.contains("first para")).count(),
+            1,
+            "{output}"
+        );
+        assert!(output.contains("   second para"), "{output}");
+        assert!(output.contains("   closing para"), "{output}");
+    }
+
+    #[test]
+    fn nested_lists_count_per_level_and_keep_alignment() {
+        let source = "- outer\n\n  1. one\n\n     ```txt\n     code\n     ```\n\n     after one\n\n  2. two\n\n     - bullet\n\n       ```txt\n       bullet code\n       ```\n\n       bullet after";
+        let output = text(&render(source, 70, Theme::default()));
+        // Inner ordered list numbers 1 then 2 once each, on the first block.
+        let ones = output
+            .lines()
+            .filter(|l| l.trim_start().starts_with("1. "))
+            .count();
+        let twos = output
+            .lines()
+            .filter(|l| l.trim_start().starts_with("2. "))
+            .count();
+        assert_eq!(ones, 1, "{output}");
+        assert_eq!(twos, 1, "{output}");
+        assert!(!output.contains("3. "), "{output}");
+        // Unordered continuation keeps its bullet on nested blocks.
+        assert!(output.contains("• bullet"), "{output}");
+        assert!(output.contains("bullet after"), "{output}");
+        // Nested alignment is visible: inner content sits deeper than outer.
+        let inner = output
+            .lines()
+            .find(|l| l.contains("after one"))
+            .expect("continuation");
+        let outer = output.lines().find(|l| l.contains("outer")).expect("outer");
+        assert!(inner.starts_with("     "), "{inner:?}");
+        assert!(
+            outer.starts_with("  • outer") || outer.starts_with("  - outer"),
+            "{outer:?}"
+        );
+    }
+
+    #[test]
+    fn copy_button_is_wider_and_drops_cleanly_on_narrow_headers() {
+        // Wider than the old single-cell icon, and the hit box covers it.
+        assert!(glyphs::width(Renderer::copy_button()) > 1);
+        let rendered = render_with_indent_detailed(
+            "```rust\nfn main() {}\n```",
+            60,
+            Theme::default(),
+            "  ",
+            true,
+            None,
+        );
+        let copy = rendered.copies.first().expect("copy button");
+        assert_eq!(
+            copy.end - copy.start,
+            glyphs::width(Renderer::copy_button())
+        );
+        assert!(copy.start < 60 && copy.end == 60);
+        // When the header text already reaches the right edge the button is
+        // dropped rather than overwriting the language label.
+        let narrowed = render_with_indent_detailed(
+            "```rust\ncode\n```",
+            12,
+            Theme::default(),
+            "  ",
+            true,
+            None,
+        );
+        assert!(narrowed.copies.is_empty());
+        assert!(text(&narrowed.lines).contains("rust"));
     }
 }
