@@ -251,6 +251,14 @@ body.rail-resizing .session-rail { transition: none; }
   border-radius: var(--radius-sm);
 }
 .rail-session-main .status-dot { flex: none; }
+/* Status dots: finished is a hollow ring (ok); running/awaiting/error tones
+   come from the shared `.status-dot.tone-*` roles (accent/warn/error). */
+.rail-session-main .status-dot[data-status="error"] { background: var(--error); }
+.rail-session-main .status-dot[data-status="done"] {
+  background: transparent;
+  border: 1.5px solid var(--ok);
+  box-sizing: border-box;
+}
 .rail-session-text { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; }
 .rail-session-name {
   font-size: var(--font-sm);

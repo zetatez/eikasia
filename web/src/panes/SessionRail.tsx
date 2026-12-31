@@ -110,6 +110,7 @@ interface RailSessionStatus {
   tone: StatusTone;
   busy: boolean;
   waiting: number;
+  statusText: string;
 }
 
 function sameStatusMap(
@@ -127,7 +128,8 @@ function sameStatusMap(
     if (
       left.tone !== right.tone ||
       left.busy !== right.busy ||
-      left.waiting !== right.waiting
+      left.waiting !== right.waiting ||
+      left.statusText !== right.statusText
     ) {
       return false;
     }
@@ -184,6 +186,7 @@ export function SessionRail() {
       statuses[session.id] = {
         tone: status.tone,
         busy: status.busy,
+        statusText: status.statusText,
         waiting:
           (transcript?.pendingApprovals.length ?? 0) +
           (transcript?.pendingInputs.length ?? 0),
@@ -587,7 +590,9 @@ export function SessionRail() {
                         tone: "neutral" as StatusTone,
                         busy: false,
                         waiting: 0,
+                        statusText: "Unknown",
                       };
+                      const shape = status.busy ? "filled" : status.tone === "error" ? "filled" : status.tone === "ok" ? "hollow" : "dot";
                       const waiting = status.waiting;
                       const isFocused = activeCwd === group.key && activeWorkspace?.focused === session.id;
                       const inPane = activeCwd === group.key && openIds.has(session.id);
@@ -603,7 +608,14 @@ export function SessionRail() {
                             title={`${session.name}\n${session.cwd}`}
                             aria-current={isFocused ? "true" : undefined}
                           >
-                            <span className={`status-dot tone-${status.tone} ${status.busy ? "pulse" : ""}`} aria-hidden="true" />
+                            <span
+                              className={`status-dot tone-${status.tone} ${status.busy ? "pulse" : ""}`}
+                              data-shape={shape}
+                              data-status={status.busy ? "busy" : status.tone === "error" ? "error" : status.tone === "ok" ? "done" : "idle"}
+                              role="img"
+                              aria-label={`${status.statusText} session`}
+                              title={status.statusText}
+                            />
                             <span className="rail-session-text">
                               <span className="rail-session-name">{session.name}</span>
                             </span>

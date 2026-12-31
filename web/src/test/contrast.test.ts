@@ -93,6 +93,30 @@ describe("theme contrast", () => {
         expect(ratio, `${theme} ${label} (${t[fg]} on ${t[bg]})`).toBeGreaterThanOrEqual(4.5);
       }
     });
+
+    it(`${theme} theme status dots clear 3:1 on rail and selected-row surfaces`, () => {
+      const t = block(theme);
+      const dots: Array<[string, string]> = [
+        ["running accent dot", "--accent"],
+        ["finished ok dot", "--ok"],
+        ["error dot", "--error"],
+        ["pending warn dot", "--warn"],
+        ["paused muted dot", "--muted"],
+      ];
+      for (const [label, token] of dots) {
+        const dot = mixColor(t[token], t);
+        for (const [surfaceLabel, surface] of [
+          ["rail background", "--bg-elev"],
+          ["selected row", "--rail-selected-bg"],
+        ] as Array<[string, string]>) {
+          const ratio = contrast(dot, mixColor(t[surface], t));
+          expect(
+            ratio,
+            `${theme} ${label} (${t[token]}) on ${surfaceLabel} (${t[surface]})`,
+          ).toBeGreaterThanOrEqual(3);
+        }
+      }
+    });
   }
 
   it("user bubbles and filled buttons consume theme foreground tokens", () => {

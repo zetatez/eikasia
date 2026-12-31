@@ -232,6 +232,11 @@ button.clickable { text-align: left; }
 .status-dot.tone-warn, .conn-dot.tone-warn { background: var(--warn); }
 .status-dot.tone-error, .conn-dot.tone-error { background: var(--error); }
 .status-dot.pulse { animation: pulse-dot 1.5s ease-in-out infinite; }
+.status-dot[data-shape="hollow"] {
+  background: transparent;
+  border: 1.5px solid var(--ok);
+  box-sizing: border-box;
+}
 .status-pill.tone-accent { color: var(--accent-strong); background: var(--accent-bg); border-color: var(--accent-border); }
 .status-pill.tone-warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
 .status-pill.tone-error { color: var(--error); background: var(--error-bg); border-color: var(--error-border); }

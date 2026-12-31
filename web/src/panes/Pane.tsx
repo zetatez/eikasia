@@ -54,7 +54,7 @@ export function SessionPane({
             <span className={`status-dot tone-${tone}`} aria-hidden="true" />
           )}
           <h2 title={`${session.name}\n${session.cwd}`}>{session.name}</h2>
-          {tone !== "neutral" && label !== "running" ? (
+          {tone !== "neutral" && tone !== "ok" && label !== "running" ? (
             <span className={`status-pill tone-${tone}`}>{label}</span>
           ) : null}
           {pendingCount > 1 ? <span className="badge badge-warn">{pendingCount} waiting</span> : null}
