@@ -22,7 +22,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(unix)]
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -33,6 +37,8 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
@@ -84,6 +90,14 @@ struct RequestHeaders {
     accept: Option<String>,
     accept_encoding: Option<String>,
     if_none_match: Option<String>,
+    #[cfg(unix)]
+    upgrade: Option<String>,
+    #[cfg(unix)]
+    connection_upgrade: bool,
+    #[cfg(unix)]
+    websocket_key: Option<String>,
+    #[cfg(unix)]
+    websocket_version: Option<String>,
 }
 
 /// Which credential authorized this request. A valid web cookie is an owner
@@ -328,7 +342,19 @@ async fn handle_one(
                 connection_close = value
                     .split(',')
                     .any(|token| token.trim().eq_ignore_ascii_case("close"));
+                #[cfg(unix)]
+                {
+                    headers.connection_upgrade = value
+                        .split(',')
+                        .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
+                }
             }
+            #[cfg(unix)]
+            "upgrade" => headers.upgrade = Some(value.to_ascii_lowercase()),
+            #[cfg(unix)]
+            "sec-websocket-key" => headers.websocket_key = Some(value.to_string()),
+            #[cfg(unix)]
+            "sec-websocket-version" => headers.websocket_version = Some(value.to_string()),
             "expect" if value.eq_ignore_ascii_case("100-continue") => expect_continue = true,
             "authorization" => {
                 auth = Some(
@@ -555,6 +581,28 @@ async fn handle_one(
         }
         if !web_origin_allowed(&headers, daemon.web_public_url().as_deref()) {
             return write_json(writer, 403, &json!({ "error": "bad_origin" })).await;
+        }
+    }
+
+    if path == "/web/terminal" && method == "GET" {
+        if !auth_ctx.is_cookie() {
+            return write_json(writer, 403, &json!({ "error": "forbidden" })).await;
+        }
+        #[cfg(unix)]
+        {
+            return terminal_route(
+                Arc::clone(daemon),
+                reader,
+                writer,
+                body_prefix,
+                &headers,
+                &query,
+            )
+            .await;
+        }
+        #[cfg(not(unix))]
+        {
+            return write_json(writer, 501, &json!({ "error": "unsupported" })).await;
         }
     }
 
@@ -2238,6 +2286,134 @@ fn web_error(err: &anyhow::Error) -> (u16, &'static str) {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(unix)]
+struct UpgradeStream<'a> {
+    reader: &'a mut tokio::net::tcp::OwnedReadHalf,
+    writer: &'a mut tokio::net::tcp::OwnedWriteHalf,
+    prefix: Vec<u8>,
+    prefix_pos: usize,
+}
+
+#[cfg(unix)]
+impl AsyncRead for UpgradeStream<'_> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        if this.prefix_pos < this.prefix.len() {
+            let start = this.prefix_pos;
+            let take = (this.prefix.len() - start).min(buf.remaining());
+            buf.put_slice(&this.prefix[start..start + take]);
+            this.prefix_pos += take;
+            return Poll::Ready(Ok(()));
+        }
+        Pin::new(&mut *this.reader).poll_read(cx, buf)
+    }
+}
+
+#[cfg(unix)]
+impl AsyncWrite for UpgradeStream<'_> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.as_mut().get_mut();
+        Pin::new(&mut *this.writer).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        Pin::new(&mut *this.writer).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        Pin::new(&mut *this.writer).poll_shutdown(cx)
+    }
+}
+
+/// Upgrade an owner browser session to an interactive PTY terminal.
+#[cfg(unix)]
+async fn terminal_route(
+    daemon: Arc<Daemon>,
+    reader: &mut tokio::net::tcp::OwnedReadHalf,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    body_prefix: Vec<u8>,
+    headers: &RequestHeaders,
+    query: &BTreeMap<String, Vec<String>>,
+) -> Result<()> {
+    if !web_origin_allowed(headers, daemon.web_public_url().as_deref()) {
+        return write_json(writer, 403, &json!({ "error": "bad_origin" })).await;
+    }
+    let upgrade = headers.connection_upgrade
+        && headers.upgrade.as_deref() == Some("websocket")
+        && headers.websocket_version.as_deref() == Some("13");
+    let Some(key) = headers
+        .websocket_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    else {
+        return write_json(writer, 400, &json!({ "error": "bad_websocket" })).await;
+    };
+    if !upgrade {
+        return write_json(writer, 400, &json!({ "error": "bad_websocket" })).await;
+    }
+    let Some(session_id) = query
+        .get("session_id")
+        .and_then(|values| values.first())
+        .map(String::as_str)
+        .filter(|id| !id.trim().is_empty())
+    else {
+        return write_json(writer, 400, &json!({ "error": "session_id_required" })).await;
+    };
+    let cwd = match daemon.terminal_workspace(session_id) {
+        Ok(cwd) => cwd,
+        Err(err) => {
+            return write_json(
+                writer,
+                404,
+                &json!({
+                    "error": "session_unavailable",
+                    "message": format!("{err:#}"),
+                }),
+            )
+            .await;
+        }
+    };
+    let dimension = |name: &str| {
+        query
+            .get(name)
+            .and_then(|values| values.first())
+            .and_then(|value| value.parse::<u16>().ok())
+    };
+    let spec = crate::terminal::TerminalSpec::new(cwd, dimension("cols"), dimension("rows"));
+    let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    write_bytes(writer, response.as_bytes()).await?;
+    let stream = UpgradeStream {
+        reader,
+        writer,
+        prefix: body_prefix,
+        prefix_pos: 0,
+    };
+    if let Err(err) = crate::terminal::serve_websocket(stream, spec).await {
+        crate::log_info!("http: web terminal ended: {err:#}");
+    }
+    Ok(())
+}
+
 async fn web_login_route(
     daemon: Arc<Daemon>,
     reader: &mut tokio::net::tcp::OwnedReadHalf,
@@ -3863,6 +4039,26 @@ fn openapi_base_document() -> Value {
                     }
                 }
             },
+            "/web/terminal": {
+                "get": {
+                    "summary": "WebSocket upgrade to an interactive PTY shell in a session workspace",
+                    "description": "Unix only. Requires the owner web cookie and a same-origin `Origin`; bearer tokens are rejected. Binary frames carry raw PTY output; text frames are JSON `{\"type\":\"input\",\"data\":...}` or `{\"type\":\"resize\",\"cols\":...,\"rows\":...}`, with server JSON `ready`, `error` and `exit` notices.",
+                    "security": [{ "webCookie": [] }],
+                    "parameters": [
+                        { "name": "session_id", "in": "query", "required": true, "schema": { "type": "string" } },
+                        { "name": "cols", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 120 } },
+                        { "name": "rows", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 32 } }
+                    ],
+                    "responses": {
+                        "101": { "description": "Switching protocols: WebSocket terminal session" },
+                        "400": { "description": "Missing session id or invalid WebSocket upgrade headers" },
+                        "401": { "description": "Missing or expired web cookie" },
+                        "403": { "description": "Bearer token, cross-origin request or missing web owner session" },
+                        "404": { "description": "Unknown session or unavailable workspace" },
+                        "501": { "description": "Interactive terminals are not supported on this platform" }
+                    }
+                }
+            },
             "/web/uploads": {
                 "post": {
                     "summary": "Upload one prompt image; body is raw image bytes sniffed server-side",
@@ -4406,10 +4602,15 @@ mod tests {
             "/web/login",
             "/web/logout",
             "/web/config",
+            "/web/terminal",
             "/web/uploads",
         ] {
             assert!(doc["paths"].get(path).is_some(), "missing {path}");
         }
+        assert_eq!(
+            doc["paths"]["/web/terminal"]["get"]["security"],
+            json!([{ "webCookie": [] }])
+        );
         // Discovery routes must stay documented: they are what a new client
         // reads before it can call anything else.
         for path in ["/api/v1/methods", "/api/v1/methods/{method}"] {
@@ -5484,6 +5685,251 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{body}");
         assert!(body.contains("\"url\""), "{body}");
+    }
+
+    #[tokio::test]
+    async fn web_terminal_requires_owner_cookie_and_bridges_a_pty() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::connect_async;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::http::HeaderValue;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let daemon = start_web_daemon("web-terminal").await;
+        let cookie = login_cookie(&daemon).await;
+
+        let create = json!({
+            "id": 1,
+            "method": "session.create",
+            "params": { "cwd": daemon.dir.to_string_lossy() },
+        })
+        .to_string();
+        let request = format!(
+            "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eikasia.example.test\r\nX-Eikasia-Web: 1\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{create}",
+            daemon.port,
+            create.len()
+        );
+        let (status, _, body) = send_http(daemon.port, &request).await;
+        assert_eq!(status, 200, "{body}");
+        let created: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            created["result"]["session"]["cwd"],
+            json!(daemon.dir.to_string_lossy()),
+            "{created}"
+        );
+        let session_id = created["result"]["session"]["id"]
+            .as_str()
+            .expect("session id")
+            .to_string();
+        let terminal_path = format!("/web/terminal?session_id={session_id}&cols=80&rows=24");
+
+        // No cookie: unauthenticated. A full bearer token is not the owner web
+        // origin, so it is refused too (same policy as shell.run).
+        let unauth = format!(
+            "GET {terminal_path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Connection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Connection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, _) = send_http(daemon.port, &unauth).await;
+        assert_eq!(status, 401);
+        let bearer = format!(
+            "GET {terminal_path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Authorization: Bearer {}\r\nConnection: close\r\n\r\n",
+            daemon.port, daemon.token
+        );
+        let (status, _, body) = send_http(daemon.port, &bearer).await;
+        assert_eq!(status, 403, "{body}");
+
+        // A cookie from another origin cannot drive the terminal WebSocket.
+        let cross = format!(
+            "GET {terminal_path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://evil.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+             Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &cross).await;
+        assert_eq!(status, 403, "{body}");
+        assert!(body.contains("bad_origin"), "{body}");
+
+        // Unknown session is rejected before upgrading.
+        let missing = format!(
+            "GET /web/terminal?session_id=missing-session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Cookie: {cookie}\r\nOrigin: https://eikasia.example.test\r\n\
+             Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &missing).await;
+        assert_eq!(status, 404, "{body}");
+
+        // Missing session id and a non-upgrade GET are refused.
+        let no_session = format!(
+            "GET /web/terminal HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eikasia.example.test\r\nConnection: Upgrade\r\n\
+             Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &no_session).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("session_id_required"), "{body}");
+        let plain_get = format!(
+            "GET {terminal_path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\n\
+             Origin: https://eikasia.example.test\r\nConnection: close\r\n\r\n",
+            daemon.port
+        );
+        let (status, _, body) = send_http(daemon.port, &plain_get).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("bad_websocket"), "{body}");
+
+        let url = format!("ws://127.0.0.1:{}{terminal_path}", daemon.port);
+        let mut request = url.as_str().into_client_request().expect("ws request");
+        request.headers_mut().insert(
+            "Cookie",
+            HeaderValue::from_str(&cookie).expect("cookie header"),
+        );
+        request.headers_mut().insert(
+            "Origin",
+            HeaderValue::from_static("https://eikasia.example.test"),
+        );
+        let (mut ws, _) = tokio::time::timeout(Duration::from_secs(5), connect_async(request))
+            .await
+            .expect("websocket handshake timed out")
+            .expect("websocket handshake");
+
+        let ready = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("ready frame timed out")
+            .expect("websocket closed before ready")
+            .expect("websocket frame");
+        let Message::Text(ready) = ready else {
+            panic!("expected a text ready frame, got {ready:?}");
+        };
+        assert!(ready.contains("\"type\":\"ready\""), "{ready}");
+
+        // Resize before running a command, then check both the new geometry
+        // and the terminal environment the PTY was started with.
+        ws.send(Message::text(
+            json!({"type": "resize", "cols": 100, "rows": 30}).to_string(),
+        ))
+        .await
+        .expect("send resize");
+        ws.send(Message::text(
+            json!({"type": "input", "data": "stty size; echo WEB_TERM_$TERM\r"}).to_string(),
+        ))
+        .await
+        .expect("send input");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
+        loop {
+            let frame = match tokio::time::timeout_at(deadline, ws.next()).await {
+                Ok(Some(Ok(frame))) => frame,
+                other => panic!(
+                    "terminal output ended before the check: {other:?}; output={:?}",
+                    String::from_utf8_lossy(&output)
+                ),
+            };
+            match frame {
+                Message::Binary(bytes) => {
+                    output.extend_from_slice(&bytes);
+                    let text = String::from_utf8_lossy(&output);
+                    if text.contains("30 100") && text.contains("WEB_TERM_xterm-256color") {
+                        break;
+                    }
+                }
+                Message::Text(text) if text.contains("\"type\":\"exit\"") => {
+                    panic!("shell exited before the check: {text}");
+                }
+                Message::Ping(_) | Message::Pong(_) | Message::Text(_) => {}
+                other => panic!("unexpected websocket frame: {other:?}"),
+            }
+        }
+
+        ws.send(Message::text(
+            json!({"type": "input", "data": "exit\r"}).to_string(),
+        ))
+        .await
+        .expect("send exit");
+        loop {
+            let frame = tokio::time::timeout_at(deadline, ws.next())
+                .await
+                .expect("exit frame timed out")
+                .expect("websocket closed before exit status")
+                .expect("websocket frame");
+            match frame {
+                Message::Text(text) if text.contains("\"type\":\"exit\"") => {
+                    let exit: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(exit["code"], 0);
+                    break;
+                }
+                Message::Binary(_) | Message::Text(_) | Message::Ping(_) | Message::Pong(_) => {}
+                Message::Close(_) => panic!("closed before reporting the exit status"),
+                other => panic!("unexpected websocket frame: {other:?}"),
+            }
+        }
+
+        // Disconnecting mid-command cleans up the PTY shell. `exec` keeps the
+        // shell pid so the test can check that the process disappears.
+        let mut request = url.as_str().into_client_request().expect("ws request");
+        request.headers_mut().insert(
+            "Cookie",
+            HeaderValue::from_str(&cookie).expect("cookie header"),
+        );
+        request.headers_mut().insert(
+            "Origin",
+            HeaderValue::from_static("https://eikasia.example.test"),
+        );
+        let (mut ws, _) = tokio::time::timeout(Duration::from_secs(5), connect_async(request))
+            .await
+            .expect("websocket handshake timed out")
+            .expect("websocket handshake");
+        let ready = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("ready frame timed out")
+            .expect("websocket closed before ready")
+            .expect("websocket frame");
+        assert!(
+            matches!(&ready, Message::Text(text) if text.contains("\"type\":\"ready\"")),
+            "{ready:?}"
+        );
+        let pid_path = daemon.dir.join("terminal.pid");
+        ws.send(Message::text(
+            json!({
+                "type": "input",
+                "data": format!("echo $$ > '{}'; exec sleep 5\r", pid_path.display()),
+            })
+            .to_string(),
+        ))
+        .await
+        .expect("send long command");
+        let mut pid = None;
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&pid_path) {
+                if let Ok(parsed) = text.trim().parse::<libc::pid_t>() {
+                    if parsed > 1 {
+                        pid = Some(parsed);
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = pid.expect("shell pid file");
+        let mut gone = false;
+        for _ in 0..100 {
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(gone, "shell process {pid} survived terminal disconnect");
     }
 
     #[tokio::test]

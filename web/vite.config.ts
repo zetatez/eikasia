@@ -10,7 +10,7 @@ export default defineConfig({
       "/rpc": "http://127.0.0.1:7421",
       "/api": "http://127.0.0.1:7421",
       "/events": "http://127.0.0.1:7421",
-      "/web": "http://127.0.0.1:7421",
+      "/web": { target: "http://127.0.0.1:7421", ws: true },
       "/health": "http://127.0.0.1:7421",
       "/stats": "http://127.0.0.1:7421",
       "/asr": "http://127.0.0.1:7421",

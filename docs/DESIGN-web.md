@@ -229,6 +229,7 @@ Set-Cookie: eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age
 | 静态 `web_dir`（`GET /`、资源） | ✓ | ✓ | ✓ |
 | `POST /web/logout` | ✗ | ✓ + CSRF | ✗ |
 | `GET /web/config` | ✗ | ✓ | ✓（owner bearer） |
+| `GET /web/terminal` | ✗ | ✓ + 同源 `Origin` | 不开放（仅 cookie owner） |
 | `POST /web/uploads` | ✗ | ✓ + CSRF | 不开放（仅 cookie owner） |
 | `/rpc`、`/api/v1/*`、`/events`、`/stats`、`/api/v1/blob/*` | ✗ | ✓ | ✓ |
 | 新增 RPC `fs.browse`、`workspace.get/set` | ✗ | ✓ | ✓（按 scope） |
@@ -456,7 +457,7 @@ TUI/daemon 主要面板：
 | Composer | 多行输入、slash 命令、草稿持久化、草稿历史、图片选择/拖拽/粘贴、@ 文件/图片 picker（可选）、模式/模型/agent 切换、interrupt policy | `draft.get/set`, `prompt.submit`, `picker.query/preview`, `session.mode/model/plan_model/agent`, `session.interrupt` |
 | 模型与上下文 | 模型列表/刷新/选择、上下文 ledger、compact、clear、pin/drop（如 RPC 可得） | `model.list`, `model.use`, `context.info`, `context.compact`, `context.clear` |
 | 会话操作 | 详情（cwd/worktree/todos/origin）、workspace diff、全文搜索、undo/redo、revert、rewind/rewind_to、worktree 创建/删除、ready/集成队列 | `session.todos`, `session.diff`, `session.undo/redo/revert/rewind/rewind_to`, `session.worktree.create/remove`, `session.ready`, `integration.list/continue` |
-| 终端 | 命令运行面板：历史、运行中状态、输出、退出状态；复用 session cwd 与审批策略；每条命令作为 tool_call/tool_result 进入会话历史 | `shell.run`（Web owner 允许） |
+| 终端 | 交互式 PTY shell：xterm.js、窗口自适应、输入/输出/退出状态、重连；在 session cwd 运行并随面板关闭清理进程组 | `GET /web/terminal` WebSocket（仅 cookie owner，Unix） |
 | 项目/任务/调度 | project coordinator、inbox、task 列表/创建/分配/取消、schedule 列表/新增/删除 | `project.*`, `task.*`, `schedule.*` |
 | 扩展/诊断 | MCP 列表/重载/开关、插件列表/设置/命令/日志/doctor/启停/UI 渲染（按能力降级）、LSP workspace、stats、doctor report、config reload | `mcp.*`, `plugin.*`, `lsp.workspace`, `stats`, `doctor.report`, `config.reload` |
 | 共享/配对（owner 功能） | 创建/查看/停止 share（展示 URL 与一次性密码）、创建/列出/吊销 pairing code/token | `share.*`, `pair.*` |
@@ -484,14 +485,14 @@ TUI/daemon 主要面板：
 
 ### 7.6 终端面板
 
-- Web 没有本地子进程，使用 `shell.run {session_id, command}`：在 session cwd 执行，经过
-  现有 `permission_decide("exec_command", ...)` 与权限记录，返回 `{ok, output}`，并写入
-  session 的 `tool_call` / `tool_result` 事件（因此 transcript 里可见）。
-- UI 提供单行/多行命令输入、历史（localStorage + session tool_call 历史）、运行中
-  spinner、可复制/折叠的输出、失败高亮；支持 `Ctrl+\`` 打开/关闭。
-- 限制：`shell.run` 是同步一次性执行，没有交互式 PTY、stdin、信号或实时流式输出；长
-  命令会在超时后返回（沿用 `tools.command_timeout_secs`）。如果确实需要交互终端，后续
-  新增 PTY/WebSocket 或分块 SSE 端点，不在本期伪装成 xterm。
+- `GET /web/terminal?session_id=<id>&cols=<cols>&rows=<rows>` 以 owner cookie 升级为
+  WebSocket（仅 Unix），在 session cwd 启动 `$SHELL`（回退 `/bin/bash`、`/bin/zsh`、
+  `/bin/sh`）连接的伪终端，设置 `TERM=xterm-256color` 与 `COLORTERM=truecolor`。只接受
+  cookie owner 与同源 `Origin`，bearer token 被拒；未知 session 返回 404。
+- 前端使用 xterm.js + fit addon，按容器自适应并发送 resize；二进制帧承载原始 PTY 输出，
+  文本 JSON 帧承载 `input` / `resize` 以及 `ready` / `error` / `exit` 状态。面板页脚显示
+  连接状态与退出码，支持重新启动 shell；关闭面板或断线会挂断并回收 shell 进程组。
+- `shell.run` 仍作为一次性非交互命令接口保留，终端面板不再使用它。
 
 ## 8. 布局系统（与 TUI 完全对齐）
 
@@ -623,7 +624,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
 
 - 登录拿 cookie → 建 session → 提交 prompt → SSE 流式回复 → 审批/输入响应 → 刷新后
   cookie 仍有效 → 登出失效。
-- 上传图片作为 `blob:` 提交并渲染；`shell.run` 终端；`fs.browse` 新建 session。
+- 上传图片作为 `blob:` 提交并渲染；`/web/terminal` 交互式 PTY 终端（输入、resize、退出与断线清理）；`fs.browse` 新建 session。
 - Web 与 TUI 共享 `workspaces.json`：一边改 pane/layout，另一边重载可见。
 - 反向代理（本地 Caddy/nginx 或模拟 Host/Origin）下 HTTPS/子路径/SSE 不缓冲验证。
 
@@ -645,7 +646,7 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
 
 ## 13. 已知限制
 
-- 终端为 `shell.run` 一次性执行，无持久 PTY/stdin/实时流；后续需要新增 PTY 通道。
+- 交互式终端仅支持 Unix daemon（Windows 返回 `501`）；同一会话可同时打开多个独立 shell。
 - 插件自定义 UI（`plugin.ui.render/pick/action`）在 Web 只能渲染结构化/文本形式，
   不能运行原生 GUI 组件。
 - 移动端在极窄/极短容器下为保证可用性会临时降级为单 pane/Tabby 或最小尺寸滚动，

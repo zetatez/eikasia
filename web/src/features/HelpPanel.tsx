@@ -174,7 +174,7 @@ export function HelpPanel({ context = {} }: { context?: Record<string, unknown> 
       <section className="panel-section">
         <h3>Limitations</h3>
         <p className="muted small">
-          The terminal panel uses one-shot shell.run commands; it has no interactive PTY, stdin or live streaming. Public HTML in Markdown is rendered as text, never executed.
+          The terminal panel opens an interactive shell in the thread workspace over a PTY-backed WebSocket; closing the panel ends the shell. Public HTML in Markdown is rendered as text, never executed.
         </p>
       </section>
     </Panel>

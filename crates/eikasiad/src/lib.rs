@@ -34,6 +34,8 @@ pub mod server;
 pub mod snapshot;
 pub mod staging;
 pub mod store;
+#[cfg(unix)]
+pub mod terminal;
 pub mod tools;
 pub mod winservice;
 pub mod worktree;

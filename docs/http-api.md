@@ -44,6 +44,7 @@ The equivalent environment variables are `EIKASIA_TCP` and `EIKASIA_TCP_TOKEN`.
 | `POST` | `/web/login`                      | no (JSON password)                          | Exchange the web password for an HttpOnly session cookie          |
 | `POST` | `/web/logout`                     | web cookie + CSRF                          | Revoke the cookie session and clear the cookie                    |
 | `GET`  | `/web/config`                     | yes                                        | Web client feature config (layouts, image limits, effective `default_model`) |
+| `GET`  | `/web/terminal`                   | web cookie + same-origin `Origin`           | WebSocket upgrade to an interactive PTY shell in a session workspace (Unix only) |
 | `POST` | `/web/uploads`                    | web cookie + CSRF                          | Upload an image blob for a prompt attachment                      |
 | `GET`  | `/*` (static)                     | no                                         | Built SPA from `server.web_dir`, with SPA fallback                |
 | `GET`  | `/share/<share>`                  | no                                         | Share login and chat page                                         |
@@ -349,10 +350,11 @@ or without `web/dist` omits the static shell with a warning by default; pass `WE
    `Secure` flag. Only the token's
    SHA-256 hash is stored in SQLite, so sessions survive daemon restarts. The session slides up to
    30 days; changing `web_password` revokes every existing cookie via its password fingerprint.
-3. The browser then calls `/rpc`, `/api/v1/*`, `/events`, `/stats`, and `/web/config` with the
-   cookie and no bearer token. A valid cookie is full owner access (`Origin::Web`): it may use
-   `shell.run`, pairing/share management, full mode, and workspaces outside the daemon's default
-   workspace. Bearer-token clients keep the workspace fence and owner-only restrictions.
+3. The browser then calls `/rpc`, `/api/v1/*`, `/events`, `/stats`, `/web/config`, and
+   `/web/terminal` with the cookie and no bearer token. A valid cookie is full owner access
+   (`Origin::Web`): it may use `shell.run`, pairing/share management, full mode, and workspaces
+   outside the daemon's default workspace. Bearer-token clients keep the workspace fence and
+   owner-only restrictions.
 4. `POST /web/logout` revokes the current row and clears the cookie.
 
 ### CSRF and origin rules
@@ -369,6 +371,17 @@ future write route) require:
 `X-Eikasia-Web`, since no cookie exists yet). Bearer-token requests are not subject to CSRF checks.
 CORS remains `Access-Control-Allow-Origin: *` without credentialed CORS, so a cross-origin browser
 cannot ride the cookie. `GET` requests (SSE, blob reads) do not require `X-Eikasia-Web`.
+
+`GET /web/terminal?session_id=<id>&cols=<cols>&rows=<rows>` upgrades a cookie-authenticated,
+same-origin request to a WebSocket and starts an interactive shell in that session's workspace.
+It accepts only the owner web cookie (not bearer tokens), validates the upgrade headers and
+`Origin`, and returns `404` for an unknown session or missing workspace. On Unix the shell comes
+from `$SHELL` (falling back to `/bin/bash`, `/bin/zsh`, `/bin/sh`) with `TERM=xterm-256color` and
+`COLORTERM=truecolor`. Server-to-client binary frames carry raw PTY output; text frames are JSON
+`{"type":"ready",...}`, `{"type":"error","message":...}` and a final `{"type":"exit","code":...}`.
+Client text frames are `{"type":"input","data":"..."}` and `{"type":"resize","cols":N,"rows":M}`.
+Closing the socket or switching away hangs up and reaps the shell's process groups. Other
+platforms return `501`.
 
 ### Static files and reverse proxies
 

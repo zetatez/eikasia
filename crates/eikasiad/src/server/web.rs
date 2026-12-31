@@ -170,6 +170,22 @@ impl Daemon {
             .map(str::to_string)
     }
 
+    /// Resolve the workspace directory for a browser terminal. Only existing
+    /// sessions are valid, and the directory must still exist on disk.
+    pub(crate) fn terminal_workspace(&self, session_id: &str) -> Result<PathBuf> {
+        if session_id.trim().is_empty() {
+            anyhow::bail!("session_id is required");
+        }
+        let session = self
+            .store
+            .get_session(session_id)?
+            .ok_or_else(|| anyhow::anyhow!("unknown session"))?;
+        if !session.cwd.is_dir() {
+            anyhow::bail!("session workspace is unavailable");
+        }
+        Ok(session.cwd)
+    }
+
     pub(crate) fn web_cookie_secure(&self) -> bool {
         self.web_public_url().is_some_and(|url| {
             url.get(..8)
