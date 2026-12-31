@@ -448,7 +448,16 @@ impl App {
     /// the plain workspace. `<Space>n` never creates a new worktree — that is
     /// what `/new-worktree` is for.
     pub(super) fn new_session(&mut self, tx: &UnboundedSender<Command>) {
-        let cwd = self.focused_view().map(|view| view.session.cwd.clone());
+        // A remote daemon has its own workspace: a session cwd that only
+        // exists on the client (or came from a local state file) is not a
+        // valid path on the daemon host. Remote launches omit `cwd` so the
+        // daemon picks its workspace root; local launches keep the focused
+        // session's workspace.
+        let cwd = if self.remote {
+            None
+        } else {
+            self.focused_view().map(|view| view.session.cwd.clone())
+        };
         self.create_session_in(tx, Some(false), cwd, None);
     }
 
@@ -496,6 +505,9 @@ impl App {
         if self.creating {
             return;
         }
+        // Never hand a client path to a daemon on another host: every create
+        // entry point funnels through here, so remote mode drops the cwd.
+        let cwd = if self.remote { None } else { cwd };
         self.creating = true;
         self.error = None;
         self.status = if worktree == Some(true) {

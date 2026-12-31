@@ -358,7 +358,11 @@ impl App {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        self.create_session_in(tx, Some(false), Some(path), name);
+        // The row's checkout path exists on the local git host; a remote
+        // daemon has its own filesystem, so omit cwd and let it pick its
+        // workspace root.
+        let cwd = if self.remote { None } else { Some(path) };
+        self.create_session_in(tx, Some(false), cwd, name);
     }
 
     pub(in crate::tui::app) fn drop_selected_stash(&mut self) {

@@ -3655,3 +3655,61 @@ async fn web_session_tokens_are_accepted_by_token_scope_and_revoked_by_password_
 
     let _ = std::fs::remove_dir_all(&daemon.data_dir);
 }
+
+#[tokio::test]
+async fn remote_create_uses_daemon_workspace_and_keeps_the_fence() {
+    let base = std::env::temp_dir().join(format!("eikasia-remote-fence-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.join("workspace");
+    let outside = base.join("outside");
+    let inside = root.join("inside");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let mut config = Config::default();
+    config.load_cwd = root.clone();
+    let daemon = test_daemon(config).await.expect("test daemon builds");
+    let root_canonical = root.canonicalize().unwrap();
+
+    // Remote create without cwd lands in the daemon workspace root, never a
+    // client path.
+    let session = daemon
+        .create_session(CreateSessionParams::default(), Origin::Remote)
+        .await
+        .expect("remote create without cwd");
+    assert_eq!(session.cwd, root_canonical);
+
+    // An explicit path inside the workspace is accepted.
+    let session = daemon
+        .create_session(
+            CreateSessionParams {
+                cwd: Some(inside.clone()),
+                ..Default::default()
+            },
+            Origin::Remote,
+        )
+        .await
+        .expect("remote create inside workspace");
+    assert_eq!(session.cwd, inside.canonicalize().unwrap());
+
+    // A path outside the daemon workspace is still forbidden.
+    let err = daemon
+        .create_session(
+            CreateSessionParams {
+                cwd: Some(outside.clone()),
+                ..Default::default()
+            },
+            Origin::Remote,
+        )
+        .await
+        .expect_err("outside path must stay forbidden");
+    let rpc_err = err.downcast_ref::<RpcError>().expect("rpc error");
+    assert_eq!(rpc_err.code, "forbidden", "{}", rpc_err.message);
+    assert!(
+        rpc_err.message.contains("remote sessions must stay under"),
+        "{}",
+        rpc_err.message
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(&daemon.data_dir);
+}

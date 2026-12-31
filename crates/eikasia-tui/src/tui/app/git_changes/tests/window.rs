@@ -407,6 +407,39 @@ fn p_prunes_worktrees_whose_directory_is_gone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `N` in remote mode must not send the client's worktree path: the remote
+/// daemon has its own filesystem and picks its own workspace root.
+#[test]
+fn capital_n_omits_the_local_worktree_path_for_a_remote_daemon() {
+    let dir = scratch_repo();
+    let linked = dir.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    let mut app = app_with(Vec::new());
+    app.set_remote(true);
+    app.git_changes.cwd = Some(dir.clone());
+    app.git_changes.worktree_rows = vec![LineRow {
+        key: linked.to_string_lossy().into_owned(),
+        ..LineRow::default()
+    }];
+    app.git_changes.flat[Panel::Worktrees.index()].selected = 0;
+    app.focus_git_changes();
+    app.select_panel(Panel::Worktrees);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    app.handle_git_changes_key(KeyEvent::new(KeyCode::Char('N'), KeyModifiers::NONE), &tx);
+    match rx.try_recv() {
+        Ok(Command::Create { cwd, name, .. }) => {
+            assert_eq!(
+                cwd, None,
+                "a remote daemon cannot see the client worktree path"
+            );
+            assert_eq!(name.as_deref(), Some("linked"));
+        }
+        Ok(_) => panic!("expected a session create, got another command"),
+        Err(err) => panic!("expected a session create, got {err}"),
+    }
+}
+
 /// `N` opens a second session in the checkout; `Space`/`Enter` move this one.
 /// The command carries the path, which is what a parallel task needs.
 #[test]

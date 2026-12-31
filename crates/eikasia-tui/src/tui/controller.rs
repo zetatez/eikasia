@@ -1044,6 +1044,16 @@ fn default_create_cwd(endpoint: &Endpoint, local_cwd: Option<PathBuf>) -> Option
     }
 }
 
+/// `cwd` a `session.create` should carry. Remote controllers have no local
+/// `default_cwd`; any explicit path on the Command came from the client
+/// (focused session, worktree row, restored state) and is meaningless on the
+/// daemon host, so remote creates omit it while local launches keep the
+/// explicit path or fall back to the launch directory.
+fn create_cwd(default_cwd: Option<&Path>, explicit: Option<PathBuf>) -> Option<PathBuf> {
+    let default = default_cwd?;
+    Some(explicit.unwrap_or_else(|| default.to_path_buf()))
+}
+
 async fn dispatch(
     command: Command,
     requester: &Requester,
@@ -1242,20 +1252,19 @@ async fn dispatch(
             agent,
             mode,
         } => {
-            let cwd = cwd.or_else(|| default_cwd.map(Path::to_path_buf));
-            let value = requester
-                .request(
-                    "session.create",
-                    json!({
-                        "cwd": cwd,
-                        "worktree": worktree,
-                        "name": name,
-                        "model": model,
-                        "agent": agent,
-                        "mode": mode,
-                    }),
-                )
-                .await?;
+            let cwd = create_cwd(default_cwd, cwd);
+            let params = json!({
+                "worktree": worktree,
+                "name": name,
+                "model": model,
+                "agent": agent,
+                "mode": mode,
+            });
+            let mut params = params;
+            if let Some(cwd) = cwd {
+                params["cwd"] = json!(cwd);
+            }
+            let value = requester.request("session.create", params).await?;
             let result: SessionResult = decode(value)?;
             send(events, Event::Created(result.session))
         }
@@ -2381,5 +2390,17 @@ mod tests {
         assert_eq!(default_create_cwd(&remote, Some(local.clone())), None);
         let unix = Endpoint::Unix(PathBuf::from("/tmp/eikasia.sock"));
         assert_eq!(default_create_cwd(&unix, Some(local.clone())), Some(local));
+        // A remote controller drops even an explicit Command cwd (focused
+        // session path, worktree row, old state) before the RPC.
+        let explicit = Some(PathBuf::from("/home/me/repo/.worktrees/wt"));
+        assert_eq!(create_cwd(None, explicit.clone()), None);
+        // Local launches keep the explicit path, and fall back to the launch
+        // directory when the Command has none.
+        let launch = Path::new("/home/me/repo");
+        assert_eq!(
+            create_cwd(Some(launch), explicit.clone()),
+            Some(PathBuf::from("/home/me/repo/.worktrees/wt"))
+        );
+        assert_eq!(create_cwd(Some(launch), None), Some(launch.to_path_buf()));
     }
 }

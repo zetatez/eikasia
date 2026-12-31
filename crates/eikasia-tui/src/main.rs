@@ -4205,24 +4205,24 @@ async fn create_session(
     worktree: Option<bool>,
     mode: Option<String>,
 ) -> Result<Session> {
+    // A remote daemon has its own workspace: a local default cwd means
+    // nothing there, so omit it and let the daemon pick its workspace root.
     let cwd = match cwd {
-        Some(cwd) => cwd,
-        None => std::env::current_dir().context("cannot determine current directory")?,
+        Some(cwd) => Some(cwd),
+        None if client.is_remote() => None,
+        None => Some(std::env::current_dir().context("cannot determine current directory")?),
     };
-    let result: SessionResult = serde_json::from_value(
-        client
-            .request(
-                "session.create",
-                json!({
-                    "name": name,
-                    "cwd": cwd,
-                    "model": model,
-                    "worktree": worktree,
-                    "mode": mode,
-                }),
-            )
-            .await?,
-    )?;
+    let mut params = json!({
+        "name": name,
+        "model": model,
+        "worktree": worktree,
+        "mode": mode,
+    });
+    if let Some(cwd) = cwd {
+        params["cwd"] = json!(cwd);
+    }
+    let result: SessionResult =
+        serde_json::from_value(client.request("session.create", params).await?)?;
     Ok(result.session)
 }
 
@@ -4243,9 +4243,13 @@ async fn resolve_session(
             _ => bail!("session id {needle:?} is ambiguous"),
         };
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(session) = session_for_cwd(&sessions, &cwd) {
-            return Ok(session.clone());
+    // A local launch directory cannot match a remote daemon's sessions; only
+    // local endpoints resolve the session bound to the client's cwd.
+    if !client.is_remote() {
+        if let Ok(cwd) = std::env::current_dir() {
+            if let Some(session) = session_for_cwd(&sessions, &cwd) {
+                return Ok(session.clone());
+            }
         }
     }
     if create {

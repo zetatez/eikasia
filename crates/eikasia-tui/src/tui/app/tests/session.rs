@@ -2227,3 +2227,56 @@ fn composer_shows_each_inline_attachment_only_once() {
     assert!(!cleared.contains("[image 1]"), "{cleared}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn remote_new_session_never_sends_a_client_cwd() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app_with_panes(&["s1"]);
+    app.set_remote(true);
+    app.focused = 0;
+    // A session whose cwd only exists on the client (restored state, local
+    // repo, or an old daemon session row): the daemon must not receive it.
+    app.views[0].session.cwd = "/home/me/local-repo".into();
+    while rx.try_recv().is_ok() {}
+
+    app.new_session(&tx);
+    match rx.try_recv().expect("create command") {
+        Command::Create { cwd, worktree, .. } => {
+            assert_eq!(cwd, None, "remote new session must omit cwd");
+            assert_eq!(worktree, Some(false));
+        }
+        _ => panic!("expected create"),
+    }
+
+    // The generic create path and a custom cwd also drop client paths.
+    app.creating = false;
+    app.create_session(&tx, None);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::Create { cwd: None, .. })
+    ));
+    app.creating = false;
+    app.create_session_in(&tx, Some(false), Some("/home/me/local-repo".into()), None);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::Create { cwd: None, .. })
+    ));
+}
+
+#[test]
+fn local_new_session_still_reuses_the_focused_session_cwd() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app_with_panes(&["s1"]);
+    app.set_remote(false);
+    app.focused = 0;
+    app.views[0].session.cwd = "/home/me/local-repo".into();
+    while rx.try_recv().is_ok() {}
+
+    app.new_session(&tx);
+    match rx.try_recv().expect("create command") {
+        Command::Create { cwd, .. } => {
+            assert_eq!(cwd.as_deref(), Some(Path::new("/home/me/local-repo")));
+        }
+        _ => panic!("expected create"),
+    }
+}

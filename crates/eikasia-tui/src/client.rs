@@ -20,12 +20,14 @@ pub struct Client {
     next_id: u64,
     /// Notifications that arrived while waiting for a response.
     pending: VecDeque<Notification>,
+    /// Connected over TCP to a remote daemon with its own filesystem.
+    remote: bool,
 }
 
 impl Client {
     pub async fn connect(endpoint: &Endpoint) -> Result<Self> {
         let (read, write) = connect_stream(endpoint).await?;
-        let mut client = Self::from_split(read, write);
+        let mut client = Self::from_split(read, write, matches!(endpoint, Endpoint::Tcp { .. }));
         if let Some(token) = endpoint.token() {
             let value = client.request("auth", json!({ "token": token })).await?;
             if value["authenticated"] != Value::Bool(true) {
@@ -35,7 +37,7 @@ impl Client {
         Ok(client)
     }
 
-    fn from_split<R, W>(read: R, write: W) -> Self
+    fn from_split<R, W>(read: R, write: W, remote: bool) -> Self
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -45,7 +47,15 @@ impl Client {
             reader: BufReader::new(Box::new(read)),
             next_id: 1,
             pending: VecDeque::new(),
+            remote,
         }
+    }
+
+    /// Whether this client talks to a remote (TCP) daemon. A remote daemon
+    /// has its own filesystem, so client-side paths must not be sent as
+    /// session working directories.
+    pub fn is_remote(&self) -> bool {
+        self.remote
     }
 
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
