@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ToolStatus } from "../state/store";
 import { TranscriptIcon } from "./icons";
 import { compactJson, prettyJson, summarizeArguments } from "./utils";
@@ -38,10 +38,12 @@ export function ToolCard({
   call,
   result,
   status,
+  expandSignal,
 }: {
   call?: ToolCallData;
   result?: ToolResultData;
   status?: ToolStatus;
+  expandSignal?: number;
 }) {
   const callId = call?.call_id ?? result?.call_id ?? "";
   const tool = call?.tool ?? result?.tool ?? "tool";
@@ -55,6 +57,9 @@ export function ToolCard({
   const [expanded, setExpanded] = useState<boolean>(
     hasResult && (ok === false || denied),
   );
+  useEffect(() => {
+    if (expandSignal !== undefined) setExpanded(true);
+  }, [expandSignal]);
   const output = typeof result?.output === "string" ? result.output : "";
   const argsText = prettyJson(args);
   // TUI status_dot: ok ● (dot), failed/denied ✗ (x), running ◐ (half),

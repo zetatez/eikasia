@@ -1535,15 +1535,12 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     const exists = (transcript?.events ?? []).some(
       (event) => event.kind === "user_message" && event.seq === seq,
     );
-    if (!exists) {
+    if (!exists && !transcript?.hasMore) {
       setStatus(`e${seq} is not loaded in this pane`);
       return;
     }
     dispatch({ type: "ui/historyJump", sessionId, seq });
-    setStatus(`jumped to e${seq}`);
-    setTimeout(() => {
-      document.getElementById(`event-${seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 60);
+    setStatus(exists ? `jumped to e${seq}` : `loading e${seq}…`);
   };
 
   const enterAt = (rowIndex?: number) => {

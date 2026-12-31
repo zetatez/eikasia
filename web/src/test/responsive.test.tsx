@@ -1,23 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { PaneGrid } from "../panes/PaneGrid";
 import { initialAppState } from "../state/store";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
-
-vi.mock("../panes/Pane", () => ({
-  SessionPane: ({ session, compactHeader }: { session: Session; compactHeader?: boolean }) => (
-    <div data-testid="session-pane" data-compact={compactHeader ? "yes" : "no"}>
-      {session.name}
-    </div>
-  ),
-}));
-
-vi.mock("../panes/TabbyTabs", () => ({
-  TabbyTabs: ({ sessions }: { sessions: Session[] }) => (
-    <div data-testid="tabby-tabs">{sessions.length} tabs</div>
-  ),
-}));
 
 function session(id: string, name: string): Session {
   return {
@@ -46,21 +32,22 @@ function session(id: string, name: string): Session {
 
 let viewportWidth = 600;
 let viewportHeight = 700;
-let resizeCallback: (() => void) | null = null;
+const resizeCallbacks = new Set<() => void>();
 const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
 const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
 
 class TestResizeObserver {
   private readonly callback: ResizeObserverCallback;
+  private readonly target = () => this.callback([], this as unknown as ResizeObserver);
   constructor(callback: ResizeObserverCallback) {
     this.callback = callback;
   }
   observe(): void {
-    resizeCallback = () => this.callback([], this as unknown as ResizeObserver);
+    resizeCallbacks.add(this.target);
   }
   unobserve(): void {}
   disconnect(): void {
-    resizeCallback = null;
+    resizeCallbacks.delete(this.target);
   }
 }
 
@@ -89,14 +76,14 @@ function resizeTo(width: number, height = viewportHeight) {
   viewportWidth = width;
   viewportHeight = height;
   act(() => {
-    resizeCallback?.();
+    for (const callback of resizeCallbacks) callback();
   });
 }
 
 beforeEach(() => {
   viewportWidth = 600;
   viewportHeight = 700;
-  resizeCallback = null;
+  resizeCallbacks.clear();
   vi.stubGlobal("ResizeObserver", TestResizeObserver);
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
@@ -118,19 +105,20 @@ afterEach(() => {
 describe("PaneGrid responsive layout fallback", () => {
   it("uses Tabby below 720px and recovers the chosen layout when widened without mutating it", () => {
     renderGrid("grid");
-    expect(screen.getByTestId("tabby-tabs")).toHaveTextContent("2 tabs");
-    expect(screen.getAllByTestId("session-pane")).toHaveLength(1);
-    expect(screen.getByTestId("session-pane")).toHaveAttribute("data-compact", "yes");
+    const tabs = screen.getByRole("tablist", { name: "Open threads" });
+    expect(within(tabs).getAllByRole("tab")).toHaveLength(2);
+    expect(document.querySelectorAll(".pane-session")).toHaveLength(1);
+    expect(document.querySelector(".pane-head")).toHaveClass("compact");
     expect(document.querySelector(".pane-stage")).toBeNull();
     // The strip sits below the active pane, directly above the composer.
     const layout = document.querySelector(".tabby-layout");
-    expect(layout?.lastElementChild).toHaveTextContent("2 tabs");
+    expect(layout?.lastElementChild).toBe(tabs);
 
     // The measuring root stays mounted in the fallback branch, so a resize
     // observer callback can bring back the two-pane grid layout.
     resizeTo(1000, 700);
-    expect(screen.queryByTestId("tabby-tabs")).toBeNull();
-    expect(screen.getAllByTestId("session-pane")).toHaveLength(2);
+    expect(screen.queryByRole("tablist", { name: "Open threads" })).toBeNull();
+    expect(document.querySelectorAll(".pane-session")).toHaveLength(2);
     const stage = document.querySelector(".pane-stage");
     expect(stage).not.toBeNull();
     expect(Array.from(document.querySelectorAll<HTMLElement>(".pane-slot")).map((node) => node.style.width))
@@ -138,7 +126,7 @@ describe("PaneGrid responsive layout fallback", () => {
 
     // Returning to phone width swaps back to Tabby.
     resizeTo(600, 700);
-    expect(screen.getByTestId("tabby-tabs")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Open threads" })).toBeInTheDocument();
   });
 
   it("falls back at tablet widths when any pane drops below its minimum size", () => {
@@ -152,15 +140,15 @@ describe("PaneGrid responsive layout fallback", () => {
     viewportHeight = 500;
     renderGrid("stack-down", four);
     // 4 stack-down panes at 800px wide give each slave pane ~266px < 280px.
-    expect(screen.getByTestId("tabby-tabs")).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Open threads" })).toBeInTheDocument();
   });
 
   it("keeps a single-pane desktop layout without tabby fallback", () => {
     viewportWidth = 1000;
     viewportHeight = 700;
     renderGrid("grid", [session("s1", "Only")]);
-    expect(screen.queryByTestId("tabby-tabs")).toBeNull();
-    expect(screen.getAllByTestId("session-pane")).toHaveLength(1);
-    expect(screen.getByTestId("session-pane")).toHaveAttribute("data-compact", "no");
+    expect(screen.queryByRole("tablist", { name: "Open threads" })).toBeNull();
+    expect(document.querySelectorAll(".pane-session")).toHaveLength(1);
+    expect(document.querySelector(".pane-head")).not.toHaveClass("compact");
   });
 });

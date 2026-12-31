@@ -7,6 +7,7 @@ import {
   mergeEventsWindowed,
   reducer,
   TRANSCRIPT_STORE_WINDOW,
+  transcriptIndexFor,
   type AppState,
   type Action,
 } from "../state/store";
@@ -470,14 +471,14 @@ describe("store event windowing and release", () => {
     expect(capped.transcripts.s1.hasMore).toBe(true);
   });
 
-  it("preserves the older head when loadOlder pages past the store window", () => {
+  it("keeps the head and tail contiguous when loadOlder pages past 2000 rows", () => {
     const attached = run(
       initialAppState(),
       {
         type: "transcript/attach",
         sessionId: "s1",
         session: session("s1"),
-        events: rangeEvents(1001, 1500),
+        events: rangeEvents(2001, 2000),
         hasMore: false,
         queued: [],
         goal: null,
@@ -486,7 +487,17 @@ describe("store event windowing and release", () => {
         type: "transcript/attach",
         sessionId: "s1",
         session: session("s1"),
-        events: rangeEvents(201, 800),
+        events: rangeEvents(1801, 200),
+        hasMore: false,
+        queued: [],
+        goal: null,
+        older: true,
+      },
+      {
+        type: "transcript/attach",
+        sessionId: "s1",
+        session: session("s1"),
+        events: rangeEvents(1601, 200),
         hasMore: false,
         queued: [],
         goal: null,
@@ -494,9 +505,18 @@ describe("store event windowing and release", () => {
       },
     );
     const events = attached.transcripts.s1.events;
-    expect(events).toHaveLength(TRANSCRIPT_STORE_WINDOW);
-    expect(events[0].seq).toBe(201);
-    expect(events[events.length - 1].seq).toBe(2500);
+    expect(events).toHaveLength(2400);
+    expect(events[0].seq).toBe(1601);
+    expect(events[events.length - 1].seq).toBe(4000);
+    // No hole anywhere in the retained range: every seq is consecutive.
+    for (let i = 1; i < events.length; i += 1) {
+      expect(events[i].seq).toBe(events[i - 1].seq + 1);
+    }
+    expect(events.find((item) => item.seq === 1601)?.payload.text).toBe("m1601");
+    expect(events.find((item) => item.seq === 4000)?.payload.text).toBe("m4000");
+    // The incremental index still sees the prepended rows.
+    const cache = transcriptIndexFor(events);
+    expect(cache.index.toolCallsById.size).toBe(0);
   });
 
   it("releases a closed session transcript and returns the same state when absent", () => {
@@ -513,5 +533,66 @@ describe("store event windowing and release", () => {
     state = run(state, { type: "transcript/release", sessionId: "s1" });
     expect(state.transcripts.s1).toBeUndefined();
     expect(reducer(state, { type: "transcript/release", sessionId: "missing" })).toBe(state);
+  });
+});
+
+describe("incremental transcript index", () => {
+  const tc = (seq: number, callId: string) => event("tool_call", seq, { call_id: callId, tool: "bash", arguments: { command: "ls" } });
+  const tr = (seq: number, callId: string, output = "out") => event("tool_result", seq, { call_id: callId, output });
+
+  it("reuses the same index on append and matches results arriving before their call", () => {
+    const base = [event("user_message", 1, { text: "hi" }), tc(2, "c1")];
+    const first = transcriptIndexFor(base);
+    expect(first.index.matchedResultSeq.size).toBe(0);
+    const appended = [...base, tr(3, "c1", "first")];
+    const second = transcriptIndexFor(appended, first);
+    expect(second).toBe(first);
+    expect(second.index.toolResults.get("c1")?.output).toBe("first");
+    expect([...second.index.matchedResultSeq]).toEqual([3]);
+
+    // Out-of-order: a tool_result whose tool_call has not arrived yet.
+    const outOfOrder = [...appended, tr(5, "c2", "early"), tc(4, "c2")];
+    const third = transcriptIndexFor(outOfOrder, second);
+    expect(third.index.matchedResultSeq.has(5)).toBe(true);
+    expect(third.index.toolCallsById.get("c2")?.seq).toBe(4);
+  });
+
+  it("keeps trims exact, including when the only tool_call leaves the window", () => {
+    const events = [tc(1, "c1"), tr(2, "c1"), tc(3, "c2"), tr(4, "c2")];
+    const first = transcriptIndexFor(events);
+    const trimmed = events.slice(2);
+    const second = transcriptIndexFor(trimmed, first);
+    expect(second.index.toolResults.has("c1")).toBe(false);
+    expect(second.index.toolCallsById.has("c1")).toBe(false);
+    expect(second.index.matchedResultSeq.has(2)).toBe(false);
+    expect(second.index.toolCallsById.get("c2")?.seq).toBe(3);
+
+    // Trimming the call but keeping its result makes the result standalone.
+    const orphaned = trimmed.slice(1);
+    const third = transcriptIndexFor(orphaned, second);
+    expect(third.index.matchedResultSeq.has(4)).toBe(false);
+    expect(third.index.toolResults.has("c2")).toBe(false);
+  });
+
+  it("rebuilds after a reset or a replaced middle row", () => {
+    const first = transcriptIndexFor([event("user_message", 1, { text: "a" }), tc(2, "c1")]);
+    const replaced = [event("user_message", 1, { text: "a" }), event("user_message", 2, { text: "b" })];
+    const second = transcriptIndexFor(replaced, first);
+    expect(second).not.toBe(first);
+    expect(second.index.toolCallsById.size).toBe(0);
+    const reset = transcriptIndexFor([], second);
+    expect(reset.index.toolResults.size).toBe(0);
+    expect(transcriptIndexFor([event("user_message", 9, { text: "z" })], reset).index.toolCallsById.size).toBe(0);
+  });
+
+  it("trims oldest rows on append past the store window and the index follows", () => {
+    let events: SessionEvent[] = [];
+    for (let i = 1; i <= 3; i += 1) events.push(tc(i, `c${i}`));
+    const first = transcriptIndexFor(events);
+    const next = [...events, tr(4, "c1", "late result")].slice(-3);
+    const second = transcriptIndexFor(next, first);
+    expect(second.index.toolCallsById.has("c0")).toBe(false);
+    expect(second.index.toolCallsById.get("c1")).toBeUndefined();
+    expect(second.index.matchedResultSeq.size).toBe(0);
   });
 });

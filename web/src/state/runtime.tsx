@@ -393,9 +393,23 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   const approvalsFlightRef = useRef(
     new Map<string, { again: boolean; promise: Promise<void> }>(),
   );
-  // Coalesce concurrent ensureTranscript calls for the same session (mounted
-  // panes, the open-pane effect and the SSE handler can all ask at once).
-  const ensureFlightRef = useRef(new Map<string, Promise<void>>());
+  const gapFlightRef = useRef(new Map<string, Promise<void>>());
+  // Unified per-session hydration flight: attach + approval list are one
+  // single-flight promise shared by panes, bootstrap, reconnect and SSE.
+  const hydrationRef = useRef(new Map<string, Promise<void>>());
+  // Short-lived caches for low-frequency RPC reads, invalidated on auth
+  // changes, SSE mutations and config reloads.
+  const sessionListCacheRef = useRef<{ at: number; payload: SessionListPayload } | null>(null);
+  const sessionListFlightRef = useRef<Promise<SessionListPayload | null> | null>(null);
+  const hydrationQueueRef = useRef(new Set<string>());
+  const backgroundTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bootTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Bumped whenever auth leaves the authenticated state so in-flight startup
+  // work from a previous login cannot dispatch into the new session.
+  const authEpochRef = useRef(0);
+  // Off-screen panes hydrate after first paint instead of racing the focused
+  // pane for the same startup budget.
+  const BACKGROUND_HYDRATION_DELAY_MS = 200;
 
   const prefsApi = usePrefs();
   const prefRef = useRef(prefsApi.prefs);
@@ -448,14 +462,34 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   ) as <T>(method: string, params?: unknown, prefix?: string) => Promise<T | null>;
 
   const refreshSessionsInternal = useCallback(async (): Promise<SessionListPayload | null> => {
-    const result = await call<SessionListPayload>("session.list", { include_archived: true }, "sessions");
-    if (!result) return null;
-    const sessions = result.sessions ?? [];
-    const projects = result.projects ?? [];
-    const counts = result.counts ?? [];
-    dispatch({ type: "sessions/set", sessions, projects, counts });
-    return { sessions, projects, counts };
+    if (sessionListFlightRef.current) return sessionListFlightRef.current;
+    const epoch = authEpochRef.current;
+    const flight = (async () => {
+      const result = await call<SessionListPayload>(
+        "session.list",
+        { include_archived: true },
+        "sessions",
+      );
+      if (!result || epoch !== authEpochRef.current) return null;
+      const sessions = result.sessions ?? [];
+      const projects = result.projects ?? [];
+      const counts = result.counts ?? [];
+      dispatch({ type: "sessions/set", sessions, projects, counts });
+      const payload = { sessions, projects, counts };
+      sessionListCacheRef.current = { at: Date.now(), payload };
+      return payload;
+    })().finally(() => {
+      sessionListFlightRef.current = null;
+    });
+    sessionListFlightRef.current = flight;
+    return flight;
   }, [call]);
+
+  const cachedSessionList = useCallback(async (): Promise<SessionListPayload | null> => {
+    const cached = sessionListCacheRef.current;
+    if (cached && Date.now() - cached.at <= 15_000) return cached.payload;
+    return refreshSessionsInternal();
+  }, [refreshSessionsInternal]);
 
   const refreshSessions = useCallback(async () => refreshSessionsInternal(), [refreshSessionsInternal]);
 
@@ -603,12 +637,80 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
   const ensureTranscript = useCallback(
     async (sessionId: string): Promise<void> => {
-      const current = stateRef.current.transcripts[sessionId];
-      if (current?.loaded || current?.loading) return;
-      const inFlight = ensureFlightRef.current.get(sessionId);
+      const inFlight = hydrationRef.current.get(sessionId);
       if (inFlight) return inFlight;
+      const current = stateRef.current.transcripts[sessionId];
+      if (current?.loaded) return;
+      const epoch = authEpochRef.current;
       dispatch({ type: "transcript/loading", sessionId, loading: true });
       const flight = (async () => {
+        try {
+          const attach = await rpc<AttachResult>("session.attach", {
+            session_id: sessionId,
+            tail: 400,
+          });
+          if (epoch !== authEpochRef.current) return;
+          dispatch({ type: "session/upsert", session: attach.session });
+          dispatch({
+            type: "transcript/attach",
+            sessionId,
+            session: attach.session,
+            events: attach.events ?? [],
+            hasMore: Boolean(attach.has_more),
+            queued: attach.queued ?? [],
+            goal: attach.goal ?? null,
+          });
+          await refreshApprovals(sessionId);
+        } catch (error) {
+          if (epoch === authEpochRef.current && !isUnauthorized(error)) {
+            dispatch({
+              type: "transcript/loading",
+              sessionId,
+              loading: false,
+              error: errorMessage(error),
+            });
+            notifyError(error, "load transcript");
+          }
+        }
+      })();
+      hydrationRef.current.set(sessionId, flight);
+      void flight.finally(() => {
+        if (hydrationRef.current.get(sessionId) === flight) {
+          hydrationRef.current.delete(sessionId);
+        }
+      });
+      return flight;
+    },
+    [notifyError, refreshApprovals, rpc],
+  );
+
+  const scheduleBackgroundHydration = useCallback(
+    (ids: string[]): void => {
+      for (const id of ids) hydrationQueueRef.current.add(id);
+      if (backgroundTimerRef.current !== null) return;
+      backgroundTimerRef.current = setTimeout(() => {
+        backgroundTimerRef.current = null;
+        const queued = [...hydrationQueueRef.current];
+        hydrationQueueRef.current.clear();
+        if (stateRef.current.auth !== "authenticated") return;
+        for (const id of queued) {
+          void ensureTranscript(id).catch((error) => {
+            if (!isUnauthorized(error)) notifyError(error, "load transcript");
+          });
+        }
+      }, BACKGROUND_HYDRATION_DELAY_MS);
+    },
+    [ensureTranscript, notifyError],
+  );
+
+  const reloadTranscript = useCallback(
+    (sessionId: string): Promise<void> => {
+      dispatch({ type: "session/reset", sessionId });
+      resetStreaming(sessionId);
+      dispatch({ type: "transcript/loading", sessionId, loading: true });
+      const reloadFlight = (async () => {
+        // Let the reset land before the fresh attach merges into an empty set.
+        await Promise.resolve();
         try {
           const attach = await rpc<AttachResult>("session.attach", {
             session_id: sessionId,
@@ -626,53 +728,24 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           });
           await refreshApprovals(sessionId);
         } catch (error) {
-          if (isUnauthorized(error)) return;
-          dispatch({
-            type: "transcript/loading",
-            sessionId,
-            loading: false,
-            error: errorMessage(error),
-          });
-          notifyError(error, "load transcript");
-        } finally {
-          ensureFlightRef.current.delete(sessionId);
+          if (!isUnauthorized(error)) {
+            dispatch({
+              type: "transcript/loading",
+              sessionId,
+              loading: false,
+              error: errorMessage(error),
+            });
+            notifyError(error, "reload transcript");
+          }
         }
       })();
-      ensureFlightRef.current.set(sessionId, flight);
-      return flight;
-    },
-    [notifyError, refreshApprovals, rpc],
-  );
-
-  const reloadTranscript = useCallback(
-    async (sessionId: string): Promise<void> => {
-      dispatch({ type: "session/reset", sessionId });
-      resetStreaming(sessionId);
-      dispatch({ type: "transcript/loading", sessionId, loading: true });
-      // Let the reset land before the fresh attach merges into an empty set.
-      await Promise.resolve();
-      try {
-        const attach = await rpc<AttachResult>("session.attach", {
-          session_id: sessionId,
-          tail: 400,
-        });
-        dispatch({ type: "session/upsert", session: attach.session });
-        dispatch({
-          type: "transcript/attach",
-          sessionId,
-          session: attach.session,
-          events: attach.events ?? [],
-          hasMore: Boolean(attach.has_more),
-          queued: attach.queued ?? [],
-          goal: attach.goal ?? null,
-        });
-        await refreshApprovals(sessionId);
-      } catch (error) {
-        if (!isUnauthorized(error)) {
-          dispatch({ type: "transcript/loading", sessionId, loading: false, error: errorMessage(error) });
-          notifyError(error, "reload transcript");
+      hydrationRef.current.set(sessionId, reloadFlight);
+      void reloadFlight.finally(() => {
+        if (hydrationRef.current.get(sessionId) === reloadFlight) {
+          hydrationRef.current.delete(sessionId);
         }
-      }
+      });
+      return reloadFlight;
     },
     [notifyError, refreshApprovals, rpc],
   );
@@ -1229,7 +1302,39 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Boot config and initial workspace after login.
+  // Auth changes invalidate every memoised low-frequency read so a new login
+  // cannot observe another user's cached session list.
+  useEffect(() => {
+    if (state.auth === "authenticated") return;
+    authEpochRef.current += 1;
+    sessionListCacheRef.current = null;
+    hydrationQueueRef.current.clear();
+    if (backgroundTimerRef.current !== null) {
+      clearTimeout(backgroundTimerRef.current);
+      backgroundTimerRef.current = null;
+    }
+    if (bootTimerRef.current !== null) {
+      clearTimeout(bootTimerRef.current);
+      bootTimerRef.current = null;
+    }
+  }, [state.auth]);
+
+  useEffect(
+    () => () => {
+      if (backgroundTimerRef.current !== null) clearTimeout(backgroundTimerRef.current);
+      if (bootTimerRef.current !== null) clearTimeout(bootTimerRef.current);
+      backgroundTimerRef.current = null;
+      bootTimerRef.current = null;
+      hydrationQueueRef.current.clear();
+      hydrationRef.current.clear();
+      gapFlightRef.current.clear();
+    },
+    [],
+  );
+
+  // Boot config and initial workspace after login. Config, sessions and the
+  // non-critical plugin/command data run concurrently; only workspace.get
+  // waits on the session list because the recent session selects its key.
   const bootstrapping = useRef(false);
   useEffect(() => {
     if (state.auth !== "authenticated") {
@@ -1239,7 +1344,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     if (bootstrapping.current) return;
     bootstrapping.current = true;
     let cancelled = false;
-    (async () => {
+    const loadConfig = async () => {
       try {
         const config = await fetchWebConfig();
         if (cancelled) return;
@@ -1251,40 +1356,54 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         }
         notifyError(error, "web config");
       }
-      void refreshPluginHealth();
-      void refreshCommands(null);
-      const listed = await refreshSessionsInternal();
-      if (cancelled || !listed) return;
-      const recent = [...listed.sessions]
-        .filter((session) => !session.archived)
-        .sort((a, b) => b.updated_at - a.updated_at)[0];
-      if (recent) {
-        const key = workspaceKeyForSession(recent, listed.projects);
-        const loaded = await loadWorkspaceInternal(key, {
-          preferredSession: recent.id,
-          sessionsList: listed.sessions,
-        });
-        if (cancelled) return;
-        const sessions = loaded.sessions;
-        if (sessions.length === 0) {
-          // First visit: show the most recent session and let the debounced
-          // saver record the workspace for the TUI to share.
-          dispatch({
-            type: "workspace/update",
-            cwd: key,
-            patch: { sessions: [recent.id], focused: recent.id, dirty: true },
+    };
+    (async () => {
+      const configTask = loadConfig();
+      const listed = await cachedSessionList();
+      if (cancelled) return;
+      if (listed) {
+        const recent = [...listed.sessions]
+          .filter((session) => !session.archived)
+          .sort((a, b) => b.updated_at - a.updated_at)[0];
+        if (recent) {
+          const key = workspaceKeyForSession(recent, listed.projects);
+          const loaded = await loadWorkspaceInternal(key, {
+            preferredSession: recent.id,
+            sessionsList: listed.sessions,
           });
-        } else if (!loaded.focused) {
-          dispatch({
-            type: "workspace/update",
-            cwd: key,
-            patch: { focused: sessions[0], dirty: true },
-          });
-        }
-        for (const id of sessions.length === 0 ? [recent.id] : sessions) {
-          void ensureTranscript(id);
+          if (cancelled) return;
+          const sessions = loaded.sessions;
+          let focused = loaded.focused;
+          if (sessions.length === 0) {
+            // First visit: show the most recent session and let the debounced
+            // saver record the workspace for the TUI to share.
+            focused = recent.id;
+            dispatch({
+              type: "workspace/update",
+              cwd: key,
+              patch: { sessions: [recent.id], focused: recent.id, dirty: true },
+            });
+          } else if (!loaded.focused) {
+            focused = sessions[0];
+            dispatch({
+              type: "workspace/update",
+              cwd: key,
+              patch: { focused: sessions[0], dirty: true },
+            });
+          }
+          const openIds = sessions.length === 0 ? [recent.id] : sessions;
+          if (focused) void ensureTranscript(focused);
+          const background = openIds.filter((id) => id !== focused);
+          if (background.length > 0) scheduleBackgroundHydration(background);
         }
       }
+      // Plugin health and commands are not needed for first paint.
+      bootTimerRef.current = setTimeout(() => {
+        bootTimerRef.current = null;
+        if (cancelled || stateRef.current.auth !== "authenticated") return;
+        void refreshPluginHealth();
+      }, 0);
+      await configTask;
     })().finally(() => {
       bootstrapping.current = false;
     });
@@ -1296,9 +1415,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     ensureTranscript,
     loadWorkspaceInternal,
     notifyError,
-    refreshCommands,
     refreshPluginHealth,
-    refreshSessionsInternal,
+    cachedSessionList,
+    scheduleBackgroundHydration,
   ]);
 
   // Keep custom and plugin commands in sync with the focused session.
@@ -1322,10 +1441,12 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
   }, [state.auth, state.workspaces]);
   useEffect(() => {
     if (!openSessionKey) return;
-    for (const id of openSessionKey.split("\n")) {
-      if (id) void ensureTranscript(id);
-    }
-  }, [openSessionKey, ensureTranscript]);
+    const ids = openSessionKey.split("\n").filter(Boolean);
+    const focused = focusedSessionId && ids.includes(focusedSessionId) ? focusedSessionId : null;
+    if (focused) void ensureTranscript(focused);
+    const background = ids.filter((id) => id !== focused);
+    if (background.length > 0) scheduleBackgroundHydration(background);
+  }, [openSessionKey, focusedSessionId, ensureTranscript, scheduleBackgroundHydration]);
 
   // Persist workspace changes with a debounce whenever anything is dirty.
   const saverRef = useRef<WorkspaceSaver | null>(null);
@@ -1369,42 +1490,51 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     let syncing = false;
     let syncQueued = false;
     let syncQueuedRefresh = false;
-    const fillSession = async (sessionId: string) => {
-      const latest = stateRef.current.transcripts[sessionId];
-      if (!latest?.loaded) return;
-      const lastSeq = latest.events.length
-        ? latest.events[latest.events.length - 1].seq
-        : 0;
-      try {
-        const result = await rpc<AttachResult>("session.attach", {
-          session_id: sessionId,
-          since_seq: lastSeq,
-        });
-        const current = stateRef.current.transcripts[sessionId];
-        if (!current) return;
-        dispatch({
-          type: "transcript/attach",
-          sessionId,
-          session: result.session ?? current.session,
-          events: result.events ?? [],
-          hasMore: result.has_more ?? current.hasMore,
-          queued: result.queued ?? current.queued,
-          goal: result.goal ?? current.goal,
-          since: true,
-        });
-        const attached = result.events ?? [];
-        if (
-          attached.some(
-            (event) =>
-              event.kind === "assistant_message" || event.kind === "context_cleared",
-          )
-        ) {
-          resetStreaming(sessionId);
+    const fillSession = (sessionId: string): Promise<void> => {
+      const existing = gapFlightRef.current.get(sessionId);
+      if (existing) return existing;
+      const flight = (async () => {
+        const latest = stateRef.current.transcripts[sessionId];
+        if (!latest?.loaded) return;
+        const lastSeq = latest.events.length
+          ? latest.events[latest.events.length - 1].seq
+          : 0;
+        try {
+          const result = await rpc<AttachResult>("session.attach", {
+            session_id: sessionId,
+            since_seq: lastSeq,
+          });
+          const current = stateRef.current.transcripts[sessionId];
+          if (!current) return;
+          dispatch({
+            type: "transcript/attach",
+            sessionId,
+            session: result.session ?? current.session,
+            events: result.events ?? [],
+            hasMore: result.has_more ?? current.hasMore,
+            queued: result.queued ?? current.queued,
+            goal: result.goal ?? current.goal,
+            since: true,
+          });
+          const attached = result.events ?? [];
+          if (
+            attached.some(
+              (event) =>
+                event.kind === "assistant_message" || event.kind === "context_cleared",
+            )
+          ) {
+            resetStreaming(sessionId);
+          }
+          // Approvals coalesce separately; no full attach runs after since_seq.
+          void refreshApprovals(sessionId);
+        } catch (error) {
+          if (isUnauthorized(error)) throw error;
+        } finally {
+          gapFlightRef.current.delete(sessionId);
         }
-        await refreshApprovals(sessionId);
-      } catch (error) {
-        if (isUnauthorized(error)) throw error;
-      }
+      })();
+      gapFlightRef.current.set(sessionId, flight);
+      return flight;
     };
     const syncGaps = async (refreshList: boolean) => {
       if (syncing) {
@@ -1419,17 +1549,25 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         for (const workspace of Object.values(stateRef.current.workspaces)) {
           for (const id of workspace.sessions ?? []) openIds.add(id);
         }
-        for (const id of openIds) {
-          if (!stateRef.current.transcripts[id]?.loaded) await ensureTranscript(id);
-        }
-        const entries = Object.entries(stateRef.current.transcripts).filter(
-          ([id, transcript]) => transcript.loaded && (openIds.has(id) || transcript.events.length > 0),
+        const focused = stateRef.current.workspaces[stateRef.current.activeCwd]?.focused ?? null;
+        const orderedLoaded = [...openIds]
+          .filter((id) => stateRef.current.transcripts[id]?.loaded)
+          .sort((a, b) => {
+            if (a === focused) return -1;
+            if (b === focused) return 1;
+            return 0;
+          });
+        // Unloaded open panes hydrate in the background; gap fill only runs on
+        // loaded panes so reconnect stays cheap.
+        const pendingHydration = [...openIds].filter(
+          (id) => !stateRef.current.transcripts[id]?.loaded,
         );
+        if (pendingHydration.length > 0) scheduleBackgroundHydration(pendingHydration);
         // Fill gaps in parallel batches so a reconnect with many open panes
         // finishes quickly without flooding the daemon with hundreds of calls.
-        for (let index = 0; index < entries.length; index += 4) {
-          const batch = entries.slice(index, index + 4);
-          await Promise.allSettled(batch.map(([sessionId]) => fillSession(sessionId)));
+        for (let index = 0; index < orderedLoaded.length; index += 4) {
+          const batch = orderedLoaded.slice(index, index + 4);
+          await Promise.allSettled(batch.map((sessionId) => fillSession(sessionId)));
         }
       } finally {
         syncing = false;
@@ -1440,6 +1578,20 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           void syncGaps(refresh);
         }
       }
+    };
+
+    // `stream.lagged` is broadcast globally (no session_id) when the daemon's
+    // SSE broadcast channel drops frames. Coalesce bursts into one gap sweep
+    // across every loaded pane; fillSession dedupes per session and syncGaps
+    // already serialises overlapping sweeps.
+    let laggedTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleLaggedSync = () => {
+      if (laggedTimer !== null) return;
+      laggedTimer = setTimeout(() => {
+        laggedTimer = null;
+        if (stopped) return;
+        void syncGaps(false);
+      }, 100);
     };
 
     // Streaming deltas can arrive dozens of times a second. Coalesce text and
@@ -1499,6 +1651,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
 
     const handleNotification = (notification: Notification) => {
       const sessionId = notificationSessionId(notification);
+      if (notification.method === "stream.lagged") {
+        scheduleLaggedSync();
+      }
       const openInPane =
         sessionId !== undefined &&
         Object.values(stateRef.current.workspaces).some((workspace) =>
@@ -1550,6 +1705,15 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       for (const action of actionsForNotification(notification)) {
         dispatch(action);
       }
+      if (
+        notification.method === "session.updated" ||
+        notification.method === "session.deleted" ||
+        notification.method === "session.reset" ||
+        notification.method === "config.reloaded"
+      ) {
+        // Session membership or config changed: drop the short-lived list cache.
+        sessionListCacheRef.current = null;
+      }
       if (sessionId) {
         const p = notification.params as Record<string, any>;
         if (
@@ -1574,9 +1738,6 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
             kind: "error",
             message: String(p.error.message),
           });
-        }
-        if (notification.method === "stream.lagged" && sessionId) {
-          void fillSession(sessionId).catch(() => undefined);
         }
         if (notification.method === "session.deleted" || notification.method === "session.reset") {
           // Nothing else to do; the reducer handles workspace cleanup.
@@ -1620,7 +1781,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
               dispatch({ type: "eventStream/opened" });
               const wasReconnect = openedBefore;
               openedBefore = true;
-              void syncGaps(wasReconnect);
+              // The initial connection has no missed events: bootstrap and
+              // pane hydration already load the current transcript. Only a
+              // reconnect needs to fill the gap since the last seen seq.
+              if (wasReconnect) void syncGaps(true);
             }
             handleNotification(notification);
           }
@@ -1649,6 +1813,10 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
           clearTimeout(deltaFrame as ReturnType<typeof setTimeout>);
         }
         deltaFrame = null;
+      }
+      if (laggedTimer !== null) {
+        clearTimeout(laggedTimer);
+        laggedTimer = null;
       }
       // Tokens received before the stream closed still belong to the turn.
       flushDeltas();

@@ -74,29 +74,16 @@ describe("Accessibility", () => {
     expect(screen.getByRole("checkbox", { name: "Hunk 2" })).toBeInTheDocument();
   });
 
-  it("SearchPanel jump uses smooth scroll even when prefers-reduced-motion is set (gap)", () => {
-    // Documented gap: scrollIntoView is called with behavior: "smooth" and does
-    // not consult matchMedia("(prefers-reduced-motion: reduce)"). The CSS rule
-    // only sets `scroll-behavior: auto !important`, which an explicit JS
-    // behavior option overrides. This test pins the current behavior; fixing
-    // it belongs in SearchPanel/DetailsPanel/PickerPanel, not here.
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("prefers-reduced-motion"),
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })) as unknown as typeof window.matchMedia;
+  it("SearchPanel jump dispatches a session-scoped historyJump instead of scrolling directly", () => {
+    const dispatch = vi.fn();
+    const closePanel = vi.fn();
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
-
     const row = session();
     const base = initialAppState();
     const runtime = makeRuntime({
+      dispatch,
+      closePanel,
       state: {
         ...base,
         activeCwd: "/repo",
@@ -131,14 +118,14 @@ describe("Accessibility", () => {
       target: { value: "needle" },
     });
     fireEvent.click(screen.getByRole("button", { name: /needle here/ }));
-    return new Promise<void>((resolve) => {
-      setTimeout(() => {
-        expect(scrollIntoView).toHaveBeenCalledWith(
-          expect.objectContaining({ behavior: "smooth" }),
-        );
-        window.matchMedia = originalMatchMedia;
-        resolve();
-      }, 150);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "ui/historyJump",
+      sessionId: "s1",
+      seq: 1,
     });
+    expect(closePanel).toHaveBeenCalled();
+    expect(scrollIntoView).not.toHaveBeenCalledWith(
+      expect.objectContaining({ behavior: "smooth" }),
+    );
   });
 });

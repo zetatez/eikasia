@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 const SUPPORTED = new Set([
   "bash",
@@ -253,41 +253,72 @@ function normalizeLang(lang: string): string {
   return lower;
 }
 
-export function CodeBlock({ code, lang = "" }: { code: string; lang?: string }) {
+export function CodeBlock({
+  code,
+  lang = "",
+  closed = true,
+}: {
+  code: string;
+  lang?: string;
+  closed?: boolean;
+}) {
   const normalized = normalizeLang(lang);
   const theme = useResolvedTheme();
-  const initial = normalized === "mermaid" ? undefined : readHighlight(cacheKey(theme, normalized, code));
-  const [html, setHtml] = useState<string | null>(() => initial ?? null);
-  const mounted = useRef(true);
+  const currentKey = cacheKey(theme, normalized, code);
+  const initial =
+    normalized === "mermaid" || !closed
+      ? undefined
+      : readHighlight(currentKey);
+  const [state, setState] = useState<{ key: string; html: string | null }>(() => ({
+    key: currentKey,
+    html: initial ?? null,
+  }));
   useEffect(() => {
-    mounted.current = true;
-    if (normalized === "mermaid") return;
+    if (normalized === "mermaid" || !closed) {
+      setState((prev) => (prev.key === currentKey && prev.html === null
+        ? prev
+        : { key: currentKey, html: null }));
+      return;
+    }
     let cancelled = false;
-    const hit = readHighlight(cacheKey(theme, normalized, code));
+    const hit = readHighlight(currentKey);
     if (hit !== undefined) {
-      setHtml(hit);
+      setState((prev) => (prev.key === currentKey && prev.html === hit
+        ? prev
+        : { key: currentKey, html: hit }));
       return () => {
         cancelled = true;
-        mounted.current = false;
       };
     }
     // Miss: drop the previous snippet's HTML so a re-render with new code/theme
     // never flashes the old highlight before the new one resolves.
-    setHtml(null);
+    setState((prev) =>
+      prev.key === currentKey && prev.html === null ? prev : { key: currentKey, html: null },
+    );
     highlightCode(code, normalized, theme)
       .then((result) => {
-        if (!cancelled && mounted.current) setHtml(result);
+        if (!cancelled) {
+          setState((prev) =>
+            prev.key === currentKey && prev.html === result
+              ? prev
+              : { key: currentKey, html: result },
+          );
+        }
       })
       .catch(() => {
-        if (!cancelled && mounted.current) setHtml(null);
+        if (!cancelled) {
+          setState((prev) =>
+            prev.key === currentKey && prev.html === null ? prev : { key: currentKey, html: null },
+          );
+        }
       });
     return () => {
       cancelled = true;
-      mounted.current = false;
     };
-  }, [code, normalized, theme]);
+  }, [code, normalized, theme, closed, currentKey]);
 
   if (normalized === "mermaid") return <MermaidBlock code={code} />;
+  const html = closed && state.key === currentKey ? state.html : null;
 
   return (
     <div className="code-block">
@@ -304,7 +335,7 @@ export function CodeBlock({ code, lang = "" }: { code: string; lang?: string }) 
       {html ? (
         <div className="code-highlight" dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
-        <pre className="code-plain">
+        <pre className="code-plain" aria-label="plain code">
           <code>{code}</code>
         </pre>
       )}

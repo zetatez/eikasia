@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { emptyTranscript, initialAppState } from "../state/store";
 import { Transcript } from "../transcript/Transcript";
@@ -135,5 +135,80 @@ describe("Transcript windowing", () => {
     fireEvent.click(container.querySelector(".tool-head")!);
     expect(screen.getByText(/hi output/)).toBeInTheDocument();
     expect(screen.getAllByText(/hi output/)).toHaveLength(1);
+  });
+});
+
+describe("Transcript history jump", () => {
+  it("expands the window to an old event and scrolls to it inside this transcript", () => {
+    const base = stateWith(events(350)) as any;
+    base.ui = { ...base.ui, historyJump: { sessionId: "s1", seq: 1, nonce: 1 } };
+    const runtime = makeRuntime({ state: base });
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelectorAll(".event-row")).toHaveLength(350);
+    expect(container.querySelector('[data-event-seq="1"]')).not.toBeNull();
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("resolves a folded tool_result jump to its tool_call and expands it", () => {
+    const row = session();
+    const base = initialAppState();
+    const state = {
+      ...base,
+      activeCwd: "/repo",
+      sessions: [row],
+      workspaces: {
+        "/repo": { sessions: ["s1"], focused: "s1", layout: "grid", loaded: true, dirty: false },
+      },
+      transcripts: {
+        s1: {
+          ...emptyTranscript(row),
+          loaded: true,
+          events: [
+            { session_id: "s1", seq: 1, ts: 1, kind: "user_message", payload: { text: "run it" } },
+            { session_id: "s1", seq: 2, ts: 2, kind: "tool_call", payload: { call_id: "c1", tool: "exec_command", arguments: { command: "echo hi" } } },
+            { session_id: "s1", seq: 3, ts: 3, kind: "tool_result", payload: { call_id: "c1", tool: "exec_command", ok: true, output: "hi output" } },
+          ],
+        },
+      },
+      ui: { ...base.ui, search: "", historyJump: { sessionId: "s1", seq: 3, nonce: 2 } },
+    } as never;
+    const runtime = makeRuntime({ state });
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    const { container } = render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    expect(screen.getByText(/hi output/)).toBeInTheDocument();
+    const target = container.querySelector('[data-event-seq="2"]');
+    expect(target).not.toBeNull();
+    expect(scrollIntoView.mock.contexts).toContain(target);
+  });
+
+  it("clears a filter when the jump target is hidden and ignores a missing event", () => {
+    const base = stateWith(events(10, 2), "needle") as any;
+    base.ui = { ...base.ui, historyJump: { sessionId: "s1", seq: 1, nonce: 3 } };
+    const dispatch = vi.fn();
+    const runtime = makeRuntime({ state: base, dispatch });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    expect(dispatch).toHaveBeenCalledWith({ type: "ui/patch", patch: { search: "" } });
+
+    const missing = stateWith(events(3)) as any;
+    missing.ui = { ...missing.ui, historyJump: { sessionId: "s1", seq: 999, nonce: 4 } };
+    const { container } = render(
+      <RuntimeTestProvider runtime={makeRuntime({ state: missing })}>
+        <Transcript sessionId="s1" />
+      </RuntimeTestProvider>,
+    );
+    expect(container.querySelectorAll(".event-row")).toHaveLength(3);
   });
 });

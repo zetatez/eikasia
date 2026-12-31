@@ -202,11 +202,14 @@ web: ## Build the browser client into web/dist (requires Node 20+)
 	npm --prefix '$(WEB_DIR)' run build
 	@printf 'web client built in %s\n' '$(WEB_DIST)'
 
-web-if-node: ## Build the browser client only when npm is available (packaging)
+web-if-node: ## Build the browser client when npm is available (packaging)
 	@if command -v npm >/dev/null 2>&1; then \
 		$(MAKE) --no-print-directory web; \
+	elif [ -n '$(WEB_REQUIRED)' ]; then \
+		printf 'error: npm is required for a web-enabled package (WEB_REQUIRED is set)\n' >&2; \
+		exit 1; \
 	else \
-		printf 'note: npm not found; packaging without the browser client\n'; \
+		printf 'warning: npm not found; packaging without the browser client (set WEB_REQUIRED=1 to fail)\n' >&2; \
 	fi
 
 test: ## Run all workspace tests
@@ -291,8 +294,11 @@ install: build-install ## Install eka/eikasiad to PREFIX/bin and web/dist to PRE
 		mkdir -p '$(DESTDIR)$(PREFIX)/share/eikasia/web'; \
 		cp -R '$(WEB_DIST)'/. '$(DESTDIR)$(PREFIX)/share/eikasia/web/'; \
 		printf 'installed web client to %s\n' '$(PREFIX)/share/eikasia/web'; \
+	elif [ -n '$(WEB_REQUIRED)' ]; then \
+		printf 'error: %s not found; build it with `make web` before installing (WEB_REQUIRED is set)\n' '$(WEB_DIST)' >&2; \
+		exit 1; \
 	else \
-		printf 'note: %s not found; skipping the web client (run `make web` first)\n' '$(WEB_DIST)'; \
+		printf 'warning: %s not found; installing without the web client (run `make web` first)\n' '$(WEB_DIST)' >&2; \
 	fi
 	@printf 'installed eka and eikasiad to %s\n' '$(BINDIR)'
 

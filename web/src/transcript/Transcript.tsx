@@ -1,7 +1,19 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 import type { ToolStatus } from "../state/store";
 import { shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
+import { transcriptIndexFor, type TranscriptIndexCache } from "../state/store";
 import { useStreaming } from "../state/streaming";
 import { AssistantMessage, LiveAssistant, UserMessage } from "./Message";
 import { ToolCard, ToolResultCard } from "./ToolCard";
@@ -31,6 +43,19 @@ export function eventSearchText(event: SessionEvent, resultOutput: string): stri
   }
   if (pieces.length === 1) pieces.push(JSON.stringify(payload));
   return pieces.join("\n").toLowerCase();
+}
+
+/** Per-event search corpus cache keyed by row identity, so a search keystroke
+ * (or a streaming append) never re-runs compactJson/JSON.stringify for rows
+ * that did not change. */
+const searchTextCache = new WeakMap<SessionEvent, { output: string; text: string }>();
+
+export function cachedEventSearchText(event: SessionEvent, resultOutput: string): string {
+  const hit = searchTextCache.get(event);
+  if (hit && hit.output === resultOutput) return hit.text;
+  const text = eventSearchText(event, resultOutput);
+  searchTextCache.set(event, { output: resultOutput, text });
+  return text;
 }
 
 function MetaRow({
@@ -292,18 +317,24 @@ const TRANSCRIPT_WINDOW = 320;
 const EventRow = memo(function EventRow({
   event,
   sessionId,
+  domId,
   toolResult,
   toolStatus,
   pendingPatch,
   matchedResult,
+  highlighted,
+  expandSignal,
   openPanel,
 }: {
   event: SessionEvent;
   sessionId: string;
+  domId: string;
   toolResult?: Record<string, any>;
   toolStatus?: ToolStatus;
   pendingPatch: boolean;
   matchedResult: boolean;
+  highlighted?: boolean;
+  expandSignal?: number;
   openPanel: (panel: string, context?: Record<string, unknown>) => void;
 }) {
   const p = event.payload as Record<string, any>;
@@ -316,7 +347,14 @@ const EventRow = memo(function EventRow({
       content = <AssistantMessage payload={p} sessionId={sessionId} />;
       break;
     case "tool_call":
-      content = <ToolCard call={p} result={toolResult as any} status={toolStatus} />;
+      content = (
+        <ToolCard
+          call={p}
+          result={toolResult as any}
+          status={toolStatus}
+          expandSignal={expandSignal}
+        />
+      );
       break;
     case "tool_result":
       content = matchedResult ? null : <ToolResultCard result={p as any} />;
@@ -330,9 +368,16 @@ const EventRow = memo(function EventRow({
   if (content === null || content === undefined) return null;
   return (
     <div
-      id={`event-${event.seq}`}
-      className="event-row"
+      id={domId}
+      className={`event-row ${highlighted ? "event-row-highlighted" : ""}`}
       data-kind={event.kind}
+      data-event-seq={event.seq}
+      data-session-id={sessionId}
+      style={
+        highlighted
+          ? { outline: "2px solid var(--accent)", outlineOffset: "2px", borderRadius: "6px" }
+          : undefined
+      }
     >
       <div className="event-body">
         {content}
@@ -435,6 +480,20 @@ const EmptyTranscriptHint = memo(function EmptyTranscriptHint({
   );
 });
 
+const mountedTranscriptPanes = new Set<string>();
+const transcriptPaneListeners = new Set<() => void>();
+
+function subscribeTranscriptPanes(listener: () => void) {
+  transcriptPaneListeners.add(listener);
+  return () => {
+    transcriptPaneListeners.delete(listener);
+  };
+}
+
+function notifyTranscriptPanes() {
+  for (const listener of transcriptPaneListeners) listener();
+}
+
 export function Transcript({ sessionId, focused = false }: { sessionId: string; focused?: boolean }) {
   const { dispatch, rpc, toast, notifyError, loadOlder, reloadTranscript, ensureTranscript, openPanel, recallQueued } = useRuntimeActions();
   const { transcript, search, fallbackSession, historyJump } = useRuntimeSelector(
@@ -450,10 +509,35 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     shallowEqual,
   );
   const filter = search.trim().toLowerCase();
+  const paneInstance = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "pane";
+  const mountedPaneCount = useSyncExternalStore(
+    subscribeTranscriptPanes,
+    () => mountedTranscriptPanes.size,
+    () => 0,
+  );
+  // Single-pane transcripts keep the historical #event-<seq> id; with two or
+  // more mounted panes, ids are pane-scoped so duplicate seqs never collide.
+  const domPrefix = mountedPaneCount > 1 ? `event-${paneInstance}` : "event";
+  useLayoutEffect(() => {
+    mountedTranscriptPanes.add(paneInstance);
+    notifyTranscriptPanes();
+    return () => {
+      mountedTranscriptPanes.delete(paneInstance);
+      notifyTranscriptPanes();
+    };
+  }, [paneInstance]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const lastScrollHeightRef = useRef(0);
+  // Last height we actually scrolled to; lets a pin skip redundant layout
+  // reads/writes when nothing grew since the previous frame.
+  const pinnedHeightRef = useRef(0);
+  const pinnedViewportRef = useRef(0);
+  // The DOM node the cached height belongs to. The initial loading placeholder
+  // and the loaded transcript share the same ref but are different elements;
+  // a swap must force a pin or the loaded scroll box stays at scrollTop 0.
+  const pinnedElementRef = useRef<HTMLDivElement | null>(null);
   const pinFrameRef = useRef<number | ReturnType<typeof setTimeout> | null>(null);
   const wasFocusedRef = useRef(false);
   const [showJump, setShowJump] = useState(false);
@@ -462,36 +546,13 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   const [memoryBusy, setMemoryBusy] = useState(false);
 
   const events = transcript?.events ?? [];
-  // One pass over the event list builds every tool lookup instead of scanning
-  // the whole transcript three times on each append.
-  const { toolResults, matchedResultSeq, toolCallsById } = useMemo(() => {
-    const results = new Map<string, Record<string, any>>();
-    const calls = new Map<string, SessionEvent>();
-    const callIds = new Set<string>();
-    const resultRefs: Array<{ seq: number; callId: string }> = [];
-    for (const event of events) {
-      if (event.kind === "tool_result") {
-        const payload = event.payload as Record<string, any>;
-        const callId = payload.call_id;
-        if (typeof callId === "string") {
-          results.set(callId, payload);
-          resultRefs.push({ seq: event.seq, callId });
-        }
-      } else if (event.kind === "tool_call") {
-        const callId = (event.payload as Record<string, any>).call_id;
-        if (typeof callId === "string") {
-          callIds.add(callId);
-          // First match wins, mirroring the previous `events.find(...)` lookup.
-          if (!calls.has(callId)) calls.set(callId, event);
-        }
-      }
-    }
-    const matched = new Set<number>();
-    for (const { seq, callId } of resultRefs) {
-      if (callIds.has(callId)) matched.add(seq);
-    }
-    return { toolResults: results, matchedResultSeq: matched, toolCallsById: calls };
-  }, [events]);
+  // The store keeps an incrementally maintained lookup index for the events
+  // array; appends/trims only touch the rows that entered or left, so a stream
+  // delta no longer rebuilds these maps from all ~2000 rows on every render.
+  const indexRef = useRef<TranscriptIndexCache | null>(null);
+  const indexCache = transcriptIndexFor(events, indexRef.current);
+  indexRef.current = indexCache;
+  const { toolResults, matchedResultSeq, toolCallsById } = indexCache.index;
 
   const visibleEvents = useMemo(() => {
     if (!filter) return events;
@@ -500,13 +561,15 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
         const callId = (event.payload as Record<string, any>).call_id;
         const output = String((event.payload as Record<string, any>).output ?? "");
         const call = typeof callId === "string" ? toolCallsById.get(callId) : undefined;
-        return call ? eventSearchText(call, output).includes(filter) : output.toLowerCase().includes(filter);
+        return call
+          ? cachedEventSearchText(call, output).includes(filter)
+          : output.toLowerCase().includes(filter);
       }
       const resultOutput =
         event.kind === "tool_call"
           ? String(toolResults.get((event.payload as Record<string, any>).call_id)?.output ?? "")
           : "";
-      return eventSearchText(event, resultOutput).includes(filter);
+      return cachedEventSearchText(event, resultOutput).includes(filter);
     });
   }, [events, filter, matchedResultSeq, toolCallsById, toolResults]);
 
@@ -531,35 +594,54 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     [pendingApprovals],
   );
 
-  const pinToBottom = useCallback(() => {
+  // Single read of `scrollHeight`, at most one write of `scrollTop`, and only
+  // when still pinned to the tail and the content height actually changed.
+  // `force` is for explicit re-pins (session reset, focus, ↓ Latest) where the
+  // height may be unchanged but the scroll position is not at the tail.
+  const applyPin = useCallback((force: boolean) => {
     const element = scrollRef.current;
-    if (!element || !stickRef.current) return;
-    element.scrollTop = element.scrollHeight;
-    lastScrollTopRef.current = element.scrollTop;
-    lastScrollHeightRef.current = element.scrollHeight;
-    if (pinFrameRef.current !== null) {
-      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrameRef.current as number);
-      else clearTimeout(pinFrameRef.current as ReturnType<typeof setTimeout>);
+    if (!element || !stickRef.current) return false;
+    const height = element.scrollHeight;
+    const viewport = element.clientHeight;
+    if (
+      !force &&
+      element === pinnedElementRef.current &&
+      height === pinnedHeightRef.current &&
+      viewport === pinnedViewportRef.current
+    ) {
+      return false;
     }
-    // A second pin after layout settles (content-visibility rows growing)
-    // keeps the view on the latest line without being treated as a user scroll.
+    element.scrollTop = height;
+    pinnedElementRef.current = element;
+    pinnedHeightRef.current = height;
+    pinnedViewportRef.current = viewport;
+    lastScrollHeightRef.current = height;
+    // Avoid reading `scrollTop` back after the write (that forces layout);
+    // `onScroll` reconciles the browser's clamp on the next scroll event.
+    lastScrollTopRef.current = height;
+    return true;
+  }, []);
+
+  const pinToBottom = useCallback((force = false) => {
+    // Synchronous pin keeps streaming tests and immediate paint consistent;
+    // `applyPin` reads scrollHeight once and only writes scrollTop when the
+    // height moved (or an explicit re-pin was requested).
+    const changed = applyPin(force);
+    if (!changed || pinFrameRef.current !== null) return;
+    // One settle check per frame covers content-visibility rows growing after
+    // the synchronous pin; it is a no-op when the height did not change.
     const settle = () => {
       pinFrameRef.current = null;
-      const node = scrollRef.current;
-      if (node && stickRef.current) {
-        node.scrollTop = node.scrollHeight;
-        lastScrollTopRef.current = node.scrollTop;
-        lastScrollHeightRef.current = node.scrollHeight;
-      }
+      applyPin(false);
     };
     pinFrameRef.current =
       typeof requestAnimationFrame === "function"
         ? requestAnimationFrame(settle)
         : setTimeout(settle, 16);
-  }, []);
+  }, [applyPin]);
 
   const keepStick = useCallback(() => {
-    pinToBottom();
+    pinToBottom(false);
   }, [pinToBottom]);
 
   // Every mounted pane must own a transcript: without one the SSE handler in
@@ -575,7 +657,8 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     setWindowLimit(TRANSCRIPT_WINDOW);
     lastScrollTopRef.current = 0;
     lastScrollHeightRef.current = 0;
-    pinToBottom();
+    pinnedHeightRef.current = 0;
+    pinToBottom(true);
   }, [sessionId, pinToBottom]);
 
   // Focusing a pane again returns it to the live tail and clears any stale
@@ -585,7 +668,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     if (focused && !wasFocusedRef.current) {
       stickRef.current = true;
       setShowJump(false);
-      pinToBottom();
+      pinToBottom(true);
     }
     wasFocusedRef.current = focused;
   }, [focused, pinToBottom]);
@@ -604,22 +687,134 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
   }, [pinToBottom, transcript?.loaded]);
 
   const jumpRef = useRef(0);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpFrameRef = useRef<number | ReturnType<typeof requestAnimationFrame> | null>(null);
+  const [jumpHighlight, setJumpHighlight] = useState<number | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{
+    seq: number;
+    nonce: number;
+    expand: boolean;
+  } | null>(null);
+  const pendingJumpRef = useRef<{
+    sessionId: string;
+    seq: number;
+    nonce: number;
+    requested: boolean;
+  } | null>(null);
+  const lastScrolledRef = useRef("");
   useEffect(() => {
-    const jump = historyJump;
-    if (!jump || jump.sessionId !== sessionId || jump.nonce === jumpRef.current) return;
-    jumpRef.current = jump.nonce;
-    const index = events.findIndex((event) => event.seq === jump.seq);
-    if (index >= 0 && events.length - index > windowLimit) {
-      setWindowLimit(events.length - index);
+    let jump = historyJump;
+    if (jump && jump.sessionId === sessionId && jump.nonce !== jumpRef.current) {
+      jumpRef.current = jump.nonce;
+      pendingJumpRef.current = {
+        sessionId: jump.sessionId,
+        seq: jump.seq,
+        nonce: jump.nonce,
+        requested: false,
+      };
+    } else if (pendingJumpRef.current?.sessionId === sessionId) {
+      jump = {
+        sessionId: pendingJumpRef.current.sessionId,
+        seq: pendingJumpRef.current.seq,
+        nonce: pendingJumpRef.current.nonce,
+      };
+    } else {
+      return;
     }
+    if (!jump || jump.sessionId !== sessionId) return;
+    const pending = pendingJumpRef.current;
+    const event = events.find((item) => item.seq === jump.seq);
+    if (!event) {
+      if (
+        pending &&
+        !pending.requested &&
+        transcript?.hasMore &&
+        !transcript.loading
+      ) {
+        pending.requested = true;
+        void loadOlder(sessionId);
+      }
+      return;
+    }
+    // A folded tool_result has no row of its own: find the call in this
+    // session's index and jump to its card instead.
+    let targetSeq = event.seq;
+    let expand = false;
+    if (event.kind === "tool_result") {
+      const callId = (event.payload as Record<string, any>)?.call_id;
+      const call = typeof callId === "string" ? toolCallsById.get(callId) : undefined;
+      if (call) {
+        targetSeq = call.seq;
+        expand = true;
+      }
+      else if (matchedResultSeq.has(event.seq)) return;
+    }
+    const index = events.findIndex((item) => item.seq === targetSeq);
+    if (index < 0) return;
+    pendingJumpRef.current = null;
+    if (!filter || !visibleEvents.some((item) => item.seq === targetSeq)) {
+      if (filter) dispatch({ type: "ui/patch", patch: { search: "" } });
+    }
+    if (events.length - index > windowLimit) setWindowLimit(events.length - index);
+    setJumpHighlight(targetSeq);
+    setJumpTarget({ seq: targetSeq, nonce: jump.nonce, expand });
     stickRef.current = false;
+  }, [
+    events,
+    filter,
+    historyJump,
+    loadOlder,
+    matchedResultSeq,
+    sessionId,
+    toolCallsById,
+    transcript?.hasMore,
+    transcript?.loading,
+    visibleEvents,
+    windowLimit,
+    dispatch,
+  ]);
+  useEffect(() => {
+    if (jumpHighlight === null) return;
+    const timer = setTimeout(() => setJumpHighlight(null), 2200);
+    return () => clearTimeout(timer);
+  }, [jumpHighlight]);
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const key = `${sessionId}:${jumpTarget.seq}:${jumpTarget.nonce}`;
     const scroll = () => {
-      const target = document.getElementById(`event-${jump.seq}`);
-      target?.scrollIntoView({ block: "center" });
+      if (lastScrolledRef.current === key) return true;
+      const scope = scrollRef.current;
+      if (!scope) return false;
+      const target = scope.querySelector<HTMLElement>(
+        `[data-event-seq="${jumpTarget.seq}"]`,
+      );
+      if (!target) return false;
+      target.scrollIntoView({ block: "center" });
+      lastScrolledRef.current = key;
+      return true;
     };
-    requestAnimationFrame(scroll);
-    setTimeout(scroll, 60);
-  }, [events, sessionId, historyJump, windowLimit]);
+    if (scroll()) return;
+    if (jumpTimerRef.current !== null) clearTimeout(jumpTimerRef.current);
+    if (jumpFrameRef.current !== null) cancelAnimationFrame(jumpFrameRef.current as number);
+    jumpFrameRef.current = requestAnimationFrame(scroll);
+    jumpTimerRef.current = setTimeout(scroll, 80);
+    return () => {
+      if (jumpTimerRef.current !== null) {
+        clearTimeout(jumpTimerRef.current);
+        jumpTimerRef.current = null;
+      }
+      if (jumpFrameRef.current !== null) {
+        cancelAnimationFrame(jumpFrameRef.current as number);
+        jumpFrameRef.current = null;
+      }
+    };
+  }, [jumpTarget, windowedEvents, filter, sessionId]);
+  useEffect(() => {
+    return () => {
+      if (jumpTimerRef.current !== null) clearTimeout(jumpTimerRef.current);
+      if (jumpFrameRef.current !== null) cancelAnimationFrame(jumpFrameRef.current as number);
+    };
+  }, []);
 
   useEffect(() => {
     pinToBottom();
@@ -662,6 +857,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
       const clamped = height - top - element.clientHeight;
       if (clamped < 96) {
         stickRef.current = true;
+        pinnedHeightRef.current = height;
         setShowJump(false);
       } else if (stickRef.current) {
         pinToBottom();
@@ -688,7 +884,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
     stickRef.current = true;
     setShowJump(false);
     lastScrollTopRef.current = Number.POSITIVE_INFINITY;
-    pinToBottom();
+    pinToBottom(true);
   };
 
   const cancelBtw = async () => {
@@ -817,6 +1013,13 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
                 key={event.seq}
                 event={event}
                 sessionId={sessionId}
+                domId={`${domPrefix}-${event.seq}`}
+                highlighted={jumpHighlight === event.seq}
+                expandSignal={
+                  jumpTarget?.seq === event.seq && jumpTarget.expand
+                    ? jumpTarget.nonce
+                    : undefined
+                }
                 toolResult={
                   isCall
                     ? (toolResults.get(callId) as Record<string, any> | undefined)
@@ -860,7 +1063,7 @@ export function Transcript({ sessionId, focused = false }: { sessionId: string; 
           onGrow={keepStick}
         />
 
-        {memorySuggestion ? (
+      {memorySuggestion ? (
           <div className="memory-card" role="note">
             <div className="row between gap-sm wrap align-center">
               <div className="row gap-sm align-center">

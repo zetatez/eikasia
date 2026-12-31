@@ -238,8 +238,11 @@ inside the daemon (legacy inline images are sent as data URIs). Prompts go throu
 normal queue, so its mode and permission rules still apply. A full-mode session refuses guest
 prompts because a browser guest is not the local owner.
 
-Revoking a share invalidates existing cookies immediately. Restarting the daemon clears browser
-login sessions (guests log in again) while the share password stays valid until revoked.
+Revoking a share invalidates existing cookies immediately. Restarting the daemon clears in-memory
+guest login sessions for `/share/<id>` (guests log in again) while the share password stays valid
+until revoked. Owner browser sessions created by `POST /web/login` are different: their hashes
+live in SQLite (`web_sessions`) and survive daemon restarts until expiry, logout, or a password
+change.
 
 ## 6. Client SDKs
 
@@ -329,7 +332,9 @@ For the TypeScript client, see `clients/ts/README.md`.
 frontend into the binary. Configure `server.web_password` and `server.web_dir` (both require
 `server.http`; see [Configuration](./config.md#15-server-and-remote-access)). Build the client
 with `make web` (`web/dist`), then point `web_dir` at it. `make install` installs it to
-`$PREFIX/share/eikasia/web`; Linux packages use `/usr/share/eikasia/web`.
+`$PREFIX/share/eikasia/web`; Linux packages use `/usr/share/eikasia/web`. Packaging without Node
+or without `web/dist` omits the static shell with a warning by default; pass `WEB_REQUIRED=1` to
+`make install`/package targets to fail when the shell is missing.
 
 ### Authentication flow
 
@@ -338,7 +343,9 @@ with `make web` (`web/dist`), then point `web_dir` at it. `make install` install
    is never a fallback. Failures are rate-limited globally (10 failures in 60 seconds → `429` with
    `Retry-After`).
 2. On success the response sets `eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax;
-   Max-Age=2592000`, plus `Secure` when `public_url` starts with `https://`. Only the token's
+   Max-Age=2592000`, plus `Secure` when `public_url` starts with `https://`
+   (case-insensitive); without `public_url` or with `http://` the cookie has no
+   `Secure` flag. Only the token's
    SHA-256 hash is stored in SQLite, so sessions survive daemon restarts. The session slides up to
    30 days; changing `web_password` revokes every existing cookie via its password fingerprint.
 3. The browser then calls `/rpc`, `/api/v1/*`, `/events`, `/stats`, and `/web/config` with the
@@ -368,6 +375,19 @@ Static assets are resolved under `web_dir` with path traversal and symlink escap
 prefixes (`/rpc`, `/api/`, `/events`, `/web/`, `/share/`, etc.) stay JSON even if they do not
 exist. Unknown SPA paths fall back to `index.html`; hashed assets are immutable and `index.html`
 is not cached. Security headers (CSP, `nosniff`, frame denial) are sent on static responses.
+Static files negotiate Brotli or gzip from `Accept-Encoding` (q-values and wildcards honored;
+Brotli wins on equal weight), send `Vary: Accept-Encoding` with encoding-specific ETags, and
+support `HEAD`/`304`. If `server.web_dir` is unset, static paths return `404`; if a configured
+`web_dir` cannot be read at runtime, they return `503`. Configured `web_dir` must contain
+`index.html` at daemon startup or startup fails.
+
+`GET /events` sends an initial `: connected` comment frame and otherwise only forwards
+notifications (no periodic heartbeat), so proxies must disable buffering and keep long read
+timeouts. When the HTTP SSE subscriber falls behind the notification bus, the server increments
+its lag counter and keeps streaming rather than sending `stream.lagged`; reconnect and catch up
+with `session.attach {since_seq}` or `session.events`. Unfiltered TCP/Unix notification
+forwarders do emit `stream.lagged` on lag; filtered session subscriptions do not receive global
+lag notices.
 
 The frontend uses relative asset URLs and derives its API/SSE base from `document.baseURI`, so it
 works at `/` or behind a stripped subpath reverse proxy without rebuilding. Point `public_url` at

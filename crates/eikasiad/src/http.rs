@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use brotli::enc::backward_references::BrotliEncoderParams;
+use brotli::enc::writer::CompressorWriter;
 use eikasia_core::{Notification, Request};
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -620,6 +622,12 @@ async fn handle_one(
 
     if path == "/events" && method == "GET" {
         let filter = session_filter(&query);
+        // An unfiltered stream (`all=1`, `session_id=all`, or no filter) sees
+        // every session's notifications; only a full/owner credential may ask
+        // for that. A narrower credential must name the sessions it follows.
+        if filter.is_none() && auth_ctx.scope != TokenScope::Full {
+            return write_json(writer, 403, &json!({ "error": "forbidden" })).await;
+        }
         return events(Arc::clone(daemon), writer, filter).await;
     }
 
@@ -1026,7 +1034,7 @@ async fn rest_route(
             // Consume the retried body before answering; closing a socket with
             // unread bytes can reset the connection and lose the response. The
             // leftover belongs to the next pipelined request.
-            let _ = rest_body(
+            let body = rest_body(
                 reader,
                 writer,
                 body_prefix,
@@ -1035,6 +1043,11 @@ async fn rest_route(
                 carry,
             )
             .await;
+            if body.as_ref().is_err() || body.as_ref().is_ok_and(Option::is_none) {
+                // The body reader already answered (413/400) and closed; do not
+                // append a second replay response on the same socket.
+                return body.map(|_| ());
+            }
             let extra = "Idempotent-Replayed: true\r\n";
             if keep {
                 *reusable = true;
@@ -1679,7 +1692,8 @@ async fn serve_static(
     {
         return write_status(writer, 503, "web client unavailable").await;
     }
-    let decoded = percent_decode(path);
+    // URL paths treat `+` literally; only query strings decode it as a space.
+    let decoded = percent_decode_path(path);
     if decoded.contains('\0') || decoded.contains('\\') {
         return write_status(writer, 404, "not found").await;
     }
@@ -1708,11 +1722,9 @@ async fn serve_static(
             }
         }
     }
-    let wants_html = headers
-        .accept
-        .as_deref()
-        .is_some_and(|accept| accept.contains("text/html"));
-    if found.is_none() && (!has_extension || wants_html) {
+    // Only extensionless deep links fall back to the SPA shell. A missing
+    // `/assets/x.js` is a real 404 even when the browser asks for HTML.
+    if found.is_none() && !has_extension {
         let index = root.join("index.html");
         if let Ok(canonical) = tokio::fs::canonicalize(&index).await {
             if canonical.starts_with(&root)
@@ -1738,25 +1750,49 @@ async fn serve_static(
     } else {
         "Cache-Control: no-cache\r\n"
     };
-    let compressible = static_compressible(mime);
-    let mut wants_gzip = compressible && accepts_gzip(headers.accept_encoding.as_deref());
-    let gzip_body: Option<&[u8]> = if wants_gzip {
-        let compressed = cached.gzip_data();
-        if compressed.is_empty() {
-            // Never lie about Content-Encoding when compression produced nothing.
-            wants_gzip = false;
-            None
+    let compression = if static_compressible(mime) {
+        negotiated_encoding(headers.accept_encoding.as_deref())
+    } else {
+        StaticEncoding::Identity
+    };
+    // Compression is memoised per file (path + size + mtime) inside the
+    // `OnceLock`s, so a second request for the same variant never recompresses.
+    // A variant that produced nothing is never announced: fall back to identity.
+    // HEAD must not pay for compression it cannot send. A variant already
+    // cached is reused (so its length and ETag match GET); otherwise the
+    // identity representation answers consistently.
+    let head_only = method == "HEAD";
+    let (body, encoding, encoding_header): (&[u8], StaticEncoding, &str) = match compression {
+        StaticEncoding::Brotli => match if head_only {
+            cached.brotli_cached()
         } else {
-            Some(compressed)
-        }
-    } else {
-        None
+            cached.brotli_data()
+        } {
+            Some(bytes) => (bytes, StaticEncoding::Brotli, "Content-Encoding: br\r\n"),
+            None => (
+                cached.data.as_slice(),
+                StaticEncoding::Identity,
+                "",
+            ),
+        },
+        StaticEncoding::Gzip => match if head_only {
+            cached.gzip_cached()
+        } else {
+            cached.gzip_data()
+        } {
+            Some(bytes) => (bytes, StaticEncoding::Gzip, "Content-Encoding: gzip\r\n"),
+            None => (
+                cached.data.as_slice(),
+                StaticEncoding::Identity,
+                "",
+            ),
+        },
+        StaticEncoding::Identity => (cached.data.as_slice(), StaticEncoding::Identity, ""),
     };
-    let etag = if wants_gzip {
-        format!("{}-gz\"", cached.etag.trim_end_matches('"'))
-    } else {
-        cached.etag.clone()
-    };
+    // Each representation gets its own strong tag: a client that cached the
+    // identity body must not get a 304 for the compressed representation (or
+    // the reverse) when the encoding changes on revalidation.
+    let etag = cached.etag_for(encoding);
     if headers
         .if_none_match
         .as_deref()
@@ -1769,16 +1805,10 @@ async fn serve_static(
         );
         return write_bytes(writer, head.as_bytes()).await;
     }
-    let body: &[u8] = gzip_body.unwrap_or(cached.data.as_slice());
-    let encoding = if wants_gzip {
-        "Content-Encoding: gzip\r\n"
-    } else {
-        ""
-    };
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\
              Connection: close\r\n{cache}ETag: {etag}\r\nVary: Accept-Encoding\r\n\
-             {encoding}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
+             {encoding_header}{WEB_CSP}X-Content-Type-Options: nosniff\r\n\
              Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\r\n",
         body.len()
     );
@@ -1789,36 +1819,87 @@ async fn serve_static(
     write_bytes(writer, &response).await
 }
 
-/// Compressible static MIME types worth a gzip variant. Fonts and images are
-/// already compressed, and `application/wasm` compresses well but the wasm
-/// bundles are large and staging a second copy is not worth the memory.
+/// Compressible static MIME types worth a compressed variant. Text types, JSON,
+/// SVG/XML and `application/wasm` are safe to compress; images and fonts are
+/// already compressed formats and are served identity.
 fn static_compressible(mime: &str) -> bool {
     let base = mime.split(';').next().unwrap_or(mime).trim();
     base.starts_with("text/")
         || matches!(
             base,
-            "application/json" | "image/svg+xml" | "application/xml"
+            "application/json"
+                | "application/javascript"
+                | "application/manifest+json"
+                | "application/xml"
+                | "application/xhtml+xml"
+                | "application/wasm"
+                | "image/svg+xml"
         )
 }
 
-/// Whether the client named `gzip` in `Accept-Encoding` with a non-zero q.
-fn accepts_gzip(header: Option<&str>) -> bool {
+/// Encoding chosen for a static response body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StaticEncoding {
+    Identity,
+    Gzip,
+    Brotli,
+}
+
+/// Pick a content coding from `Accept-Encoding`, honouring q-values, `q=0`
+/// refusals, wildcards and case-insensitive coding names. Brotli wins when the
+/// client gives it at least as much weight as gzip; gzip and `x-gzip` are
+/// equivalent; anything else falls back to `identity` (which stays legal unless
+/// the client explicitly refuses it).
+fn negotiated_encoding(header: Option<&str>) -> StaticEncoding {
     let Some(header) = header else {
-        return false;
+        return StaticEncoding::Identity;
     };
-    header.split(',').any(|part| {
+    let mut br: Option<f32> = None;
+    let mut gzip: Option<f32> = None;
+    let mut star: Option<f32> = None;
+    let mut identity: Option<f32> = None;
+    for part in header.split(',') {
         let mut pieces = part.trim().split(';');
         let coding = pieces.next().unwrap_or_default().trim();
-        if !(coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip")) {
-            return false;
+        if coding.is_empty() {
+            continue;
         }
-        !pieces.any(|param| {
-            let Some(q) = param.trim().strip_prefix("q=") else {
-                return false;
+        let mut quality = 1.0f32;
+        for param in pieces {
+            let Some((key, value)) = param.trim().split_once('=') else {
+                continue;
             };
-            q.parse::<f32>().is_ok_and(|q| q <= 0.0)
-        })
-    })
+            if key.trim().eq_ignore_ascii_case("q") {
+                quality = value.trim().parse::<f32>().unwrap_or(0.0);
+            }
+        }
+        if quality <= 0.0 {
+            quality = 0.0;
+        }
+        if coding.eq_ignore_ascii_case("br") {
+            br = Some(quality);
+        } else if coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip") {
+            gzip = Some(gzip.map_or(quality, |old| old.max(quality)));
+        } else if coding == "*" {
+            star = Some(quality);
+        } else if coding.eq_ignore_ascii_case("identity") {
+            identity = Some(quality);
+        }
+    }
+    // A wildcard covers codings the client did not name, but an explicit
+    // entry (including an explicit `q=0`) always wins over it.
+    let br_q = br.or(star).unwrap_or(0.0);
+    let gzip_q = gzip.or(star).unwrap_or(0.0);
+    // An unlisted `identity` is the RFC fallback and does not outrank an
+    // explicit coding; an explicit `identity;q=0` refuses it.
+    let identity_q = identity.unwrap_or(0.0);
+    if br_q > 0.0 && br_q >= gzip_q && br_q >= identity_q {
+        return StaticEncoding::Brotli;
+    }
+    if gzip_q > 0.0 && gzip_q >= identity_q {
+        return StaticEncoding::Gzip;
+    }
+    StaticEncoding::Identity
 }
 
 /// Whether an `If-None-Match` header names `etag` (weak comparison).
@@ -1835,27 +1916,80 @@ struct CachedStatic {
     len: u64,
     modified: Option<std::time::SystemTime>,
     data: Arc<Vec<u8>>,
-    gzip: OnceLock<Vec<u8>>,
+    gzip: OnceLock<Option<Vec<u8>>>,
+    brotli: OnceLock<Option<Vec<u8>>>,
     etag: String,
 }
 
 impl CachedStatic {
-    fn gzip_data(&self) -> &[u8] {
+    fn gzip_data(&self) -> Option<&[u8]> {
         self.gzip.get_or_init(|| {
             let mut encoder = GzEncoder::new(Vec::new(), Compression::new(6));
-            // Writing to a Vec cannot fail short of allocation, and a failed
-            // compression should still fall back to something valid.
-            if encoder.write_all(&self.data).is_err() {
-                return Vec::new();
-            }
-            encoder.finish().unwrap_or_default()
-        })
+            encoder.write_all(&self.data).ok()?;
+            let bytes = encoder.finish().ok()?;
+            // An incompressible payload must not be announced as gzip.
+            (!bytes.is_empty()).then_some(bytes)
+        }).as_deref()
+    }
+
+    fn brotli_data(&self) -> Option<&[u8]> {
+        self.brotli.get_or_init(|| brotli_compress(&self.data)).as_deref()
+    }
+
+    /// Already-computed variants only; never triggers compression.
+    fn gzip_cached(&self) -> Option<&[u8]> {
+        self.gzip.get().and_then(Option::as_deref)
+    }
+
+    fn brotli_cached(&self) -> Option<&[u8]> {
+        self.brotli.get().and_then(Option::as_deref)
+    }
+
+    /// Strong ETag for one representation of the file. The identity tag keeps
+    /// the historical quoted-hex form; compressed variants carry a suffix so
+    /// the variants never collide.
+    fn etag_for(&self, encoding: StaticEncoding) -> String {
+        match encoding {
+            StaticEncoding::Identity => self.etag.clone(),
+            StaticEncoding::Gzip => format!("{}-gz\"", self.etag.trim_end_matches('"')),
+            StaticEncoding::Brotli => format!("{}-br\"", self.etag.trim_end_matches('"')),
+        }
     }
 }
 
-const STATIC_CACHE_MAX_ENTRIES: usize = 32;
+/// Brotli-compress with a bounded window. Quality 6 is the server sweet spot:
+/// ~9% smaller than gzip on the bundled web assets while staying fast enough
+/// (tens of ms on the largest chunk) that the first request for a hashed asset
+/// can pay this cost lazily with the file's request in flight. q10/q11 save
+/// another ~6-8% but block the runtime for hundreds of ms per large chunk.
+fn brotli_compress(data: &[u8]) -> Option<Vec<u8>> {
+    if data.is_empty() {
+        return None;
+    }
+    let params = BrotliEncoderParams {
+        quality: BROTLI_QUALITY,
+        lgwin: BROTLI_LGWIN,
+        size_hint: data.len(),
+        ..BrotliEncoderParams::default()
+    };
+    let mut writer = CompressorWriter::with_params(Vec::new(), 4096, &params);
+    writer.write_all(data).ok()?;
+    let bytes = writer.finish().ok()?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+const BROTLI_QUALITY: i32 = 6;
+const BROTLI_LGWIN: i32 = 22;
+
+const STATIC_CACHE_MAX_ENTRIES: usize = 256;
 const STATIC_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const STATIC_CACHE_MAX_FILE: usize = 8 * 1024 * 1024;
+/// Each cached file can hold its raw bytes plus a gzip and a brotli variant,
+/// each no larger than the source. Charging that worst case keeps the whole
+/// cache, not just the identity copies, inside [`STATIC_CACHE_MAX_BYTES`].
+fn static_cache_cost(len: usize) -> usize {
+    len.saturating_mul(3)
+}
 
 struct StaticCache {
     entries: HashMap<PathBuf, Arc<CachedStatic>>,
@@ -1900,6 +2034,7 @@ async fn load_static_cached(path: &Path) -> Option<Arc<CachedStatic>> {
             modified,
             data: Arc::new(data),
             gzip: OnceLock::new(),
+            brotli: OnceLock::new(),
             etag,
         }));
     }
@@ -1909,27 +2044,33 @@ async fn load_static_cached(path: &Path) -> Option<Arc<CachedStatic>> {
         modified,
         data: Arc::new(data),
         gzip: OnceLock::new(),
+        brotli: OnceLock::new(),
         etag,
     });
     if entry.data.len() <= STATIC_CACHE_MAX_FILE {
         if let Ok(mut cache) = static_cache().lock() {
             if let Some(previous) = cache.entries.remove(path) {
-                cache.bytes = cache.bytes.saturating_sub(previous.data.len());
+                cache.bytes = cache
+                    .bytes
+                    .saturating_sub(static_cache_cost(previous.data.len()));
                 cache.order.retain(|key| key != path);
             }
+            let cost = static_cache_cost(entry.data.len());
             while !cache.entries.is_empty()
                 && (cache.entries.len() >= STATIC_CACHE_MAX_ENTRIES
-                    || cache.bytes + entry.data.len() > STATIC_CACHE_MAX_BYTES)
+                    || cache.bytes + cost > STATIC_CACHE_MAX_BYTES)
             {
                 if cache.order.is_empty() {
                     break;
                 }
                 let oldest = cache.order.remove(0);
                 if let Some(removed) = cache.entries.remove(&oldest) {
-                    cache.bytes = cache.bytes.saturating_sub(removed.data.len());
+                    cache.bytes = cache
+                        .bytes
+                        .saturating_sub(static_cache_cost(removed.data.len()));
                 }
             }
-            cache.bytes += entry.data.len();
+            cache.bytes += cost;
             cache.order.push(path.to_path_buf());
             cache.entries.insert(path.to_path_buf(), Arc::clone(&entry));
         }
@@ -1997,9 +2138,12 @@ fn clear_web_cookie_header(secure: bool) -> String {
     header
 }
 
-/// The browser `Origin` (if sent) must address this host or the configured
-/// public URL, and `Sec-Fetch-Site: cross-site` is refused outright. Header
-/// values are compared as text; forwarded client IPs are never trusted.
+/// The browser `Origin` (if sent) must address this origin or the configured
+/// public URL, and `Sec-Fetch-Site: cross-site` is refused outright. Scheme,
+/// host and port all take part in the comparison: `http` and `https` are
+/// different origins, and a different port is a different origin. Default
+/// ports are normalised so an omitted port matches the explicit default.
+/// Forwarded client IPs are never trusted.
 fn web_origin_allowed(headers: &RequestHeaders, public_url: Option<&str>) -> bool {
     if headers.fetch_site.as_deref() == Some("cross-site") {
         return false;
@@ -2007,40 +2151,85 @@ fn web_origin_allowed(headers: &RequestHeaders, public_url: Option<&str>) -> boo
     let Some(origin) = headers.origin.as_deref() else {
         return true;
     };
-    let Some(origin_host) = url_host(origin) else {
+    let Some(origin_parts) = parse_origin(origin) else {
         return false;
     };
-    if headers
-        .host
-        .as_deref()
-        .is_some_and(|host| host_matches(&origin_host, host))
+    if public_url
+        .and_then(parse_origin)
+        .is_some_and(|expected| expected == origin_parts)
     {
         return true;
     }
-    public_url
-        .and_then(url_host)
-        .is_some_and(|host| host_matches(&origin_host, &host))
+    request_origin(headers, public_url).is_some_and(|request| request == origin_parts)
 }
 
-fn url_host(raw: &str) -> Option<String> {
-    let (_, rest) = raw.split_once("://")?;
+/// `(scheme, host, effective port)` of a full URL, lowercased; `None` when the
+/// scheme is missing/unknown or the authority is malformed.
+fn parse_origin(raw: &str) -> Option<(String, String, u16)> {
+    let (scheme, rest) = raw.split_once("://")?;
+    let scheme = scheme.trim().to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
     let authority = rest.split(['/', '?', '#']).next()?.trim();
-    let host = authority.rsplit('@').next()?.trim();
+    let host_port = authority.rsplit('@').next()?.trim();
+    let (host, port) = split_host_port(host_port)?;
+    let host = host.to_ascii_lowercase();
     if host.is_empty() {
         return None;
     }
-    Some(host.to_ascii_lowercase())
+    let port = port.unwrap_or(if scheme == "https" { 443 } else { 80 });
+    Some((scheme, host, port))
 }
 
-fn host_matches(origin: &str, expected: &str) -> bool {
-    let normalize = |value: &str| {
-        let mut host = value.trim().to_ascii_lowercase();
-        if host.ends_with(":443") || host.ends_with(":80") {
-            host.truncate(host.len() - 4);
+/// Split a `Host` authority into host and optional port, keeping IPv6
+/// brackets out of the port split. A bare port (empty host) is rejected.
+fn split_host_port(value: &str) -> Option<(&str, Option<u16>)> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Some(rest) = value.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        let port = match tail.strip_prefix(':') {
+            Some(port) if !port.is_empty() => Some(port.parse().ok()?),
+            Some(_) => return None,
+            None if tail.is_empty() => None,
+            None => return None,
+        };
+        return Some((host, port));
+    }
+    match value.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => {
+            if host.is_empty() {
+                return None;
+            }
+            let port = if port.is_empty() {
+                None
+            } else {
+                Some(port.parse().ok()?)
+            };
+            Some((host, port))
         }
-        host
-    };
-    normalize(origin) == normalize(expected)
+        Some(_) => None,
+        None => Some((value, None)),
+    }
+}
+
+/// Effective origin of this request from `Host` plus the scheme the configured
+/// public URL implies (the daemon itself serves plain HTTP behind a proxy).
+fn request_origin(
+    headers: &RequestHeaders,
+    public_url: Option<&str>,
+) -> Option<(String, String, u16)> {
+    let host_port = headers.host.as_deref()?.trim();
+    let (host, port) = split_host_port(host_port)?;
+    let scheme = public_url
+        .and_then(parse_origin)
+        .map(|(scheme, _, _)| scheme)
+        .unwrap_or_else(|| "http".to_string());
+    let port = port.unwrap_or(if scheme == "https" { 443 } else { 80 });
+    Some((scheme, host.to_ascii_lowercase(), port))
 }
 
 fn web_error(err: &anyhow::Error) -> (u16, &'static str) {
@@ -2714,9 +2903,33 @@ async fn events(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     filter: Option<HashSet<String>>,
 ) -> Result<()> {
+    events_with_heartbeat(daemon, writer, filter, SSE_HEARTBEAT).await
+}
+
+/// SSE heartbeat interval: a comment frame keeps half-open connections
+/// detectable without emitting a data event.
+const SSE_HEARTBEAT: Duration = Duration::from_secs(15);
+
+async fn events_with_heartbeat(
+    daemon: Arc<Daemon>,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    filter: Option<HashSet<String>>,
+    heartbeat: Duration,
+) -> Result<()> {
     // Subscribe before the client can observe the response headers; otherwise
     // an event emitted right after the connection opens can be missed.
-    let mut rx = daemon.bus.subscribe();
+    let rx = daemon.bus.subscribe();
+    stream_events(rx, writer, filter, heartbeat).await
+}
+
+/// The receive/write loop behind `/events`, split from the daemon so tests can
+/// drive it with a small channel and a short heartbeat.
+async fn stream_events(
+    mut rx: tokio::sync::broadcast::Receiver<Notification>,
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    filter: Option<HashSet<String>>,
+    heartbeat: Duration,
+) -> Result<()> {
     write_bytes(
         writer,
         format!(
@@ -2726,19 +2939,33 @@ async fn events(
     )
     .await?;
     write_bytes(writer, b": connected\n\n").await?;
+    let mut ping = tokio::time::interval(heartbeat);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ping.tick().await;
     loop {
-        match rx.recv().await {
-            Ok(notification) => {
-                if !notification_matches(&notification, filter.as_ref()) {
-                    continue;
+        tokio::select! {
+            _ = ping.tick() => {
+                write_bytes(writer, b": ping\n\n").await?;
+            }
+            received = rx.recv() => match received {
+                Ok(notification) => {
+                    if !notification_matches(&notification, filter.as_ref()) {
+                        continue;
+                    }
+                    write_event(writer, &notification).await?;
                 }
-                write_event(writer, &notification).await?;
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                crate::server::BUS_LAG.lagged(skipped as usize);
-                continue;
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    crate::server::BUS_LAG.lagged(skipped as usize);
+                    // Tell this connection its stream may have holes so the
+                    // client can resynchronise, even when it filters sessions.
+                    let note = Notification::new(
+                        "stream.lagged",
+                        json!({ "skipped": skipped }),
+                    );
+                    write_event(writer, &note).await?;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
         }
     }
     Ok(())
@@ -2770,11 +2997,8 @@ fn notification_matches(notification: &Notification, filter: Option<&HashSet<Str
     let Some(filter) = filter else {
         return true;
     };
-    if notification.method == "stream.lagged" {
-        // A filtered SSE stream must not trigger resyncs for sessions it is
-        // not subscribed to; the lag may belong to another session entirely.
-        return false;
-    }
+    // `stream.lagged` is written directly by the SSE loop, not routed through
+    // this filter, so every connection sees its own lag notice.
     let id = notification
         .params
         .get("session_id")
@@ -2813,12 +3037,22 @@ fn parse_query(query: &str) -> BTreeMap<String, Vec<String>> {
 }
 
 fn percent_decode(value: &str) -> String {
+    percent_decode_inner(value, true)
+}
+
+/// Percent-decode a path segment without the form-encoding `+` rule: a `+` in
+/// `/assets/a+b.js` is a literal character in the file name.
+fn percent_decode_path(value: &str) -> String {
+    percent_decode_inner(value, false)
+}
+
+fn percent_decode_inner(value: &str, plus_as_space: bool) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'+' => {
+            b'+' if plus_as_space => {
                 out.push(b' ');
                 index += 1;
             }
@@ -4105,9 +4339,9 @@ mod tests {
         // An unfiltered stream (`all=1` or no session filter) still receives
         // the lag notice so it knows to resync.
         assert!(notification_matches(&lagged, None));
-        // A stream scoped to specific sessions drops it: the lag may belong
-        // to another session entirely.
-        assert!(!notification_matches(&lagged, Some(&filter)));
+        // The SSE loop writes `stream.lagged` itself, bypassing the filter, so
+        // a session-scoped stream still gets its own lag notice.
+        assert!(notification_matches(&lagged, Some(&filter)));
 
         // Normal session-scoped notifications keep filtering by session id.
         let mine = Notification::new("session.event", json!({ "session_id": "s1" }));
@@ -4829,6 +5063,13 @@ mod tests {
         read_http_response(&mut stream).await
     }
 
+    fn brotli_decode(bytes: &[u8]) -> Vec<u8> {
+        let mut input: &[u8] = bytes;
+        let mut out = Vec::new();
+        brotli::BrotliDecompress(&mut input, &mut out).expect("brotli body decodes");
+        out
+    }
+
     struct WebTestDaemon {
         dir: PathBuf,
         port: u16,
@@ -4859,6 +5100,19 @@ mod tests {
             b"console.log('eikasia')",
         )
         .expect("asset");
+        // A wasm module is compressible; a PNG is already compressed and must
+        // stay identity regardless of Accept-Encoding.
+        std::fs::write(
+            web_dir.join("assets/module-abc123.wasm"),
+            b"\0asm\x01\0\0\0eikasia wasm module with repeated text \
+              eikasia wasm module with repeated text eikasia wasm module",
+        )
+        .expect("wasm");
+        std::fs::write(
+            web_dir.join("assets/pic-abc123.png"),
+            b"\x89PNG\r\n\x1a\nnot really a png but an opaque binary blob",
+        )
+        .expect("png");
         std::fs::write(dir.join("secret.txt"), b"top secret").expect("secret");
         let port = {
             let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("probe");
@@ -5344,6 +5598,13 @@ mod tests {
         assert_eq!(status, 200, "{head}");
         assert!(body.contains("eikasia test"), "{body}");
 
+        // A missing asset with an extension is a real 404 even when the
+        // browser asks for HTML; it must not be replaced by the SPA shell.
+        let (status, head, body) =
+            send_http(daemon.port, &req("/assets/missing.js", "text/html")).await;
+        assert_eq!(status, 404, "{head}");
+        assert!(!body.contains("eikasia test"), "{body}");
+
         // API paths are never swallowed by the SPA fallback.
         let (status, _, _) = send_http(daemon.port, &req("/api/v1/unknown", "*/*")).await;
         assert_eq!(status, 401);
@@ -5404,14 +5665,15 @@ mod tests {
             .to_string();
         assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
 
-        // gzip request: compressed bytes, declared encoding, different tag.
+        // gzip request with br absent: compressed bytes, declared encoding,
+        // different tag. Brotli preference is covered by its own test.
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
             .await
             .expect("connect");
         let request = raw(
             "GET",
             "/assets/app-abc123.js",
-            "Accept-Encoding: gzip, br\r\n",
+            "Accept-Encoding: gzip\r\n",
         );
         stream
             .write_all(request.as_bytes())
@@ -5496,6 +5758,344 @@ mod tests {
         );
     }
 
+    #[test]
+    fn static_encoding_negotiation_handles_q_values_wildcards_and_case() {
+        // No header means identity: compression is opt-in.
+        assert_eq!(negotiated_encoding(None), StaticEncoding::Identity);
+        assert_eq!(negotiated_encoding(Some("")), StaticEncoding::Identity);
+        assert_eq!(
+            negotiated_encoding(Some("gzip, deflate, br")),
+            StaticEncoding::Brotli
+        );
+        // Brotli wins on equal weight and loses only when gzip is strictly
+        // heavier or br is refused.
+        assert_eq!(
+            negotiated_encoding(Some("br, gzip")),
+            StaticEncoding::Brotli
+        );
+        assert_eq!(
+            negotiated_encoding(Some("BR;q=0.8, gzip;q=0.5")),
+            StaticEncoding::Brotli
+        );
+        assert_eq!(
+            negotiated_encoding(Some("br;q=0, gzip")),
+            StaticEncoding::Gzip
+        );
+        assert_eq!(
+            negotiated_encoding(Some("br;q=0, gzip;q=0")),
+            StaticEncoding::Identity
+        );
+        assert_eq!(
+            negotiated_encoding(Some("x-gzip;q=1, br;q=0.5")),
+            StaticEncoding::Gzip
+        );
+        assert_eq!(negotiated_encoding(Some("gzip")), StaticEncoding::Gzip);
+        // A wildcard covers unnamed codings, but an explicit refusal beats it.
+        assert_eq!(
+            negotiated_encoding(Some("*")),
+            StaticEncoding::Brotli
+        );
+        assert_eq!(
+            negotiated_encoding(Some("br;q=0, *")),
+            StaticEncoding::Gzip
+        );
+        assert_eq!(
+            negotiated_encoding(Some("br;q=0, gzip;q=0, *")),
+            StaticEncoding::Identity
+        );
+        // Unknown codings and a garbage q leave identity as the fallback.
+        assert_eq!(
+            negotiated_encoding(Some("deflate, zstd")),
+            StaticEncoding::Identity
+        );
+        assert_eq!(
+            negotiated_encoding(Some("br;q=not-a-number, gzip")),
+            StaticEncoding::Gzip
+        );
+        // Explicit identity outranks a lower-weighted coding.
+        assert_eq!(
+            negotiated_encoding(Some("br;q=0.5, identity;q=0.9")),
+            StaticEncoding::Identity
+        );
+    }
+
+    #[test]
+    fn static_compressible_includes_wasm_and_text_but_skips_pressed_formats() {
+        for mime in [
+            "text/html; charset=utf-8",
+            "text/javascript; charset=utf-8",
+            "text/css; charset=utf-8",
+            "application/json",
+            "application/wasm",
+            "image/svg+xml",
+            "application/xml",
+            "application/manifest+json",
+        ] {
+            assert!(static_compressible(mime), "{mime}");
+        }
+        for mime in [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+            "font/woff",
+            "font/woff2",
+            "application/octet-stream",
+        ] {
+            assert!(!static_compressible(mime), "{mime}");
+        }
+    }
+
+    #[test]
+    fn cached_static_reuses_compressed_variants_and_keeps_tags_distinct() {
+        // Repetitive text compresses; the exact payload must round-trip.
+        let payload = "eikasia wasm and js module payload; ".repeat(512).into_bytes();
+        let entry = CachedStatic {
+            len: payload.len() as u64,
+            modified: None,
+            data: Arc::new(payload.clone()),
+            gzip: OnceLock::new(),
+            brotli: OnceLock::new(),
+            etag: static_etag(&payload),
+        };
+        let br_first = entry.brotli_data().expect("brotli variant").to_vec();
+        let br_second = entry.brotli_data().expect("brotli variant").to_vec();
+        assert_eq!(br_first, br_second, "brotli result is memoised as-is");
+        assert!(
+            br_first.len() < payload.len(),
+            "brotli must shrink repetitive text"
+        );
+        let gz = entry.gzip_data().expect("gzip variant");
+        assert!(gz.len() < payload.len());
+        let mut decoded = Vec::new();
+        brotli::BrotliDecompress(&mut br_first.as_slice(), &mut decoded).expect("brotli decodes");
+        assert_eq!(decoded, payload);
+        assert!(
+            br_first.len() <= gz.len(),
+            "brotli should not lose to gzip on text: {} vs {}",
+            br_first.len(),
+            gz.len()
+        );
+        // Each representation must carry a distinct strong validator.
+        let identity_tag = entry.etag_for(StaticEncoding::Identity);
+        let gzip_tag = entry.etag_for(StaticEncoding::Gzip);
+        let brotli_tag = entry.etag_for(StaticEncoding::Brotli);
+        assert_ne!(identity_tag, gzip_tag);
+        assert_ne!(identity_tag, brotli_tag);
+        assert_ne!(gzip_tag, brotli_tag);
+        assert!(brotli_tag.ends_with("-br\"") && brotli_tag.starts_with('"'));
+        assert!(gzip_tag.ends_with("-gz\"") && gzip_tag.starts_with('"'));
+        // Both variants come from the same raw file, so both tags share the
+        // same digest prefix.
+        assert_eq!(
+            brotli_tag.trim_end_matches("-br\""),
+            gzip_tag.trim_end_matches("-gz\"")
+        );
+    }
+
+    #[tokio::test]
+    async fn web_static_negotiates_brotli_over_gzip_and_isolates_variants() {
+        let daemon = start_web_daemon("web-br").await;
+        let port = daemon.port;
+        let raw = |method: &str, path: &str, extra: &str| {
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: */*\r\n\
+                 Connection: close\r\n{extra}\r\n",
+                port
+            )
+        };
+        let send_bytes = |request: String| async move {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .expect("connect");
+            stream
+                .write_all(request.as_bytes())
+                .await
+                .expect("write");
+            stream.flush().await.expect("flush");
+            read_http_response_bytes(&mut stream).await
+        };
+        let send_head = |request: String| async move {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .expect("connect");
+            stream
+                .write_all(request.as_bytes())
+                .await
+                .expect("write");
+            stream.flush().await.expect("flush");
+            read_http_response_head(&mut stream).await
+        };
+
+        let (status, head, body) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: gzip, deflate, br\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: br"), "{head}");
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+        let br_tag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("br etag")
+            .trim()
+            .to_string();
+        assert!(br_tag.ends_with("-br\""), "{br_tag}");
+        let declared: usize = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse().ok())
+            .expect("declared length");
+        assert_eq!(declared, body.len(), "{head}");
+        let decoded = brotli_decode(&body);
+        assert_eq!(decoded, b"console.log('eikasia')");
+
+        // gzip must remain available for clients without br.
+        let (status, head, body) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: gzip\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: gzip"), "{head}");
+        assert!(!head.contains("Content-Encoding: br"), "{head}");
+        let gzip_tag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("gzip etag")
+            .trim()
+            .to_string();
+        assert_ne!(gzip_tag, br_tag);
+        use std::io::Read as _;
+        let mut decoded = String::new();
+        flate2::read::GzDecoder::new(body.as_slice())
+            .read_to_string(&mut decoded)
+            .expect("gzip body decodes");
+        assert_eq!(decoded, "console.log('eikasia')");
+
+        // identity tag stays separate, and a refused br falls back to gzip.
+        let (status, head, body) =
+            send_bytes(raw("GET", "/assets/app-abc123.js", "")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("content-encoding"),
+            "{head}"
+        );
+        let identity_tag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("ETag: "))
+            .expect("identity etag")
+            .trim()
+            .to_string();
+        assert_ne!(identity_tag, br_tag);
+        assert_ne!(identity_tag, gzip_tag);
+        assert_eq!(body, b"console.log('eikasia')");
+
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: br;q=0, gzip;q=0.6\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: gzip"), "{head}");
+
+        // A wildcard offers br, and q=0 on both leaves identity.
+        let (status, head, _) =
+            send_bytes(raw("GET", "/assets/app-abc123.js", "Accept-Encoding: *\r\n")).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: br"), "{head}");
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: br;q=0, gzip;q=0\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("content-encoding"),
+            "{head}"
+        );
+
+        // 304 must only answer for the representation that was requested.
+        let (status, head, body) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            &format!("Accept-Encoding: br\r\nIf-None-Match: {br_tag}\r\n"),
+        ))
+        .await;
+        assert_eq!(status, 304, "{head}");
+        assert!(body.is_empty(), "{body:?}");
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+        // The identity tag must not 304 a br response (or the reverse).
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            &format!("Accept-Encoding: br\r\nIf-None-Match: {identity_tag}\r\n"),
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: br"), "{head}");
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/app-abc123.js",
+            &format!("If-None-Match: {gzip_tag}\r\n"),
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+
+        // HEAD with br carries the compressed length and no body bytes.
+        let (status, head, body) = send_head(raw(
+            "HEAD",
+            "/assets/app-abc123.js",
+            "Accept-Encoding: br\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Encoding: br"), "{head}");
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+        assert!(body.is_empty(), "{body:?}");
+        let head_len: usize = head
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .and_then(|value| value.trim().parse().ok())
+            .expect("head length");
+        assert!(head_len > 0, "{head}");
+
+        // application/wasm is compressible and served with its own type.
+        let (status, head, body) = send_bytes(raw(
+            "GET",
+            "/assets/module-abc123.wasm",
+            "Accept-Encoding: br\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Type: application/wasm"), "{head}");
+        assert!(head.contains("Content-Encoding: br"), "{head}");
+        let wasm = brotli_decode(&body);
+        assert!(wasm.starts_with(b"\0asm"), "{wasm:?}");
+
+        // Already-compressed formats stay identity even when br is accepted.
+        let (status, head, _) = send_bytes(raw(
+            "GET",
+            "/assets/pic-abc123.png",
+            "Accept-Encoding: br, gzip\r\n",
+        ))
+        .await;
+        assert_eq!(status, 200, "{head}");
+        assert!(head.contains("Content-Type: image/png"), "{head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("content-encoding"),
+            "{head}"
+        );
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+    }
+
     #[tokio::test]
     async fn web_workspace_round_trips_through_the_shared_file() {
         let daemon = start_web_daemon("web-workspace").await;
@@ -5551,5 +6151,200 @@ mod tests {
             serde_json::from_str::<Value>(&body).unwrap()["result"]["sessions"],
             json!([])
         );
+    }
+
+    #[test]
+    fn web_origin_requires_matching_scheme_host_and_port() {
+        let req = |origin: &str, host: Option<&str>| RequestHeaders {
+            origin: Some(origin.to_string()),
+            host: host.map(str::to_string),
+            ..RequestHeaders::default()
+        };
+        let public = Some("https://eikasia.example.test");
+        assert!(web_origin_allowed(
+            &req("https://eikasia.example.test", Some("127.0.0.1:7421")),
+            public
+        ));
+        // Default port is equivalent to the omitted port.
+        assert!(web_origin_allowed(
+            &req("https://eikasia.example.test:443", Some("127.0.0.1")),
+            public
+        ));
+        // Cross-scheme and cross-port are different origins.
+        assert!(!web_origin_allowed(
+            &req("http://eikasia.example.test", Some("127.0.0.1:7421")),
+            public
+        ));
+        assert!(!web_origin_allowed(
+            &req("https://eikasia.example.test:8443", Some("127.0.0.1:7421")),
+            public
+        ));
+
+        let local = Some("http://127.0.0.1:7421");
+        assert!(web_origin_allowed(
+            &req("http://127.0.0.1:7421", Some("127.0.0.1:7421")),
+            local
+        ));
+        assert!(!web_origin_allowed(
+            &req("http://127.0.0.1:7422", Some("127.0.0.1:7421")),
+            local
+        ));
+        assert!(!web_origin_allowed(
+            &req("https://127.0.0.1:7421", Some("127.0.0.1:7421")),
+            local
+        ));
+    }
+
+    #[tokio::test]
+    async fn head_before_any_compressed_variant_skips_compression() {
+        let daemon = start_web_daemon("web-head-skip").await;
+        let head_request = format!(
+            "HEAD /assets/app-abc123.js HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+             Accept: */*\r\nAccept-Encoding: br\r\nConnection: close\r\n\r\n",
+            daemon.port
+        );
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+            .await
+            .expect("connect");
+        stream
+            .write_all(head_request.as_bytes())
+            .await
+            .expect("write");
+        stream.flush().await.expect("flush");
+        let (status, head, body) = read_http_response_head(&mut stream).await;
+        assert_eq!(status, 200, "{head}");
+        assert!(body.is_empty(), "{body:?}");
+        // No variant exists yet, so HEAD answers the identity representation
+        // rather than paying for compression it cannot send.
+        assert!(
+            !head.to_ascii_lowercase().contains("content-encoding"),
+            "{head}"
+        );
+        assert!(head.contains("Content-Length: 22"), "{head}");
+        assert!(head.contains("Vary: Accept-Encoding"), "{head}");
+    }
+
+    async fn read_sse_until(
+        client: &mut tokio::net::TcpStream,
+        needle: &str,
+        buf: &mut Vec<u8>,
+    ) {
+        use tokio::io::AsyncReadExt as _;
+        let mut chunk = [0u8; 1024];
+        let start = std::time::Instant::now();
+        while !String::from_utf8_lossy(buf).contains(needle) {
+            assert!(
+                start.elapsed() < Duration::from_millis(2000),
+                "never saw {needle}: {:?}",
+                String::from_utf8_lossy(buf)
+            );
+            let n = tokio::time::timeout(Duration::from_millis(500), client.read(&mut chunk))
+                .await
+                .expect("read timeout")
+                .expect("read");
+            assert!(n > 0, "stream closed before {needle}");
+            buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_sends_heartbeat_and_lagged_frame_even_when_filtered() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client =
+            tokio::spawn(async move { tokio::net::TcpStream::connect(addr).await.unwrap() });
+        let (server, _) = listener.accept().await.unwrap();
+        let mut client = client.await.unwrap();
+        let (_read, mut write) = server.into_split();
+
+        let (tx, rx) = tokio::sync::broadcast::channel(1);
+        let filter: HashSet<String> = HashSet::from(["s1".to_string()]);
+        let task = tokio::spawn(async move {
+            stream_events(rx, &mut write, Some(filter), Duration::from_millis(40)).await
+        });
+
+        let mut got = Vec::new();
+        read_sse_until(&mut client, ": ping\n\n", &mut got).await;
+
+        // Overflow the capacity-1 channel while the stream is idle; the lag
+        // notice must reach even a session-filtered connection.
+        let note = Notification::new("session.event", json!({"session_id": "s2"}));
+        tx.send(note.clone()).unwrap();
+        tx.send(note).unwrap();
+        read_sse_until(&mut client, "stream.lagged", &mut got).await;
+        assert!(String::from_utf8_lossy(&got).contains("\"skipped\":1"));
+
+        drop(tx);
+        let outcome = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("stream loop exits after bus closes")
+            .expect("join");
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn over_limit_expect_continue_closes_without_a_second_response() {
+        let daemon = start_web_daemon("http-expect").await;
+        let cookie = login_cookie(&daemon).await;
+        let cases = [
+            (
+                "rpc",
+                format!(
+                    "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+                     Content-Type: application/json\r\nContent-Length: 9000000\r\n\
+                     Expect: 100-continue\r\n\r\n",
+                    daemon.port, daemon.token
+                ),
+            ),
+            (
+                "web-login",
+                format!(
+                    "POST /web/login HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\
+                     Origin: https://eikasia.example.test\r\nContent-Type: application/json\r\n\
+                     Content-Length: 9000000\r\nExpect: 100-continue\r\n\r\n",
+                    daemon.port
+                ),
+            ),
+            (
+                "web-uploads",
+                format!(
+                    "POST /web/uploads HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {}\r\n\
+                     Origin: https://eikasia.example.test\r\nX-Eikasia-Web: 1\r\n\
+                     Content-Type: image/png\r\nContent-Length: 70000000\r\n\
+                     Expect: 100-continue\r\n\r\n",
+                    daemon.port, cookie
+                ),
+            ),
+        ];
+        for (label, head) in cases {
+            let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", daemon.port))
+                .await
+                .expect("connect");
+            // Pipeline a second request after the oversized declared body.
+            stream
+                .write_all(format!("{head}GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())
+                .await
+                .expect("write");
+            stream.flush().await.expect("flush");
+            let (status, response_head, _) = read_http_response_bytes(&mut stream).await;
+            assert_eq!(status, 413, "{label}: {response_head}");
+            assert!(response_head.contains("Connection: close"), "{label}: {response_head}");
+            assert!(!response_head.contains("100 Continue"), "{label}: {response_head}");
+            let mut extra = Vec::new();
+            let mut buf = [0u8; 64];
+            loop {
+                match tokio::time::timeout(
+                    Duration::from_millis(500),
+                    stream.read(&mut buf),
+                )
+                .await
+                {
+                    Ok(Ok(0)) | Err(_) => break,
+                    Ok(Ok(n)) => extra.extend_from_slice(&buf[..n]),
+                    Ok(Err(_)) => break,
+                }
+            }
+            assert!(extra.is_empty(), "{label}: pipelined bytes answered: {extra:?}");
+        }
     }
 }

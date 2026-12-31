@@ -1,39 +1,81 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { Event as SessionEvent } from "../../../clients/ts/src/index.ts";
 import { Panel, EmptyState } from "../components/Panel";
 import { useRuntimeActions, useRuntimeSelector } from "../state/runtime";
-import { eventSearchText } from "../transcript/Transcript";
+import { cachedEventSearchText } from "../transcript/Transcript";
 import { useActiveSession } from "./common";
+
+type SearchRow = { event: SessionEvent; text: string };
 
 export function SearchPanel({ context }: { context: Record<string, unknown> }) {
   const { dispatch, closePanel } = useRuntimeActions();
   const active = useActiveSession();
   const sessionId = (typeof context.sessionId === "string" ? context.sessionId : null) ?? active.sessionId;
-  const transcript = useRuntimeSelector((state) =>
-    sessionId ? state.transcripts[sessionId] : undefined,
+  // Subscribe to the events array only: toolStatus/approval updates rebuild
+  // the transcript object but leave `events` untouched.
+  const events = useRuntimeSelector((state) =>
+    sessionId ? state.transcripts[sessionId]?.events : undefined,
   );
   const uiSearch = useRuntimeSelector((state) => state.ui.search);
   const initial = typeof context.query === "string" ? context.query : uiSearch;
   const [query, setQuery] = useState(initial);
   const needle = query.trim().toLowerCase();
+  const corpusRef = useRef<{ events: SessionEvent[]; rows: SearchRow[] } | null>(null);
 
-  // Build the per-event search corpus once per transcript change, then filter
-  // it in memory on each keystroke instead of re-serialising payloads each time.
+  // Build the per-event search corpus incrementally: appending events keeps
+  // the previous rows (and their per-event search-text cache), so a stream
+  // delta costs O(new events) instead of re-serialising the whole window;
+  // keystrokes only filter this in-memory corpus.
   const searchRows = useMemo(() => {
-    if (!transcript) return [];
-    return transcript.events
-      .filter(
-        (event) =>
-          event.kind !== "permission_evaluated" && event.kind !== "snapshot",
-      )
-      .map((event) => ({ event, text: eventSearchText(event, "") }));
-  }, [transcript]);
+    if (!events) return [];
+    const previous = corpusRef.current;
+    if (previous && previous.events === events) return previous.rows;
+    let rows: SearchRow[];
+    if (
+      previous &&
+      previous.events.length > 0 &&
+      events.length > previous.events.length &&
+      previous.events[0] === events[0] &&
+      previous.events[previous.events.length - 1] === events[previous.events.length - 1]
+    ) {
+      let samePrefix = true;
+      for (let i = 0; i < previous.events.length; i += 1) {
+        if (previous.events[i] !== events[i]) {
+          samePrefix = false;
+          break;
+        }
+      }
+      if (!samePrefix) {
+        // A row was replaced in place; rebuild rather than keep stale text.
+        const rows: SearchRow[] = [];
+        for (const event of events) {
+          if (event.kind === "permission_evaluated" || event.kind === "snapshot") continue;
+          rows.push({ event, text: cachedEventSearchText(event, "") });
+        }
+        corpusRef.current = { events, rows };
+        return rows;
+      }
+      const appended: SearchRow[] = [];
+      for (let i = previous.events.length; i < events.length; i += 1) {
+        const event = events[i];
+        if (event.kind === "permission_evaluated" || event.kind === "snapshot") continue;
+        appended.push({ event, text: cachedEventSearchText(event, "") });
+      }
+      rows = appended.length ? previous.rows.concat(appended) : previous.rows;
+    } else {
+      rows = [];
+      for (const event of events) {
+        if (event.kind === "permission_evaluated" || event.kind === "snapshot") continue;
+        rows.push({ event, text: cachedEventSearchText(event, "") });
+      }
+    }
+    corpusRef.current = { events, rows };
+    return rows;
+  }, [events]);
 
   const matches = useMemo(() => {
     if (!needle) return [];
-    return searchRows.filter(
-      ({ event, text }) =>
-        text.includes(needle) || event.kind.toLowerCase().includes(needle),
-    );
+    return searchRows.filter(({ text }) => text.includes(needle));
   }, [needle, searchRows]);
 
   if (!sessionId) {
@@ -46,7 +88,9 @@ export function SearchPanel({ context }: { context: Record<string, unknown> }) {
 
   const jump = (seq: number) => {
     closePanel();
-    setTimeout(() => document.getElementById(`event-${seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+    // The Transcript owns window expansion, folded tool_result resolution and
+    // pane-scoped DOM lookup; a document-wide id lookup can hit another pane.
+    dispatch({ type: "ui/historyJump", sessionId, seq });
   };
 
   return (
@@ -91,7 +135,7 @@ export function SearchPanel({ context }: { context: Record<string, unknown> }) {
       {needle && matches.length === 0 ? <EmptyState title="No matches" body="Try a shorter or different search." /> : null}
       <div className="list">
         {matches.slice(0, 80).map(({ event, text }) => {
-          const index = text.toLowerCase().indexOf(needle);
+          const index = text.indexOf(needle);
           const start = Math.max(0, index - 60);
           const snippet = index >= 0 ? text.slice(start, start + 240) : text.slice(0, 180);
           return (

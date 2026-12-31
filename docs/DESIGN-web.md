@@ -87,11 +87,14 @@ public_url = "https://eikasia.example.com"  # 已有：HTTPS 下用于 Secure co
   - 设置 `web_dir` 时，`web_password` 必须非空（不能匿名提供 owner UI）。
   - 只设置 `web_password`、不设置 `web_dir` 合法：仅启用 `/web/*` 与 cookie 认证 API，
     静态页面可由外部自托管；启动时日志提示。
-  - 启动绑定 HTTP 后检查 `web_dir` 是否存在且含 `index.html`；失败直接报错退出，避免
-    "能打开但 404" 的静默失败。热重载后若目录失效，请求返回 `503` 并记录日志。
-- `public_url` 以 `https://` 开头时，Web cookie 加 `Secure`。没有 `public_url` 但经
-  HTTPS 反代时浏览器仍可登录（cookie 不带 Secure），文档要求公网部署务必设置
-  `public_url`；不要信任 `X-Forwarded-Proto` 来做认证判断。
+  - 启动时在绑定 HTTP 之前检查 `web_dir` 是否含 `index.html`；配置了 `web_dir` 但目录
+    缺失或无 `index.html` 直接报错退出，避免"能打开但 404"的静默失败。未配置 `web_dir`
+    时仅打印 `disabled static shell` 日志并继续提供 API；请求静态路径返回 `404`。
+    运行期间目录不可读（例如热重载后失效）返回 `503 web client unavailable`；配置了目录
+    但文件不存在仍按静态路由规则返回 `404`。
+- `public_url` 以 `https://` 开头（大小写不敏感）时，Web cookie 加 `Secure`；
+  未设置或为 `http://` 时不加 `Secure`。经 HTTPS 反代但未设置 https `public_url` 时浏览器仍可
+  登录，文档要求公网部署务必设置 `public_url`；不要信任 `X-Forwarded-Proto` 来做认证判断。
 - 密码热重载：配置重载后新密码立即生效；旧 cookie session 因 `password_tag` 不匹配自动
   失效（见 §5.1）。
 
@@ -200,13 +203,16 @@ CREATE TABLE IF NOT EXISTS web_sessions (
 Set-Cookie: eikasia_web_session=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000[; Secure]
 ```
 
-  `Secure` 条件同 `public_url` 以 `https://` 开头。登出写
+  `Secure` 条件同 `public_url` 以 `https://` 开头；未配置或为 `http://`
+  时不带 `Secure`。登出写
   `Max-Age=0` 清除 cookie 并删除数据库行。
 
 - 登出：`POST /web/logout` 需要 cookie + CSRF header；删除当前 session 行并清 cookie。
 - 会话表持久化在现有 SQLite（`crates/eikasiad/src/store.rs`），daemon 重启后 cookie 仍有效，
   直到过期、登出或密码更换。Web UI 不提供 pairing code 兑换入口；pairing 管理界面
   属于 owner 功能（见 §5.4）。
+  注意区分 `/share/<id>` guest 登录 cookie：它只保存在进程内存，daemon 重启后 guest 需重新
+  输入分享密码，而分享本身及其密码在撤销前仍然有效。
 
 ### 5.2 cookie 鉴权范围
 
@@ -306,6 +312,14 @@ bearer）鉴权。
 - 安全：percent-decode 后拒绝 `..`、绝对路径、NUL、符号链接逃逸（`canonicalize` 后必须
   仍在 canonical `web_dir` 下）；目录请求不列目录；仅允许 `GET`/`HEAD`。
 - `web_dir` 未配置时上述静态路径返回 404（API 仍可用）。
+- 静态文件按 `Accept-Encoding` 协商 Brotli/gzip（支持 q 值、`q=0` 拒绝与通配符；权重相同时
+  优先 Brotli），响应带 `Vary: Accept-Encoding` 与按编码区分的强 ETag（`-br`/`-gz` 后缀），
+  支持 `304`/`HEAD`。不可压缩内容保持 identity。
+- `/events` SSE 建立后先发送 `: connected` 注释帧，之后仅在有通知时发送事件，不发送周期性
+  心跳。HTTP `/events` 订阅者落后导致事件总线丢弃时，服务端只累计 `BUS_LAG` 计数并继续，
+  不向该连接发送 `stream.lagged`；前端重连后应通过 `session.attach {since_seq}` /
+  `session.events` 补齐缺口。`stream.lagged` 由未过滤的 TCP/Unix 通知转发连接在总线丢弃时
+  收到；过滤订阅不会收到其他 session 的全局 lag 通知。
 
 ### 6.2 新增 RPC / 协议扩展
 
@@ -566,8 +580,11 @@ TUI 在字符网格上用整数矩形计算（`crates/eikasia-tui/src/tui/app/mo
   示例/文档给出 `web_dir = "~/.local/share/eikasia/web"`（或用户自行指向 `web/dist`；
   相对路径解析见 §4.1）。不修改用户现有配置。
 - 打包（deb/rpm/tar/Homebrew）：若发布环境有 Node，`make dist` 先构建 `web/dist` 并
-  随包安装到 `/usr/share/eikasia/web`（brew: `$(prefix)/share/eikasia/web`）；文档说明包内默认
-  `web_dir` 位置。`web/dist` 不进入 git。
+  随包安装到 `/usr/share/eikasia/web`（brew: `$(prefix)/share/eikasia/web`）。默认情况下
+  缺 Node 或缺 `web/dist` 只打印 warning 并在包中省略静态客户端（deb/tar/rpm/Homebrew
+  manifest 均按目录是否存在决定是否打包），以兼容无 Node 的 CI/开发环境；需要确保发布包
+  必含 shell 时在 `make package/install/dist` 显式传 `WEB_REQUIRED=1`，此时缺 npm 或缺
+  `web/dist` 会直接失败。文档说明包内默认 `web_dir` 位置。`web/dist` 不进入 git。
 - `config.tmpl.toml` 与 `docs/config.md` 增加 `web_password` / `web_dir` 说明与安全警告；
   `docs/http-api.md` 增加 Web 路由、cookie 认证、CSRF 与反代说明；`docs/DESIGN.md` §1
   的非目标从 "GUI / Web 前端" 改为指向本文件（Web 客户端不嵌入 `eikasiad`）。

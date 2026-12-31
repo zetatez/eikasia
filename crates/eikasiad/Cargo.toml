@@ -27,6 +27,7 @@ base64 = { workspace = true }
 sha2 = { workspace = true }
 libloading = { workspace = true }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+brotli = { workspace = true }
 
 [dev-dependencies]
 eikasia-sdk = { path = "../eikasia-sdk" }

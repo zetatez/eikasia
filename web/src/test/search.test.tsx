@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { SearchPanel } from "../features/SearchPanel";
 import { initialAppState, emptyTranscript } from "../state/store";
-import { Transcript } from "../transcript/Transcript";
+import { Transcript, cachedEventSearchText } from "../transcript/Transcript";
 import { RuntimeTestProvider, makeRuntime } from "./helpers";
 
 function session(id = "s1"): Session {
@@ -80,5 +80,35 @@ describe("transcript and panel search", () => {
     expect(screen.getByText(/matching events/).textContent).toContain("3 matching events");
     expect(screen.getByText(/grep needle/)).toBeInTheDocument();
     expect(screen.getByText(/needle output/)).toBeInTheDocument();
+  });
+
+  it("SearchPanel dispatches a session-scoped historyJump instead of global id lookup", () => {
+    const dispatch = vi.fn();
+    const closePanel = vi.fn();
+    const runtime = makeRuntime({ state: stateWithEvents(), dispatch, closePanel });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <SearchPanel context={{ sessionId: "s1", query: "needle" }} />
+      </RuntimeTestProvider>,
+    );
+    fireEvent.click(screen.getByText(/find the needle/).closest("button")!);
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "ui/historyJump",
+      sessionId: "s1",
+      seq: 1,
+    });
+    expect(closePanel).toHaveBeenCalled();
+  });
+});
+
+describe("search text caching", () => {
+  it("cachedEventSearchText returns identical text for unchanged rows", () => {
+    const call = { session_id: "s1", seq: 9, ts: 1, kind: "tool_call", payload: { call_id: "c9", tool: "exec", arguments: { command: "x" } } };
+    const a = cachedEventSearchText(call as never, "");
+    const b = cachedEventSearchText(call as never, "");
+    expect(a).toBe(b);
+    const withOutput = cachedEventSearchText(call as never, "output text");
+    expect(withOutput).toContain("output text");
+    expect(cachedEventSearchText(call as never, "output text")).toBe(withOutput);
   });
 });

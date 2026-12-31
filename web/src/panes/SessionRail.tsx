@@ -41,6 +41,19 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || trimmed || "/";
 }
 
+/** Cached lowercased search haystack per session object. Sessions are
+ * immutable in the store, so an upsert produces a fresh object and a fresh
+ * entry while unchanged rows skip the per-keystroke toLowerCase work. */
+const sessionHaystacks = new WeakMap<Session, string>();
+
+function sessionHaystack(session: Session): string {
+  const cached = sessionHaystacks.get(session);
+  if (cached !== undefined) return cached;
+  const haystack = `${session.name}\n${session.cwd}\n${session.id}\n${session.project_id ?? ""}`.toLowerCase();
+  sessionHaystacks.set(session, haystack);
+  return haystack;
+}
+
 const ICONS = {
   plus: "M12 5v14 M5 12h14",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l4.5 4.5",
@@ -276,15 +289,21 @@ export function SessionRail() {
   const activeWorkspace = workspaces[activeCwd];
   const openIds = new Set(activeWorkspace?.sessions ?? []);
 
+  const needle = query.trim().toLowerCase();
+  // Query filtering is separate from grouping/sorting: typing only re-filters
+  // through cached haystacks (O(n) substring checks, no toLowerCase), and the
+  // group/sort pass is skipped while the filtered list is unchanged.
+  const visibleSessions = useMemo(() => {
+    return allSessions.filter((session) => {
+      if (!includeArchived && session.archived) return false;
+      if (needle && !sessionHaystack(session).includes(needle)) return false;
+      return true;
+    });
+  }, [allSessions, includeArchived, needle]);
+
   const groups = useMemo(() => {
     const map = new Map<string, SessionGroup>();
-    const needle = query.trim().toLowerCase();
-    const visible = allSessions.filter((session) => includeArchived || !session.archived);
-    for (const session of visible) {
-      if (needle) {
-        const haystack = `${session.name}\n${session.cwd}\n${session.id}\n${session.project_id ?? ""}`.toLowerCase();
-        if (!haystack.includes(needle)) continue;
-      }
+    for (const session of visibleSessions) {
       const key = workspaceKeyForSession(session, projects);
       const project = projects.find((item) => item.root === key);
       let group = map.get(key);
@@ -324,9 +343,12 @@ export function SessionRail() {
       return bLatest - aLatest;
     });
     return list;
-  }, [allSessions, projects, includeArchived, activeCwd, query]);
+  }, [visibleSessions, projects, activeCwd, needle]);
 
-  const archivedCount = allSessions.filter((session) => session.archived).length;
+  const archivedCount = useMemo(
+    () => allSessions.reduce((count, session) => count + (session.archived ? 1 : 0), 0),
+    [allSessions],
+  );
 
   // Focus the rail search when the sidebar command runs on a wide screen.
   useEffect(() => {

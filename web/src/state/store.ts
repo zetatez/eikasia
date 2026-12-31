@@ -227,8 +227,13 @@ export function sortEvents(events: SessionEvent[]): SessionEvent[] {
   return [...events].sort((a, b) => a.seq - b.seq);
 }
 
-/** Keep only the newest `limit` events; earliest seq retained supports `older`. */
-export const TRANSCRIPT_STORE_WINDOW = 2000;
+/**
+ * Store retention cap for loaded transcript history. It is much larger than
+ * the 2000-row baseline so repeated `loadOlder` pages (200 rows each) never
+ * push an already-loaded middle range out of the array; trimming only ever
+ * drops the oldest end, keeping the retained seq range contiguous.
+ */
+export const TRANSCRIPT_STORE_WINDOW = 20000;
 
 export function windowEvents(
   events: SessionEvent[],
@@ -241,26 +246,229 @@ export function windowEvents(
 export function mergeEventsWindowed(
   existing: SessionEvent[],
   incoming: SessionEvent[],
-  preserveHead = 0,
+  _preserveHead = 0,
 ): { events: SessionEvent[]; trimmed: boolean } {
   const merged = mergeEventsRaw(existing, incoming);
   if (merged.length <= TRANSCRIPT_STORE_WINDOW) {
     return { events: merged, trimmed: false };
   }
-  // Regular merges keep the newest tail; `loadOlder` preserves the newly
-  // loaded older head so pagination keeps advancing while the tail stays live.
-  const head = Math.max(0, Math.min(preserveHead, TRANSCRIPT_STORE_WINDOW));
-  const tail = TRANSCRIPT_STORE_WINDOW - head;
-  const events =
-    head === 0
-      ? merged.slice(merged.length - tail)
-      : [...merged.slice(0, head), ...merged.slice(merged.length - tail)];
-  return { events, trimmed: true };
+  // Overflow trims only the oldest rows: the retained range stays a
+  // contiguous suffix, so no middle interval is ever skipped.
+  return { events: merged.slice(merged.length - TRANSCRIPT_STORE_WINDOW), trimmed: true };
 }
 
 /** Merge persisted events by seq, dropping duplicates and keeping order. */
 export function mergeEvents(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
   return mergeEventsWindowed(existing, incoming).events;
+}
+
+export interface TranscriptIndex {
+  /** `tool_result` payloads keyed by the call they answer. */
+  toolResults: Map<string, Record<string, any>>;
+  /** First `tool_call` per call id, mirroring the previous `events.find(...)`. */
+  toolCallsById: Map<string, SessionEvent>;
+  /** Seqs of `tool_result`s whose call id has a `tool_call` (folded into the card). */
+  matchedResultSeq: Set<number>;
+  /** Every call row per call id in window order (usually one). */
+  callsByCallId: Map<string, SessionEvent[]>;
+  /** Result rows per call id in window order; the newest payload feeds `toolResults`. */
+  resultsByCallId: Map<string, Array<{ seq: number; payload: Record<string, any> }>>;
+}
+
+/**
+ * Incrementally derived lookups for one `events` array. The index keeps the
+ * identity of the array it was built from plus the identity of its first and
+ * last row: appends, prepends and store-window trims only touch the rows that
+ * actually entered or left, so streaming a single event is O(1) per event
+ * instead of an O(n) rebuild (n capped at TRANSCRIPT_STORE_WINDOW).
+ */
+export interface TranscriptIndexCache {
+  events: SessionEvent[];
+  head: SessionEvent | undefined;
+  tail: SessionEvent | undefined;
+  index: TranscriptIndex;
+}
+
+function emptyIndex(): TranscriptIndex {
+  return {
+    toolResults: new Map<string, Record<string, any>>(),
+    toolCallsById: new Map<string, SessionEvent>(),
+    matchedResultSeq: new Set<number>(),
+    callsByCallId: new Map<string, SessionEvent[]>(),
+    resultsByCallId: new Map<string, Array<{ seq: number; payload: Record<string, any> }>>(),
+  };
+}
+
+function callIdOf(event: SessionEvent): string | null {
+  if (event.kind !== "tool_call" && event.kind !== "tool_result") return null;
+  const callId = (event.payload as Record<string, any>)?.call_id;
+  return typeof callId === "string" ? callId : null;
+}
+
+/** Remove the lookup contributions of one event that left the window. */
+function dropFromIndex(index: TranscriptIndex, event: SessionEvent): void {
+  const callId = callIdOf(event);
+  if (!callId) return;
+  if (event.kind === "tool_result") {
+    index.matchedResultSeq.delete(event.seq);
+    const results = index.resultsByCallId.get(callId);
+    if (results) {
+      const position = results.findIndex((item) => item.seq === event.seq);
+      if (position >= 0) results.splice(position, 1);
+      const latest = results[results.length - 1];
+      if (latest) index.toolResults.set(callId, latest.payload);
+      else {
+        index.resultsByCallId.delete(callId);
+        index.toolResults.delete(callId);
+      }
+    }
+  } else {
+    const list = index.callsByCallId.get(callId);
+    if (list) {
+      const position = list.indexOf(event);
+      if (position >= 0) list.splice(position, 1);
+      if (list.length === 0) index.callsByCallId.delete(callId);
+    }
+    if (index.toolCallsById.get(callId) === event) {
+      const next = index.callsByCallId.get(callId)?.[0];
+      if (next) {
+        index.toolCallsById.set(callId, next);
+      } else {
+        index.toolCallsById.delete(callId);
+        // With no call row left in the window, its results must render
+        // standalone again instead of staying folded into a card.
+        const results = index.resultsByCallId.get(callId);
+        if (results) {
+          for (const item of results) index.matchedResultSeq.delete(item.seq);
+          // `toolResults` exists only to hydrate a `tool_call` card; with no
+          // call in the window it must not retain an orphaned payload.
+          index.toolResults.delete(callId);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Add the lookup contributions of one event that entered the window.
+ * `prepend` means the event sits before every row already in the index.
+ */
+function addToIndex(index: TranscriptIndex, event: SessionEvent, prepend = false): void {
+  const callId = callIdOf(event);
+  if (!callId) return;
+  if (event.kind === "tool_result") {
+    let results = index.resultsByCallId.get(callId);
+    if (!results) {
+      results = [];
+      index.resultsByCallId.set(callId, results);
+    }
+    const payload = event.payload as Record<string, any>;
+    if (prepend) results.unshift({ seq: event.seq, payload });
+    else results.push({ seq: event.seq, payload });
+    if (index.toolCallsById.has(callId)) index.matchedResultSeq.add(event.seq);
+    // The newest row in window order wins; an older prepended result only
+    // supplies the payload when no later result is present.
+    if (!prepend || results.length === 1) index.toolResults.set(callId, payload);
+    else index.toolResults.set(callId, results[results.length - 1].payload);
+  } else {
+    let list = index.callsByCallId.get(callId);
+    if (!list) {
+      list = [];
+      index.callsByCallId.set(callId, list);
+    }
+    if (prepend) list.unshift(event);
+    else list.push(event);
+    if (prepend || !index.toolCallsById.has(callId)) {
+      index.toolCallsById.set(callId, event);
+      // A tool_result may have arrived before its tool_call (out-of-order
+      // stream); now that the call is in the window it folds the result.
+      const results = index.resultsByCallId.get(callId);
+      if (results) {
+        for (const item of results) index.matchedResultSeq.add(item.seq);
+        const latest = results[results.length - 1];
+        if (latest) index.toolResults.set(callId, latest.payload);
+      }
+    }
+  }
+}
+
+export function rebuildTranscriptIndex(events: SessionEvent[]): TranscriptIndexCache {
+  const index = emptyIndex();
+  for (const event of events) addToIndex(index, event);
+  const cache: TranscriptIndexCache = {
+    events,
+    head: events[0],
+    tail: events[events.length - 1],
+    index,
+  };
+  return cache;
+}
+
+/**
+ * Return the lookup index for `events`, reusing the previous cache when the
+ * array only grew/shrunk at its ends (append, prepend, window trim).
+ * O(1) for an append, O(|removed|) for a trim, O(n) only on a reset or when
+ * an event in the middle was replaced.
+ */
+export function transcriptIndexFor(
+  events: SessionEvent[],
+  previous?: TranscriptIndexCache | null,
+): TranscriptIndexCache {
+  if (previous && previous.events === events) return previous;
+  if (!events.length) return rebuildTranscriptIndex(events);
+  if (!previous || previous.events.length === 0) return rebuildTranscriptIndex(events);
+  const old = previous.events;
+  const head = events[0];
+  const tail = events[events.length - 1];
+  const oldHead = old[0];
+  // Append at the tail: the whole old array is a prefix of the new one.
+  if (oldHead === head && events.length > old.length && events[old.length - 1] === previous.tail) {
+    for (let i = old.length; i < events.length; i += 1) addToIndex(previous.index, events[i]);
+    previous.events = events;
+    previous.head = head;
+    previous.tail = tail;
+    return previous;
+  }
+  // Prepend at the head: the whole old array is a suffix of the new one.
+  if (previous.tail === tail && events.length > old.length && events[events.length - old.length] === oldHead) {
+    const offset = events.length - old.length;
+    // Walk backwards so each unshift leaves the oldest row at the front.
+    for (let i = offset - 1; i >= 0; i -= 1) addToIndex(previous.index, events[i], true);
+    previous.events = events;
+    previous.head = head;
+    previous.tail = tail;
+    return previous;
+  }
+  // Store-window trim (optionally combined with an append): the new array
+  // starts at a row still present in the old one and shares a contiguous
+  // overlap. Verify the overlap row-for-row; a middle replacement rebuilds.
+  {
+    const start = old.indexOf(head);
+    if (start >= 0) {
+      const shared = Math.min(old.length - start, events.length);
+      let identical = old[start + shared - 1] === events[shared - 1];
+      if (identical) {
+        for (let i = 0; i < shared; i += 1) {
+          if (old[start + i] !== events[i]) {
+            identical = false;
+            break;
+          }
+        }
+      }
+      if (!identical) {
+        // fall through to a full rebuild
+      } else {
+        for (let i = 0; i < start; i += 1) dropFromIndex(previous.index, old[i]);
+        for (let i = start + shared; i < old.length; i += 1) dropFromIndex(previous.index, old[i]);
+        for (let i = shared; i < events.length; i += 1) addToIndex(previous.index, events[i]);
+        previous.events = events;
+        previous.head = head;
+        previous.tail = tail;
+        return previous;
+      }
+    }
+  }
+  return rebuildTranscriptIndex(events);
 }
 
 function mergeEventsRaw(existing: SessionEvent[], incoming: SessionEvent[]): SessionEvent[] {
