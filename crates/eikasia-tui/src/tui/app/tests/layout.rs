@@ -1971,9 +1971,7 @@ fn running_pane_icon_rotates_and_uses_status_color() {
         .collect();
     assert!(!icons.is_empty(), "running icon missing");
     assert!(
-        icons
-            .iter()
-            .all(|cell| cell.fg == STATUS_RUNNING_COLOR),
+        icons.iter().all(|cell| cell.fg == STATUS_RUNNING_COLOR),
         "running icon should use the fixed running blue"
     );
 
