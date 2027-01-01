@@ -21,9 +21,22 @@ type BoxWrite = Box<dyn AsyncWrite + Unpin + Send>;
 /// How long one RPC waits for its response before failing with a timeout.
 pub const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Page RPCs are capped in bytes (up to 4 MiB) rather than wire time, so a
+/// remote link can legitimately spend longer than [`RPC_TIMEOUT`] downloading
+/// one transcript page. Keep them alive instead of failing mid-transfer.
+pub const RPC_PAGE_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// After this long without a response the request is marked slow, so the
 /// status bar can show `waiting for daemon…` instead of a frozen frame.
 pub const RPC_SLOW_AFTER: Duration = Duration::from_secs(2);
+
+/// Pick the response deadline for one RPC method.
+pub(crate) fn rpc_timeout(method: &str) -> Duration {
+    match method {
+        "session.attach" | "session.events" | "session.input_history" => RPC_PAGE_TIMEOUT,
+        _ => RPC_TIMEOUT,
+    }
+}
 
 #[derive(Debug)]
 pub enum NetEvent {
@@ -98,12 +111,12 @@ impl Requester {
             bail!("daemon connection closed");
         }
 
+        let timeout = rpc_timeout(method);
         let mut rx = rx;
-        let response = match await_response(&mut rx, &self.slow, RPC_SLOW_AFTER, RPC_TIMEOUT).await
-        {
+        let response = match await_response(&mut rx, &self.slow, RPC_SLOW_AFTER, timeout).await {
             WaitOutcome::Response(response) => response,
             WaitOutcome::Closed => bail!("daemon connection closed while waiting for {method}"),
-            WaitOutcome::Timeout => bail!("{}", timeout_message(method, RPC_TIMEOUT)),
+            WaitOutcome::Timeout => bail!("{}", timeout_message(method, timeout)),
         };
         if let Some(error) = response.error {
             bail!("{}: {}", error.code, error.message);
@@ -313,5 +326,14 @@ mod tests {
         let short = timeout_message("sleep", Duration::from_millis(50));
         assert!(short.contains("within"), "{short}");
         assert!(short.contains("50ms"), "{short}");
+    }
+
+    #[test]
+    fn transcript_pages_are_not_cut_off_by_the_command_timeout() {
+        for method in ["session.attach", "session.events", "session.input_history"] {
+            assert_eq!(rpc_timeout(method), RPC_PAGE_TIMEOUT, "{method}");
+        }
+        assert_eq!(rpc_timeout("session.list"), RPC_TIMEOUT);
+        assert!(RPC_PAGE_TIMEOUT > RPC_TIMEOUT);
     }
 }
