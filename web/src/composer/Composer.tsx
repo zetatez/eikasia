@@ -894,7 +894,7 @@ export function Composer({ session }: { session: Session }) {
   const effectivePlanModel = planModel ?? config?.plan_default_model ?? effectiveModel;
   const agentLabel = agent ?? "default";
   const interrupt = session.interrupt ?? "focused";
-  const interruptState = running ? "running" : "idle";
+  const activity = running ? "running" : "idle";
   const worktree = session.worktree ?? null;
 
   return (
@@ -995,7 +995,6 @@ export function Composer({ session }: { session: Session }) {
         className="composer-input"
         rows={1}
         value={text}
-        placeholder="Message… (/ for commands)"
         aria-label="Message input"
         onChange={(event) => updateText(event.target.value)}
         onKeyDown={onKeyDown}
@@ -1072,13 +1071,15 @@ export function Composer({ session }: { session: Session }) {
           <button
             type="button"
             className="composer-chip"
-            title={`Interrupt policy: ${interrupt} · ${interruptState}${queued.length ? ` · ${queued.length} queued` : ""} (click to change)`}
-            aria-label={`Interrupt policy ${interrupt} ${interruptState}${queued.length ? ` ${queued.length} queued` : ""}`}
+            title={`Interrupt policy: ${interrupt} (click to change)`}
+            aria-label={`Interrupt policy ${interrupt}`}
             onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
           >
             <span className="composer-chip-value">{interrupt}</span>
-            <span className="composer-chip-meta"> · {interruptState}{queued.length ? ` · ${queued.length} queued` : ""}</span>
           </button>
+          <span className="composer-activity" title="Session activity">
+            {activity}{queued.length ? ` · ${queued.length} queued` : ""}
+          </span>
           {worktree ? (
             <span className="composer-chip composer-chip-static" title={`Worktree branch: ${worktree}`} aria-label={`Worktree branch ${worktree}`}>
               <span className="composer-chip-label">branch</span>

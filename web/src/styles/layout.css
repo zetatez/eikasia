@@ -713,7 +713,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
 .composer-chip-value { color: inherit; }
 .composer-chip.mono .composer-chip-label { text-transform: uppercase; }
 .composer-chip-prefix { color: var(--muted); margin-right: 4px; font-size: var(--font-xs); }
-.composer-chip-meta { color: var(--muted); margin-left: 4px; font-size: var(--font-xs); }
+.composer-activity { color: var(--muted); padding: 2px 6px; font-size: var(--font-xs); }
 .composer-chip-model {
   max-width: 100%;
   white-space: normal;

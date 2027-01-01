@@ -141,10 +141,7 @@ describe("Composer toolbar", () => {
         <Composer session={withModel({ model: null, plan_model: null, agent: null, interrupt: "focused" })} />
       </RuntimeTestProvider>,
     );
-    expect(screen.getByLabelText("Message input")).toHaveAttribute(
-      "placeholder",
-      "Message… (/ for commands)",
-    );
+    expect(screen.getByLabelText("Message input")).not.toHaveAttribute("placeholder");
     expect(screen.getByRole("button", { name: "Attach images" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Permission mode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
@@ -173,13 +170,14 @@ describe("Composer toolbar", () => {
     expect(agentChip).toHaveTextContent("default");
     expect(agentChip).not.toHaveTextContent(/Agent/);
     expect(agentChip).toHaveAttribute("title", "Agent: default (built-in) (click to change)");
-    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused idle" });
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused" });
     expect(interruptChip).toHaveTextContent("focused");
     expect(interruptChip).not.toHaveTextContent(/Interrupt/);
-    expect(interruptChip).toHaveTextContent("idle");
+    expect(interruptChip).not.toHaveTextContent("idle");
+    expect(screen.getByTitle("Session activity")).toHaveTextContent("idle");
     expect(interruptChip).toHaveAttribute(
       "title",
-      "Interrupt policy: focused · idle (click to change)",
+      "Interrupt policy: focused (click to change)",
     );
   });
 
@@ -259,10 +257,13 @@ describe("Composer toolbar", () => {
     expect(agentChip).toHaveTextContent("reviewer");
     expect(agentChip).not.toHaveTextContent(/Agent/);
     expect(agentChip).toHaveAttribute("title", "Agent: reviewer (click to change)");
-    const interruptChip = screen.getByRole("button", { name: "Interrupt policy always idle" });
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy always" });
     expect(interruptChip).toHaveTextContent("always");
     expect(interruptChip).not.toHaveTextContent(/Interrupt/);
-    expect(interruptChip).toHaveAttribute("title", "Interrupt policy: always · idle (click to change)");
+    expect(interruptChip).toHaveAttribute("title", "Interrupt policy: always (click to change)");
+
+    fireEvent.click(screen.getByTitle("Session activity"));
+    expect(openPanel).not.toHaveBeenCalled();
 
     fireEvent.click(modelChip);
     fireEvent.click(planChip);
@@ -306,7 +307,7 @@ describe("Composer toolbar", () => {
       "anthropic/claude-sonnet-4-5",
     );
     expect(screen.getByRole("button", { name: "Agent reviewer" })).toHaveTextContent("reviewer");
-    expect(screen.getByRole("button", { name: "Interrupt policy never idle" })).toHaveTextContent("never");
+    expect(screen.getByRole("button", { name: "Interrupt policy never" })).toHaveTextContent("never");
     // The worktree chip keeps its own "branch" label; model/interrupt labels are gone.
     const labels = Array.from(document.querySelectorAll(".composer-chip-label")).map(
       (node) => node.textContent,
@@ -339,7 +340,7 @@ describe("Composer toolbar", () => {
       "anthropic/claude-sonnet-4",
     );
     expect(screen.getByRole("button", { name: "Agent default" })).toHaveTextContent("default");
-    expect(screen.getByRole("button", { name: "Interrupt policy focused idle" })).toHaveTextContent(
+    expect(screen.getByRole("button", { name: "Interrupt policy focused" })).toHaveTextContent(
       "focused",
     );
     expect(document.querySelectorAll(".composer-chip-label")).toHaveLength(0);
@@ -363,7 +364,7 @@ describe("Composer toolbar", () => {
     );
     expect(screen.getByRole("button", { name: "Plan model deepseek/deepseek-v4.1-plan" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Agent explore" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Interrupt policy always idle" })).toHaveTextContent(
+    expect(screen.getByRole("button", { name: "Interrupt policy always" })).toHaveTextContent(
       "always",
     );
   });
@@ -425,7 +426,7 @@ describe("Composer toolbar", () => {
     const modelChip = screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" });
     const planChip = screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" });
     const agentChip = screen.getByRole("button", { name: "Agent architect" });
-    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused running" });
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused" });
     expect(modelChip).toBeVisible();
     expect(planChip).toBeVisible();
     expect(agentChip).toBeVisible();
@@ -436,7 +437,9 @@ describe("Composer toolbar", () => {
     expect(planChip).not.toHaveTextContent(/Plan model/);
     expect(agentChip).toHaveTextContent("architect");
     expect(agentChip).not.toHaveTextContent(/Agent/);
-    expect(interruptChip).toHaveTextContent("focused · running");
+    expect(interruptChip).toHaveTextContent("focused");
+    expect(interruptChip).not.toHaveTextContent("running");
+    expect(screen.getByTitle("Session activity")).toHaveTextContent("running");
     expect(interruptChip).not.toHaveTextContent(/Interrupt/);
 
     // Narrow screens wrap chips instead of truncating with an ellipsis or hiding them.
