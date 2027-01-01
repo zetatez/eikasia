@@ -57,17 +57,18 @@ macro_rules! build_version {
 pub use agents::{find_agent, load_agents, AgentRole, AgentSpec};
 pub use commands::{expand as expand_command, load_commands, CustomCommand};
 pub use config::{
-    load_cli_config, models_endpoint, normalize_theme_name, subagent_concurrency_supported,
-    theme_name_is_inherit, theme_preset, ApprovalPolicy, CliConfig, CompatConfig, Config,
-    ConfigError, ContextConfig, CustomTheme, FormatterConfig, FormattersConfig, GitChangesConfig,
-    GitChangesPosition, GlyphMode, HookConfig, ImagesConfig, IntegrationConfig, LspConfig,
-    LspServerConfig, MathConfig, McpConfig, McpServerConfig, MermaidConfig, ModelConfig, ModelInfo,
-    ModelRole, ModelRolesConfig, ModelRoute, NotificationsConfig, PermissionAction, PermissionRule,
-    ProjectsConfig, PromptProfile, ProviderConfig, ProviderKind, ProviderOAuthConfig,
-    ProviderSource, RepoIntegrationConfig, ReviewMode, RuleSource, SandboxMode, ServerConfig,
-    SessionNamingConfig, ThemeColor, ThemeConfig, ThemePreset, ThemeSource, ToolsConfig,
-    WorktreeConfig, DEFAULT_MAX_PARALLEL_SUBAGENTS, SUBAGENT_CONCURRENCY_OPTIONS, THEME_INHERIT,
-    THEME_PRESETS,
+    current_effort, effort_levels, effort_levels_for, effort_selection, load_cli_config,
+    models_endpoint, normalize_theme_name, subagent_concurrency_supported, theme_name_is_inherit,
+    theme_preset, ApprovalPolicy, CliConfig, CompatConfig, Config, ConfigError, ContextConfig,
+    CustomTheme, FormatterConfig, FormattersConfig, GitChangesConfig, GitChangesPosition,
+    GlyphMode, HookConfig, ImagesConfig, IntegrationConfig, LspConfig, LspServerConfig, MathConfig,
+    McpConfig, McpServerConfig, MermaidConfig, ModelConfig, ModelInfo, ModelRole, ModelRolesConfig,
+    ModelRoute, NotificationsConfig, PermissionAction, PermissionRule, ProjectsConfig,
+    PromptProfile, ProviderConfig, ProviderKind, ProviderOAuthConfig, ProviderSource,
+    RepoIntegrationConfig, ReviewMode, RuleSource, SandboxMode, ServerConfig, SessionNamingConfig,
+    ThemeColor, ThemeConfig, ThemePreset, ThemeSource, ToolsConfig, WorktreeConfig,
+    DEFAULT_EFFORT_LEVELS, DEFAULT_MAX_PARALLEL_SUBAGENTS, SUBAGENT_CONCURRENCY_OPTIONS,
+    THEME_INHERIT, THEME_PRESETS,
 };
 pub use context::{
     BudgetPlan, ContextCacheInfo, ContextEntryInfo, ContextLedgerResult, ContextSectorInfo, Sector,

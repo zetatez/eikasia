@@ -13,12 +13,13 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use eikasia_core::{
-    ApprovalDecision, ApprovalRequiredPayload, AssistantMessagePayload, AttachResult,
-    ContextCompactedPayload, Event as SessionEvent, EventKind, GitChangesPosition, HelloResult,
-    HunkInfo, InputAnsweredPayload, InputQuestion, InputRequiredPayload, IntegrationState,
-    IntegrationStatus, InterruptPolicy, ModelInfo, PatchProposedPayload, PickerItem, ProcessInfo,
-    ProcessList, ProcessOutput, ProcessStatus, Session, SessionMode, SessionStatus, SubmitResult,
-    TodoItem, ToolCallPayload, ToolResultPayload, UserMessagePayload, THEME_PRESETS,
+    current_effort, effort_selection, ApprovalDecision, ApprovalRequiredPayload,
+    AssistantMessagePayload, AttachResult, ContextCompactedPayload, Event as SessionEvent,
+    EventKind, GitChangesPosition, HelloResult, HunkInfo, InputAnsweredPayload, InputQuestion,
+    InputRequiredPayload, IntegrationState, IntegrationStatus, InterruptPolicy, ModelInfo,
+    PatchProposedPayload, PickerItem, ProcessInfo, ProcessList, ProcessOutput, ProcessStatus,
+    Session, SessionMode, SessionStatus, SubmitResult, TodoItem, ToolCallPayload,
+    ToolResultPayload, UserMessagePayload, THEME_PRESETS,
 };
 use ratatui::buffer::{CellDiffOption, CellWidth};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -321,8 +322,8 @@ fn builtin_commands() -> Vec<CommandSpec> {
         ),
         builtin(
             "effort",
-            "[low|medium|high]",
-            "set reasoning effort; empty opens a picker",
+            "[level]",
+            "set reasoning effort from this model's variants; empty opens a picker",
         ),
         builtin(
             "interrupt",
@@ -3368,21 +3369,34 @@ fn timeline_picker_items(events: &[SessionEvent]) -> Vec<PickerItem> {
         .collect()
 }
 
-/// Rows for `/effort`; the values match `App::set_reasoning`'s accepted set.
-fn effort_picker_items() -> Vec<PickerItem> {
-    [
-        ("low", "minimum reasoning; fastest"),
-        ("medium", "default; the model's base variant"),
-        ("high", "more reasoning; slower"),
-    ]
-    .into_iter()
-    .map(|(value, detail)| {
-        PickerItem::new(value)
-            .with_label(value)
-            .with_detail(detail)
-            .with_preview(format!("{value}\n\n{detail}"))
-    })
-    .collect()
+/// Rows for `/effort`, derived from the focused model's variants.
+fn effort_picker_items(levels: &[String]) -> Vec<PickerItem> {
+    levels
+        .iter()
+        .map(|value| {
+            let detail = effort_detail(value);
+            PickerItem::new(value.as_str())
+                .with_label(value.as_str())
+                .with_detail(detail)
+                .with_preview(format!("{value}\n\n{detail}"))
+        })
+        .collect()
+}
+
+/// Short explanation for an effort level; unknown values from `variants` get
+/// a generic but truthful line.
+pub(super) fn effort_detail(value: &str) -> &'static str {
+    match value.to_ascii_lowercase().as_str() {
+        "minimal" => "minimal reasoning; fastest supported",
+        "low" => "minimum reasoning; fastest",
+        "medium" => "default; the model's base variant",
+        "high" => "more reasoning; slower",
+        "xhigh" => "extra-high reasoning; slower than high",
+        "max" => "maximum reasoning; slower",
+        "ultra" => "deepest reasoning; slowest",
+        "none" | "off" => "disable reasoning; the model's default effort applies",
+        _ => "model-specific reasoning level",
+    }
 }
 
 /// Rows for `/editor`. Plain editing is for people who do not want modes at
@@ -4905,8 +4919,8 @@ const HELP_SECTIONS: &[HelpSection] = &[
                 description: "choose the model used by this session's Plan-mode turns",
             },
             HelpEntry {
-                key: "/effort [low|medium|high]",
-                description: "set this session's reasoning effort",
+                key: "/effort [level]",
+                description: "set this session's reasoning effort from the model's variants",
             },
             HelpEntry {
                 key: "/colorscheme",
@@ -5078,7 +5092,7 @@ const HELP_SECTIONS: &[HelpSection] = &[
             },
             HelpEntry {
                 key: "Ctrl-T",
-                description: "cycle reasoning (default medium): low / medium / high",
+                description: "cycle reasoning through the focused model's variants",
             },
             HelpEntry {
                 key: "Ctrl-/",

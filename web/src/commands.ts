@@ -120,7 +120,7 @@ export const BUILTIN_COMMANDS: CommandDef[] = [
   builtin({ name: "redo", description: "restore the most recently rewound turn and its files", label: "Redo undo" }),
   builtin({ name: "context", args: "[all]", description: "show the context token ledger and budget", label: "Context" }),
   builtin({ name: "stats", description: "plot context pressure, cache reuse, tool latency and patch size", label: "Stats & doctor" }),
-  builtin({ name: "effort", args: "[low|medium|high]", description: "set reasoning effort; empty opens a picker", label: "Reasoning effort" }),
+  builtin({ name: "effort", args: "[level]", description: "set reasoning effort from this model's variants; empty opens a picker", label: "Reasoning effort" }),
   builtin({ name: "interrupt", args: "[always|focused|never]", description: "choose when approval and question cards may interrupt you", label: "Interrupt policy" }),
   builtin({ name: "rename", args: "<name>", description: "rename this session", label: "Rename thread" }),
   builtin({ name: "diff", args: "[staged]", description: "browse changed files with per-file diff previews", label: "Workspace diff" }),

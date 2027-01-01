@@ -12,6 +12,11 @@ import {
   parseSlashInCatalog,
   type CommandDef,
 } from "./commands";
+import {
+  effortLevelsForModel,
+  effortSelectionFor,
+  type PickerModelInfo,
+} from "./features/pickerModel";
 import { normalizeLayoutName } from "./layout/geometry";
 import { DEFAULT_LAYOUTS, resolveLayout } from "./layout/layoutNames";
 import {
@@ -990,12 +995,17 @@ export function useCommandRunner() {
               setStatus("effort: no model");
               return;
             }
-            if (!["low", "medium", "high"].includes(arg)) {
-              setError(`unknown effort ${JSON.stringify(arg)} · use low, medium or high`);
+            const catalog = await rpc<{ models?: PickerModelInfo[] }>("model.list", { refresh: false });
+            const levels = effortLevelsForModel(catalog?.models ?? [], selection);
+            const level = levels.find((value) => value.toLowerCase() === arg.toLowerCase());
+            if (!level) {
+              setError(
+                `unknown effort ${JSON.stringify(arg)} · supported by this model: ${levels.join(", ")}`,
+              );
               return;
             }
             const base = selection.split("#")[0];
-            const model = arg === "medium" ? base : `${base}#${arg}`;
+            const model = effortSelectionFor(base, level);
             await rpc("session.model", { session_id: sessionId, model });
             const fresh = await rpc<{ session: Session }>("session.get", {
               session_id: sessionId,

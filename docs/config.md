@@ -86,7 +86,7 @@ api_key_env = "OPENAI_API_KEY"
 | `api_key`     | Literal key; keep it out of a shared config           |
 | `api_key_env` | Name of the environment variable holding the key      |
 | `include_models` / `exclude_models` | Catalogue filters for `/model` (see below) |
-| `variants`    | Reasoning levels offered as `model#variant`           |
+| `variants`    | Reasoning levels offered as `model#variant`, `/effort` and Ctrl-T (`low`/`medium`/`high` when unset) |
 
 `eka provider add <name>` writes the table for you, so the common setup is one command:
 
@@ -127,7 +127,9 @@ result. Catalog behaviour:
 [providers.openrouter]
 include_models = ["anthropic/*", "openai/gpt-5*"]
 exclude_models = ["embed"]
-variants = ["low", "medium", "high"]
+# Reasoning levels are per model: GPT-6 supports low..xhigh/max/ultra,
+# DeepSeek supports none/high. Omit to default to low/medium/high.
+variants = ["low", "medium", "high", "xhigh", "max"]
 ```
 
 - Prices and context windows from the provider win. When a provider reports neither (OpenAI) or
@@ -204,7 +206,7 @@ and listed first.
 | `provider`                   | Reuses that provider's endpoint and credential   |
 | `kind`                       | Overrides the provider's protocol for this entry |
 | `model` / `name`             | Wire name and display name                       |
-| `variants`                   | Reasoning efforts offered in the picker          |
+| `variants`                   | Reasoning efforts offered in `/effort` and pickers; overrides the provider list and defaults to `low`/`medium`/`high` |
 | `input_cost` / `output_cost` | USD per 1M tokens, for cost reporting            |
 | `context_tokens`             | Window size for budgeting                        |
 

@@ -481,3 +481,113 @@ fn effort_opens_a_picker_with_the_current_level_selected() {
     )));
     assert_eq!(app.status, "effort: medium");
 }
+
+#[test]
+fn effort_picker_and_setter_follow_model_variants() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = command_app_with_turns();
+    app.views[0].session.model = Some("router/gpt-6#high".into());
+    app.models.push(ModelInfo {
+        id: "router/gpt-6".into(),
+        api_model: Some("gpt-6".into()),
+        name: "GPT-6".into(),
+        provider: "router".into(),
+        default: false,
+        variants: vec!["low".into(), "high".into(), "max".into()],
+        input_cost: None,
+        output_cost: None,
+        context_tokens: None,
+    });
+
+    assert!(app.handle_command_text("/effort", &tx, true));
+    let picker = app.picker.as_ref().expect("effort picker");
+    assert_eq!(
+        picker
+            .items
+            .iter()
+            .map(|item| item.value.as_str())
+            .collect::<Vec<_>>(),
+        vec!["low", "high", "max"]
+    );
+    assert_eq!(picker.selected, 1, "high is preselected");
+    app.picker = None;
+
+    // Values outside the model's variants are rejected with the supported list.
+    assert!(app.handle_command_text("/effort ultra", &tx, true));
+    assert!(app
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("low, high, max")));
+    app.error = None;
+
+    assert!(app.handle_command_text("/effort max", &tx, true));
+    assert!(drain_commands(&mut rx).iter().any(|command| matches!(
+        command,
+        Command::SetModel { model: Some(model), .. } if model == "router/gpt-6#max"
+    )));
+
+    // Ctrl-T wraps through the model's own levels.
+    app.views[0].session.model = Some("router/gpt-6".into());
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("router/gpt-6#low")
+    );
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("router/gpt-6#high")
+    );
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("router/gpt-6#max")
+    );
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("router/gpt-6#low")
+    );
+}
+
+#[test]
+fn effort_without_medium_rejects_medium_and_cycles_supported_levels() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = command_app_with_turns();
+    app.views[0].session.model = Some("ds/deepseek-v4".into());
+    app.models.push(ModelInfo {
+        id: "ds/deepseek-v4".into(),
+        api_model: Some("deepseek-v4".into()),
+        name: "DeepSeek V4".into(),
+        provider: "ds".into(),
+        default: false,
+        variants: vec!["none".into(), "high".into()],
+        input_cost: None,
+        output_cost: None,
+        context_tokens: None,
+    });
+
+    assert!(app.handle_command_text("/effort medium", &tx, true));
+    assert!(app
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("none, high")));
+    app.error = None;
+
+    assert!(app.handle_command_text("/effort none", &tx, true));
+    assert!(drain_commands(&mut rx).iter().any(|command| matches!(
+        command,
+        Command::SetModel { model: Some(model), .. } if model == "ds/deepseek-v4#none"
+    )));
+    app.views[0].session.model = Some("ds/deepseek-v4#none".into());
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("ds/deepseek-v4#high")
+    );
+    app.cycle_reasoning(&tx);
+    assert_eq!(
+        app.views[0].session.model.as_deref(),
+        Some("ds/deepseek-v4#none")
+    );
+}

@@ -1,6 +1,7 @@
 //! Session and pane management, submit/queue plumbing, model selection.
 
 use super::*;
+use eikasia_core::effort_levels_for;
 
 /// Follow-up sent when a daemon restart interrupted a running turn. The
 /// transcript already holds the original request and every tool result, so
@@ -1593,6 +1594,11 @@ impl App {
             .unwrap_or("-")
     }
 
+    /// Effort levels accepted for a selection, from the model catalog.
+    pub(super) fn effort_levels(&self, selection: &str) -> Vec<String> {
+        effort_levels_for(&self.models, selection)
+    }
+
     /// Model id, provider and variant shown in the prompt header. The catalog
     /// supplies the raw API id so named providers do not repeat their routing
     /// prefix in front of the model name.
@@ -1626,24 +1632,22 @@ impl App {
     }
 
     /// Cycle the focused session's reasoning strength:
-    /// low → medium → high → low. A model without an explicit variant starts
-    /// at the default medium, so the first step is high.
+    /// through the focused model's effort levels, wrapping at the end. A model
+    /// without an explicit variant starts at the default medium.
     pub(super) fn cycle_reasoning(&mut self, tx: &UnboundedSender<Command>) {
         let selection = self.model().to_string();
-        let (_, current) = split_model_variant(&selection);
-        let next = match current.unwrap_or("medium") {
-            "low" => "medium",
-            "medium" => "high",
-            "high" => "low",
-            // Older sessions may still carry the retired `#none` step.
-            "none" => "low",
-            _ => "low",
-        };
-        self.set_reasoning(next, tx);
+        let current = current_effort(&selection).to_string();
+        let levels = self.effort_levels(&selection);
+        let next = levels
+            .iter()
+            .position(|level| level.eq_ignore_ascii_case(&current))
+            .map(|index| levels[(index + 1) % levels.len()].clone())
+            .unwrap_or_else(|| levels.first().cloned().unwrap_or_else(|| "medium".into()));
+        let _ = self.set_reasoning(&next, tx);
     }
 
-    /// Pin the focused session's reasoning strength. `medium` is the model's
-    /// default, so it clears the `#variant` suffix instead of storing one.
+    /// Pin the focused session's reasoning strength, restricted to the focused
+    /// model's effort levels. `medium` is the base level and clears the suffix.
     pub(super) fn set_reasoning(&mut self, effort: &str, tx: &UnboundedSender<Command>) -> bool {
         let Some(session_id) = self.focused_session_id() else {
             self.status = "effort: no session".into();
@@ -1654,22 +1658,19 @@ impl App {
             self.status = "effort: no model".into();
             return false;
         }
+        let levels = self.effort_levels(&selection);
+        let Some(level) = levels
+            .iter()
+            .find(|level| level.eq_ignore_ascii_case(effort))
+        else {
+            self.error = Some(format!(
+                "unknown effort {effort:?} · supported by this model: {}",
+                levels.join(", ")
+            ));
+            return false;
+        };
         let (base, _) = split_model_variant(&selection);
-        let base = base.to_string();
-        let effort = match effort {
-            "low" | "medium" | "high" => effort,
-            _ => {
-                self.error = Some(format!(
-                    "unknown effort {effort:?} · use low, medium or high"
-                ));
-                return false;
-            }
-        };
-        let model = if effort == "medium" {
-            base
-        } else {
-            format!("{base}#{effort}")
-        };
+        let model = effort_selection(base, level);
         if let Some(view) = self
             .views
             .iter_mut()

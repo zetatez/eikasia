@@ -1419,7 +1419,7 @@ fn anthropic_body(
                 body["thinking"] = json!({"type": "disabled"});
             } else {
                 let effort = match effort {
-                    "low" | "high" | "max" => effort,
+                    "low" | "high" | "max" | "xhigh" | "minimal" => effort,
                     // eikasia's generic default is `medium`; DeepSeek's closest
                     // quality-neutral level is `high`.
                     _ => "high",
@@ -1890,11 +1890,13 @@ fn gemini_body(
         || lower_model.starts_with("gemini-3")
         || lower_model.contains("gemini-3")
     {
-        let budget = match reasoning_effort {
+        let budget = match reasoning_effort.map(str::to_ascii_lowercase).as_deref() {
             Some("none" | "off") => Some(0),
+            Some("minimal") => Some(512),
             Some("low") => Some(1_024),
             Some("high") => Some(8_192),
-            Some("medium") | Some(_) => Some(4_096),
+            Some("xhigh" | "max" | "ultra") => Some(16_384),
+            Some(_) => Some(4_096),
             None => None,
         };
         if let Some(budget) = budget {
@@ -3878,6 +3880,17 @@ mod tests {
         assert_eq!(
             body["generationConfig"]["thinkingConfig"]["thinkingBudget"],
             1024
+        );
+
+        let xhigh = gemini_body(&messages, "gemini-3-pro", &[], 2048, Some("xhigh")).unwrap();
+        assert_eq!(
+            xhigh["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            16_384
+        );
+        let minimal = gemini_body(&messages, "gemini-3-pro", &[], 2048, Some("minimal")).unwrap();
+        assert_eq!(
+            minimal["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            512
         );
     }
 

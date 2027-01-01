@@ -2799,6 +2799,80 @@ impl ModelInfo {
     pub fn display_id(&self) -> &str {
         self.api_model.as_deref().unwrap_or(&self.id)
     }
+
+    /// Reasoning efforts this model accepts. Explicit `variants` win,
+    /// preserving order, dropping blanks and de-duplicating. Models without a
+    /// configured list keep the historical three levels.
+    pub fn effort_levels(&self) -> Vec<String> {
+        effort_levels(&self.variants)
+    }
+}
+
+/// Default reasoning effort levels when a model declares no variants.
+pub const DEFAULT_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+/// Reasoning efforts accepted by a model, derived from its `variants`.
+///
+/// Explicit variants win, preserving order, dropping blanks and
+/// de-duplicating case-insensitively. Empty variants fall back to
+/// `low`/`medium`/`high`. Any value (for example `xhigh`, `max`, `ultra`,
+/// `minimal`, `none`) is passed through to the provider unchanged.
+pub fn effort_levels(variants: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for variant in variants {
+        let value = variant.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if out
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(value))
+        {
+            continue;
+        }
+        out.push(value.to_string());
+    }
+    if out.is_empty() {
+        out = DEFAULT_EFFORT_LEVELS
+            .iter()
+            .map(|value| value.to_string())
+            .collect();
+    }
+    out
+}
+
+/// The reasoning effort a selection currently means: its explicit `#variant`,
+/// or `medium` when the selection carries none (the historical base level).
+/// `#none` is reported as `none`: callers that hide it can treat it as unset.
+pub fn current_effort(selection: &str) -> &str {
+    match selection.trim().rsplit_once('#') {
+        Some((_, variant)) if !variant.trim().is_empty() => variant.trim(),
+        _ => "medium",
+    }
+}
+
+/// The variant written back to a model selection for `effort`: `medium` is
+/// the base level and clears the suffix. Any other value is stored verbatim.
+pub fn effort_selection(base: &str, effort: &str) -> String {
+    if effort.eq_ignore_ascii_case("medium") {
+        base.to_string()
+    } else {
+        format!("{base}#{effort}")
+    }
+}
+
+/// Effort levels for a model selection, resolved through the catalog row
+/// for its base id. Unknown models keep the default three levels.
+pub fn effort_levels_for(models: &[ModelInfo], selection: &str) -> Vec<String> {
+    let base = selection
+        .trim()
+        .rsplit_once('#')
+        .map_or(selection.trim(), |(id, _)| id);
+    models
+        .iter()
+        .find(|model| model.id == base)
+        .map(ModelInfo::effort_levels)
+        .unwrap_or_else(|| effort_levels(&[]))
 }
 
 /// One endpoint whose `/models` catalog should be fetched. `default` marks the
@@ -4642,7 +4716,7 @@ impl Config {
                 api_model: None,
                 provider: default_key,
                 default: true,
-                variants: Vec::new(),
+                variants: default.variants.clone(),
                 input_cost: None,
                 output_cost: None,
                 context_tokens: self.provider_runtime.context_tokens,
@@ -4653,6 +4727,22 @@ impl Config {
             if id.is_empty() || out.iter().any(|info| info.id == id) {
                 continue;
             }
+            let provider = model
+                .provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|provider| !provider.is_empty())
+                .map(str::to_string)
+                .or_else(|| id.split_once('/').map(|(provider, _)| provider.to_string()))
+                .unwrap_or_else(|| "custom".to_string());
+            let variants = if model.variants.is_empty() {
+                self.providers
+                    .get(&provider)
+                    .map(|source| source.variants.clone())
+                    .unwrap_or_default()
+            } else {
+                model.variants.clone()
+            };
             out.push(ModelInfo {
                 id: id.to_string(),
                 api_model: model
@@ -4669,16 +4759,9 @@ impl Config {
                     .filter(|name| !name.is_empty())
                     .unwrap_or(id)
                     .to_string(),
-                provider: model
-                    .provider
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|provider| !provider.is_empty())
-                    .map(str::to_string)
-                    .or_else(|| id.split_once('/').map(|(provider, _)| provider.to_string()))
-                    .unwrap_or_else(|| "custom".to_string()),
+                provider,
                 default: false,
-                variants: model.variants.clone(),
+                variants,
                 input_cost: model.input_cost,
                 output_cost: model.output_cost,
                 context_tokens: model.context_tokens,
@@ -6728,6 +6811,73 @@ preset = "nope"
         assert_eq!(models[1].name, "GPT-5");
         assert_eq!(models[1].provider, "openai");
         assert_eq!(models[1].variants, vec!["high", "low"]);
+    }
+
+    #[test]
+    fn effort_levels_follow_model_variants_and_fall_back_to_defaults() {
+        assert_eq!(
+            effort_levels(&[
+                " low ".into(),
+                "".into(),
+                "xhigh".into(),
+                "LOW".into(),
+                "max".into()
+            ]),
+            vec!["low", "xhigh", "max"]
+        );
+        assert_eq!(
+            effort_levels(&[]),
+            vec!["low".to_string(), "medium".to_string(), "high".to_string()]
+        );
+
+        let info = ModelInfo {
+            id: "openai/gpt-6".into(),
+            api_model: Some("gpt-6".into()),
+            name: "GPT-6".into(),
+            provider: "openai".into(),
+            default: false,
+            variants: vec!["low".into(), "high".into(), "max".into()],
+            input_cost: None,
+            output_cost: None,
+            context_tokens: None,
+        };
+        let models = vec![info];
+        assert_eq!(
+            effort_levels_for(&models, "openai/gpt-6#high"),
+            vec!["low", "high", "max"]
+        );
+        assert_eq!(
+            effort_levels_for(&models, "unknown/model"),
+            vec!["low", "medium", "high"]
+        );
+        assert_eq!(current_effort("openai/gpt-6"), "medium");
+        assert_eq!(current_effort("openai/gpt-6#max"), "max");
+        assert_eq!(current_effort("openai/gpt-6#none"), "none");
+        assert_eq!(effort_selection("openai/gpt-6", "medium"), "openai/gpt-6");
+        assert_eq!(effort_selection("openai/gpt-6", "MEDIUM"), "openai/gpt-6");
+        assert_eq!(
+            effort_selection("openai/gpt-6", "xhigh"),
+            "openai/gpt-6#xhigh"
+        );
+    }
+
+    #[test]
+    fn model_catalog_inherits_provider_variants_when_model_list_is_empty() {
+        let config: Config = toml::from_str(
+            r#"
+[providers.local]
+default = true
+base_url = "http://127.0.0.1:9/v1"
+model = "local/llama"
+variants = ["low", "max"]
+
+[[models]]
+id = "local/llama"
+"#,
+        )
+        .expect("parse");
+        let models = config.models();
+        assert_eq!(models[0].variants, vec!["low", "max"]);
     }
 
     #[test]

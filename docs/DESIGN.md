@@ -1121,7 +1121,7 @@ normal 模式下的 `:` 命令行接受同样的命令名（不带 `/`），并�
 | `/revert [n\|e\<seq>]` | 打开可搜索的用户输入历史 picker，选中并确认后删除该次提问及其回复，只回退它引入的文件改动；后续提问与全部对话保留，原文放回输入框。带参数时直接按倒数序号或 `e<seq>` 定位并确认 |
 | `/redo` | 恢复最近一次 rewind 隐藏的对话和/或文件 |
 | `/context [all]` | 在 overlay 中显示 token 总量/预算、各 sector 占用和自动裁剪数；`all` 附带逐条 entry |
-| `/effort [low\|medium\|high]` | 不带参数打开 low/medium/high picker 并预选当前档位；带参数直接设置当前 session 的 reasoning effort |
+| `/effort [level]` | 不带参数打开由当前模型 `variants` 驱动的 picker（未配置时回退 `low`/`medium`/`high`）并预选当前档位；带参数直接设置当前 session 的 reasoning effort，不支持的档位报错并列出可用档位 |
 | `/branch [name]` | 分叉当前 session 并把当前 pane 切到新分支（原 session 保留在 picker） |
 | `/rename <name>` | 重命名当前 session |
 | `/diff [staged]` | 打开 changed-files picker：搜索文件，右侧按 `vim -d` 风格左右分栏预览该文件的 diff（旧行在左、新行在右，两侧各自 syntax highlight；太窄时退回 unified 高亮），`Enter` 在可滚动 overlay 中打开；`staged` 只比较 index 与 HEAD；untracked 文件与截断以 notes 行提示 |

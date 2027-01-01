@@ -1785,14 +1785,16 @@ impl App {
             };
             self.status = format!("mode: {}{suffix}", current.label());
         } else if kind == PickerKind::Effort {
-            let (_, current) = split_model_variant(self.model());
-            let current = current.unwrap_or("medium");
-            picker.set_items(effort_picker_items());
+            let selection = self.model().to_string();
+            let current = current_effort(&selection).to_string();
+            let levels = self.effort_levels(&selection);
+            picker.set_items(effort_picker_items(&levels));
             picker.selected = picker
                 .items
                 .iter()
-                .position(|item| item.value == current)
-                .unwrap_or(1);
+                .position(|item| item.value.eq_ignore_ascii_case(&current))
+                .or_else(|| picker.items.iter().position(|item| item.value == "medium"))
+                .unwrap_or(0);
             self.status = format!("effort: {current}");
         } else if kind == PickerKind::Interrupt {
             let current = self

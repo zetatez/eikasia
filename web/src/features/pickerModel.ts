@@ -324,18 +324,74 @@ export function modeItems(current: string): PickerItem[] {
   }));
 }
 
-export function effortItems(): PickerItem[] {
-  const rows: Array<[string, string]> = [
-    ["low", "minimum reasoning; fastest"],
-    ["medium", "default; the model's base variant"],
-    ["high", "more reasoning; slower"],
-  ];
-  return rows.map(([value, detail]) => ({
+export const DEFAULT_EFFORT_LEVELS = ["low", "medium", "high"];
+
+export function effortDetail(value: string): string {
+  switch (value.toLowerCase()) {
+    case "minimal":
+      return "minimal reasoning; fastest supported";
+    case "low":
+      return "minimum reasoning; fastest";
+    case "medium":
+      return "default; the model's base variant";
+    case "high":
+      return "more reasoning; slower";
+    case "xhigh":
+      return "extra-high reasoning; slower than high";
+    case "max":
+      return "maximum reasoning; slower";
+    case "ultra":
+      return "deepest reasoning; slowest";
+    case "none":
+    case "off":
+      return "disable reasoning; the model's default effort applies";
+    default:
+      return "model-specific reasoning level";
+  }
+}
+
+export function effortLevels(variants: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of variants ?? []) {
+    const value = raw.trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out.length > 0 ? out : [...DEFAULT_EFFORT_LEVELS];
+}
+
+export function currentEffort(selection: string): string {
+  const at = selection.trim().lastIndexOf("#");
+  if (at < 0) return "medium";
+  const variant = selection.trim().slice(at + 1).trim();
+  return variant || "medium";
+}
+
+export function effortSelectionFor(base: string, effort: string): string {
+  return effort.toLowerCase() === "medium" ? base : `${base}#${effort}`;
+}
+
+export function effortLevelsForModel(models: PickerModelInfo[], selection: string): string[] {
+  const at = selection.trim().lastIndexOf("#");
+  const base = at >= 0 ? selection.trim().slice(0, at) : selection.trim();
+  const model = models.find((row) => row.id === base);
+  return effortLevels(model?.variants);
+}
+
+export function effortItems(levels: string[] = DEFAULT_EFFORT_LEVELS): PickerItem[] {
+  return levels.map((value) => {
+    const detail = effortDetail(value);
+    return {
     value,
     label: value,
     detail,
     preview: `${value}\n\n${detail}`,
-  }));
+    };
+  });
 }
 
 export function editorItems(currentPlain: boolean): PickerItem[] {

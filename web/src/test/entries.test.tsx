@@ -101,6 +101,48 @@ describe("slash commands open the unified picker", () => {
     expect(setEditor).toHaveBeenCalledWith("vim");
     unmount();
   });
+
+  it("/effort validates against the focused model's variants", async () => {
+    const setError = vi.fn();
+    const rpc = vi.fn(async (method: string, params?: unknown) => {
+      if (method === "model.list") {
+        return {
+          models: [
+            {
+              id: "router/gpt-6",
+              name: "GPT-6",
+              provider: "router",
+              default: false,
+              variants: ["low", "high", "max"],
+            },
+          ],
+        };
+      }
+      if (method === "session.get") return { session: session({ model: "router/gpt-6#max" }) };
+      if (method === "session.model") return { session: session({ model: "router/gpt-6#max" }) };
+      void params;
+      return {};
+    });
+    const base = stateWithSession({
+      sessions: [session({ model: "router/gpt-6" })],
+    });
+    const runtime = makeRuntime({ state: base, setError, rpc: rpc as never });
+    const { result, unmount } = renderHook(() => useCommandRunner(), {
+      wrapper: ({ children }) => (
+        <RuntimeTestProvider runtime={runtime}>{children}</RuntimeTestProvider>
+      ),
+    });
+    await result.current.runSlash("/effort xhigh");
+    expect(setError).toHaveBeenCalledWith(
+      expect.stringContaining("supported by this model: low, high, max"),
+    );
+    await result.current.runSlash("/effort max");
+    expect(rpc).toHaveBeenCalledWith("session.model", {
+      session_id: "s1",
+      model: "router/gpt-6#max",
+    });
+    unmount();
+  });
 });
 
 describe("entry points open the unified picker", () => {

@@ -13,7 +13,10 @@ import {
   diffItems,
   diffPreviewTail,
   editorItems,
+  currentEffort,
+  effortLevelsForModel,
   effortItems,
+  effortSelectionFor,
   filteredItemsScored,
   gitHelpItems,
   interruptItems,
@@ -220,6 +223,7 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
   const [diffStaged, setDiffStaged] = useState(context.staged === true);
   const [mcpServers, setMcpServers] = useState<PickerMcpServer[]>([]);
   const [mcpConnecting, setMcpConnecting] = useState<Set<string>>(new Set());
+  const [modelCatalog, setModelCatalog] = useState<PickerModelInfo[]>([]);
 
   const kind = pickerKindForMode(mode, dataKind);
   const modeRef = useRef<PickerMode>(mode);
@@ -244,6 +248,8 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
   diffStagedRef.current = diffStaged;
   const mcpServersRef = useRef(mcpServers);
   mcpServersRef.current = mcpServers;
+  const modelsRef = useRef(modelCatalog);
+  modelsRef.current = modelCatalog;
   const mcpConfirmedRef = useRef<Record<string, boolean>>({});
   const generationRef = useRef(0);
   const previewReqRef = useRef(0);
@@ -671,13 +677,29 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
       }
       case "effort": {
         const selection = effortSelection();
-        const { variant } = splitModelVariant(selection);
-        const current = variant ?? "medium";
-        const rows = effortItems();
+        const current = currentEffort(selection);
+        const rows = effortItems(effortLevelsForModel(modelCatalog, selection));
         setItems(rows);
-        const match = rows.findIndex((item) => item.value === current);
-        setSelected(match >= 0 ? match : 1);
+        const match = rows.findIndex((item) => item.value.toLowerCase() === current.toLowerCase());
+        const fallback = rows.findIndex((item) => item.value === "medium");
+        setSelected(match >= 0 ? match : fallback >= 0 ? fallback : 0);
         setStatus(`effort: ${current}`);
+        if (modelCatalog.length === 0) {
+          void rpc<{ models?: PickerModelInfo[] }>("model.list", { refresh: false })
+            .then((result) => {
+              if (generationRef.current !== gen || kindRef.current !== "effort") return;
+              const models = result?.models ?? [];
+              if (models.length > 0) setModelCatalog(models);
+              const nextRows = effortItems(effortLevelsForModel(models, selection));
+              setItems(nextRows);
+              const nextMatch = nextRows.findIndex(
+                (item) => item.value.toLowerCase() === current.toLowerCase(),
+              );
+              const nextFallback = nextRows.findIndex((item) => item.value === "medium");
+              setSelected(nextMatch >= 0 ? nextMatch : nextFallback >= 0 ? nextFallback : 0);
+            })
+            .catch(() => {});
+        }
         return;
       }
       case "interrupt": {
@@ -1032,6 +1054,8 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     result: { models?: PickerModelInfo[]; warnings?: string[]; stale?: boolean },
   ) => {
     const models = result.models ?? [];
+    setModelCatalog(models);
+    modelsRef.current = models;
     const warnings = result.warnings ?? [];
     const rows = modelItems(models, command === "plan-models" ? "model-plan" : "model", warnings);
     setItems(rows);
@@ -1216,12 +1240,16 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
       setStatus("effort: no model");
       return false;
     }
-    if (effort !== "low" && effort !== "medium" && effort !== "high") {
-      setError(`unknown effort ${JSON.stringify(effort)} · use low, medium or high`);
+    const levels = effortLevelsForModel(modelsRef.current, selection);
+    const level = levels.find((value) => value.toLowerCase() === effort.toLowerCase());
+    if (!level) {
+      setError(
+        `unknown effort ${JSON.stringify(effort)} · supported by this model: ${levels.join(", ")}`,
+      );
       return false;
     }
     const { base } = splitModelVariant(selection);
-    const model = effort === "medium" ? base : `${base}#${effort}`;
+    const model = effortSelectionFor(base, level);
     const current = stateRef.current.sessions.find((session) => session.id === focused.id);
     if (current) dispatch({ type: "session/upsert", session: { ...current, model } });
     void rpc<{ session: Session }>("session.model", { session_id: focused.id, model })
