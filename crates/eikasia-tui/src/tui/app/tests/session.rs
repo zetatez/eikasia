@@ -2280,3 +2280,39 @@ fn local_new_session_still_reuses_the_focused_session_cwd() {
         _ => panic!("expected create"),
     }
 }
+#[test]
+fn a_missing_session_does_not_interrupt_pane_restoration() {
+    let mut app = app_with_panes(&["survivor"]);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.pending_attach = Some(PendingAttach {
+        session_id: "missing".into(),
+        slot: AttachSlot::Existing(0),
+    });
+    app.restore_queue = vec!["next".into()];
+    app.restore_focused = Some("missing".into());
+
+    app.handle_event(Event::SessionUnavailable("missing".into()), &tx);
+
+    assert_eq!(view_order(&app), ["survivor"]);
+    assert!(app.error.is_none());
+    assert!(app.restore_focused.is_none());
+    assert!(matches!(rx.try_recv(), Ok(Command::Attach(id)) if id == "next"));
+}
+
+#[test]
+fn deletion_from_another_client_keeps_the_focused_pane() {
+    let mut app = app_with_panes(&["deleted", "focused", "other"]);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    app.focused = 1;
+    app.handle_event(
+        Event::Notification(eikasia_core::Notification::new(
+            "session.deleted",
+            serde_json::json!({ "session_id": "deleted" }),
+        )),
+        &tx,
+    );
+
+    assert_eq!(view_order(&app), ["focused", "other"]);
+    assert_eq!(app.focused_session_id().as_deref(), Some("focused"));
+    assert!(app.error.is_none());
+}

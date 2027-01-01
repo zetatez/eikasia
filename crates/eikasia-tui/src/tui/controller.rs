@@ -17,7 +17,7 @@ use eikasia_core::{
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use super::net::{NetEvent, Requester};
+use super::net::{NetEvent, Requester, UnknownSession};
 use crate::client::ensure_endpoint;
 
 /// Stored events fetched when a pane first attaches. A long session is opened
@@ -538,6 +538,7 @@ pub enum Event {
     ),
     Integrations(Vec<IntegrationState>),
     Attached(AttachResult),
+    SessionUnavailable(String),
     /// Events missed after `stream.lagged`, appended without rebuilding the
     /// pane or replaying the whole transcript.
     Resynced {
@@ -960,6 +961,14 @@ async fn run(
                     }
                     command => {
                         let label = command.label();
+                        let refreshes_session = matches!(
+                            command,
+                            Command::Attach(_)
+                                | Command::Resync { .. }
+                                | Command::LoadHistory { .. }
+                                | Command::DraftGet { .. }
+                                | Command::SyncQueue { .. }
+                        );
                         let requester = requester.clone();
                         let events = ev_tx.clone();
                         let cwd = cwd.clone();
@@ -968,10 +977,16 @@ async fn run(
                             if let Err(err) =
                                 dispatch(command, &requester, &events, cwd.as_deref()).await
                             {
-                                let _ = events.send(Event::Error {
-                                    context: label.to_string(),
-                                    message: format!("{err:#}"),
-                                });
+                                let event = match err.downcast_ref::<UnknownSession>() {
+                                    Some(UnknownSession(id)) if refreshes_session => {
+                                        Event::SessionUnavailable(id.clone())
+                                    }
+                                    _ => Event::Error {
+                                        context: label.to_string(),
+                                        message: format!("{err:#}"),
+                                    },
+                                };
+                                let _ = events.send(event);
                             }
                             let _ = finished.send(());
                         });

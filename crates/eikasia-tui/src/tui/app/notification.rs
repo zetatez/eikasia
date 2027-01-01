@@ -182,6 +182,11 @@ impl App {
                     self.ring = true;
                 }
             }
+            "session.deleted" => {
+                if let Some(id) = notification.params["session_id"].as_str() {
+                    self.handle_event(Event::Deleted(id.to_owned()), tx);
+                }
+            }
             "session.reset" => {
                 if let Some(session_id) = notification
                     .params

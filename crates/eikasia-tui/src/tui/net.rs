@@ -44,6 +44,17 @@ pub enum NetEvent {
     Closed(String),
 }
 
+#[derive(Debug)]
+pub(super) struct UnknownSession(pub(super) String);
+
+impl std::fmt::Display for UnknownSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not_found: unknown session {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownSession {}
+
 #[derive(Clone)]
 pub struct Requester {
     out: mpsc::Sender<Vec<u8>>,
@@ -95,13 +106,14 @@ impl Requester {
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = Request::new(id, method, params);
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
             .expect("pending mutex poisoned")
             .insert(id, tx);
 
-        let mut line = serde_json::to_vec(&Request::new(id, method, params))?;
+        let mut line = serde_json::to_vec(&request)?;
         line.push(b'\n');
         if self.out.send(line).await.is_err() {
             self.pending
@@ -119,6 +131,12 @@ impl Requester {
             WaitOutcome::Timeout => bail!("{}", timeout_message(method, timeout)),
         };
         if let Some(error) = response.error {
+            if let Some(id) = request.params["session_id"].as_str().filter(|id| {
+                error.code == "not_found"
+                    && error.message.strip_prefix("unknown session ") == Some(*id)
+            }) {
+                return Err(UnknownSession(id.to_owned()).into());
+            }
             bail!("{}: {}", error.code, error.message);
         }
         Ok(response.result.unwrap_or(Value::Null))

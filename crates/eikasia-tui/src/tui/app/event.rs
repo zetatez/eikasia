@@ -1529,15 +1529,61 @@ impl App {
                 self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
                 self.status = format!("archived {}", session.name);
             }
-            Event::Deleted(id) => {
+            Event::Deleted(id) | Event::SessionUnavailable(id) => {
+                let pending = self
+                    .pending_attach
+                    .as_ref()
+                    .is_some_and(|pending| pending.session_id == id);
+                let was_listed = self.sessions.iter().any(|session| session.id == id);
+                let pane = self.open_session(&id);
                 self.created_sessions.remove(&id);
                 self.sessions.retain(|existing| existing.id != id);
-                self.views.retain(|view| view.session.id != id);
-                if self.focused >= self.views.len() {
-                    self.focused = self.views.len().saturating_sub(1);
+                self.attach_queue.retain(|queued| queued != &id);
+                self.restore_queue.retain(|queued| queued != &id);
+                if self.restore_focused.as_deref() == Some(id.as_str()) {
+                    self.restore_focused = None;
                 }
-                self.selected = self.selected.min(self.sessions.len().saturating_sub(1));
-                self.status = "session deleted".into();
+                if pending {
+                    self.pending_attach = None;
+                }
+                if let Some(index) = pane {
+                    self.views.remove(index);
+                    if self.focused > index {
+                        self.focused -= 1;
+                    }
+                    self.focused = self.focused.min(self.views.len().saturating_sub(1));
+                    if let Some(attach) = &mut self.pending_attach {
+                        if let AttachSlot::Existing(slot) = attach.slot {
+                            if slot == index {
+                                attach.slot = AttachSlot::New;
+                            } else if slot > index {
+                                attach.slot = AttachSlot::Existing(slot - 1);
+                            }
+                        }
+                    }
+                    self.reload_pending(&id);
+                    self.reload_input(&id);
+                }
+                if self.draft_loading.as_deref() == Some(id.as_str()) {
+                    self.draft_loading = None;
+                }
+                if self.input_session.as_deref() == Some(id.as_str()) {
+                    // The daemon has no draft to update for this session.
+                    self.last_saved_draft = self.current_draft_text();
+                }
+                self.reselect_current();
+                if pending || pane.is_some() || was_listed {
+                    self.status = "session no longer available".into();
+                }
+                if pending {
+                    self.attach_next_restore(tx);
+                    if self.pending_attach.is_none()
+                        && self.views.is_empty()
+                        && !self.sessions.is_empty()
+                    {
+                        self.select_session(self.selected, tx);
+                    }
+                }
             }
             Event::ShellRan {
                 ok,
