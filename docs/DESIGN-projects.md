@@ -145,7 +145,8 @@ route(task, project):
 
   3. 候选人
      ReadTask : 全部 session 都可（只读可插队）
-     WriteTask: 需要某 worktree 上无运行任务的写集与之相交（区间重叠或未知）
+     WriteTask: 仅当项目内所有运行中任务都与它不冲突（路径 + 区间 + 分组，见 5.5）时才可投递
+     冲突是项目级的：所有 worker 共享同一目录，别的空闲 session 不能绕过正在运行任务的写集
 
   4. 排序（全序，保证可测试的确定性）
      a. affinity 降序 = path_owners 中 write_set 各路径的 hits 加权和（按 last_at 半衰）
@@ -154,13 +155,11 @@ route(task, project):
      d. session_id 升序 = 打破平局
 
   5. 决策
-     ⓪ same_group                       -> 一律排队（同一功能需求的改动必须串行，见 5.5）
-     ① affinity > 0 且空闲              -> 直接投递
-     ② affinity > 0 且忙、写集重叠       -> 投该 session 的队列（保上下文，串行）
-     ③ 全部候选忙、写集不重叠           -> 给最佳候选开同目录 companion session 并行
-     ④ affinity = 0 且有无冲突空闲 session -> 投递（共享主 worktree）
-     ⑤ 无可用/无不冲突候选              -> 留在 Queued；项目没有 worker 时协调者用 `spawn_task(worker: true)` 建 worker
-     ⑥ coordinator 永不被投递
+     ⓪ 与任一运行中任务冲突（same_group/路径/区间/未知写集） -> 留在 Queued，session_id 指向冲突任务所在 worker
+     ① 空闲候选                     -> 按 affinity/locality/load/id 全序选一个直接投递
+     ② 全部忙但任务与运行中任务都不冲突 -> 给最佳候选开同目录 companion session 并行
+     ③ 项目没有 worker               -> 协调者用 `spawn_task(worker: true)` 建 worker
+     ④ coordinator 永不被投递
 ```
 
 任务派发**永远不建 worktree、不建/切分支**。worktree 隔离了分支，但协调者没有任何读文件
@@ -238,6 +237,9 @@ struct Task {
    - 路径相同、两边 `ranges` 都存在且**不相交** → 不冲突（同一文件不同函数，走 fork）。
    - 路径相同、任一侧 `ranges` 缺失、或区间相交 → 冲突，排队。
 3. 协调者填不出 `ranges` 又不填 `conflict_group` 时，退化为整文件冲突 → 排队（保守）。
+   协调者 `spawn_task` / `update_task` 的 `write_set` 既接受路径字符串（整文件），也接受
+   `{path, ranges: [[start, end], ...]}` 声明精确行区间；同一文件互不相交的区间可并行，
+   未声明或不确定时仍按整文件冲突。不要臆造没有读过的行号。
 
 这条规则把「同功能需求串行、同文件不同函数并行」变成两个字段的比较，不需要语义理解。
 

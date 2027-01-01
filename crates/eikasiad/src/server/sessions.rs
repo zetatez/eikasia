@@ -327,6 +327,11 @@ impl Daemon {
                 );
             }
         }
+        // A new worker may be the one queued tasks of this project were waiting
+        // for; let the dispatcher retry now rather than at the fallback tick.
+        if session.project_id.is_some() && !session.is_coordinator() && !session.is_agent() {
+            self.wake_task_dispatch();
+        }
         Ok(session)
     }
 
@@ -947,33 +952,56 @@ impl Daemon {
         // Idle first, then affinity desc, locality desc, load asc, id asc.
         let ranked = eikasia_core::rank_candidates(candidates);
 
-        // Placement only steers; it does not reserve files. The rule, in order:
-        //
-        // 1. A worker already running a task this one overlaps is the queue
-        //    target. The prompt lands behind that turn, so the pair runs one
-        //    after the other on the same session, and the file is never written
-        //    by two workers at once. This is why an overlap no longer blocks the
-        //    project: only this task waits, and only for the work it touches.
-        // 2. Otherwise an idle worker takes it, so disjoint tasks run in
-        //    parallel on different sessions.
-        // 3. Otherwise a busy worker running disjoint work gets a companion
-        //    session, which is the same parallelism with one more worker.
-        // 4. Otherwise the task stays queued. Placement never errors.
-        //
-        // Overlap is `placement_conflict`, which compares write-set entries as
-        // paths with the same whole-component rules the permission check uses.
-        let mut queue_behind = None;
+        // Placement only steers; it does not reserve files. Every worker of a
+        // project shares one directory, so conflict is project-wide: a task
+        // whose write set (or conflict group) overlaps any running task must
+        // wait, even while another worker is idle. When that task settles the
+        // dispatcher retries this one. A disjoint task takes an idle worker,
+        // or a companion session of a busy worker, so unrelated work runs in
+        // parallel. Placement never errors on contention.
+        if running.iter().any(|other| placement_conflict(other, &task)) {
+            // Prefer a ranked worker that is actually running a conflicting
+            // task, so the queued row points at the session it will follow.
+            let target = ranked
+                .iter()
+                .find_map(|candidate| {
+                    running
+                        .iter()
+                        .any(|other| {
+                            other.session_id.as_deref() == Some(candidate.session_id.as_str())
+                                && placement_conflict(other, &task)
+                        })
+                        .then(|| candidate.session_id.clone())
+                })
+                .or_else(|| {
+                    running
+                        .iter()
+                        .find(|other| placement_conflict(other, &task))
+                        .and_then(|other| other.session_id.clone())
+                });
+            if let Some(target) = target {
+                // The row stays `queued`: a `running` task with no turn would
+                // never finish. Keeping the target worker as its session id
+                // records who the task is waiting behind. When it already
+                // points there, do not rewrite the row or wake the dispatcher:
+                // the task is still blocked, and waking here would spin the
+                // dispatch loop while the conflicting task is running.
+                if task.session_id.as_deref() == Some(target.as_str()) {
+                    return Ok(task);
+                }
+                let queued = self
+                    .store
+                    .set_task_state(&task.id, eikasia_core::TaskState::Queued, Some(&target))?
+                    .unwrap_or(task);
+                self.emit_value("task.updated", serde_json::to_value(&queued)?);
+                return Ok(queued);
+            }
+            return Ok(task);
+        }
+
         let mut chosen = None;
         let mut busy_fallback = None;
         for candidate in &ranked {
-            let overlapping = running.iter().any(|other| {
-                other.session_id.as_deref() == Some(candidate.session_id.as_str())
-                    && placement_conflict(other, &task)
-            });
-            if overlapping {
-                queue_behind.get_or_insert(candidate.session_id.clone());
-                continue;
-            }
             if candidate.busy {
                 busy_fallback.get_or_insert(candidate.session_id.clone());
                 continue;
@@ -981,14 +1009,12 @@ impl Daemon {
             chosen = Some(candidate.session_id.clone());
             break;
         }
-        // Every worker is busy and the write sets do not overlap: give the
-        // best one a companion session so the task runs beside the unrelated
-        // turn instead of queueing. The companion shares the directory; eikasia
-        // never creates a worktree implicitly. When no companion can be
-        // created, the task queues on the busy session, which is still safe
-        // because the candidate filter already excluded every conflicting
-        // worker.
-        if chosen.is_none() && queue_behind.is_none() {
+        // Every worker is busy with disjoint work: give the best one a
+        // companion session so the task runs beside the unrelated turn instead
+        // of queueing. The companion shares the directory; eikasia never
+        // creates a worktree implicitly. When no companion can be created, the
+        // task queues on the busy session.
+        if chosen.is_none() {
             if let Some(source_id) = busy_fallback {
                 let source = self.require_session(&source_id)?;
                 match self.sibling_worker_for_task(&source, &task)? {
@@ -998,22 +1024,6 @@ impl Daemon {
             }
         }
         let Some(session_id) = chosen else {
-            // Nothing idle and nothing disjoint. If a worker is running work
-            // this task overlaps, record that worker as the queue target so the
-            // dispatcher hands the task to it when its turn ends. The row stays
-            // `queued`: a `running` task with no turn would never finish, and
-            // the prompt would sit in the session queue behind a turn that has
-            // already reported its own task done.
-            if let Some(target) = queue_behind {
-                let queued = self
-                    .store
-                    .set_task_state(&task.id, eikasia_core::TaskState::Queued, Some(&target))?
-                    .unwrap_or(task);
-                self.emit_value("task.updated", serde_json::to_value(&queued)?);
-                drop(_dispatch);
-                self.wake_task_dispatch();
-                return Ok(queued);
-            }
             // Nothing free and nothing conflicting: keep the place in line.
             return Ok(task);
         };

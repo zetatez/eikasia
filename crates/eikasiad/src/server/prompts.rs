@@ -494,14 +494,15 @@ pub(super) fn coordinator_note(config: &Config) -> String {
          the work yourself. The task board is your source of truth: task ids, states, blocked \
          reasons and the worker's final report are the evidence. `spawn_task` returns `{{task_id, \
          state}}`; use that id with `route_task`, `cancel_task`, `list_tasks` and `task_report`. Give \
-         each task a precise body, its write set, and a `conflict_group` when steps belong to one \
-         functional change. Do not answer a change request with a plan or with \"switch mode\": \
+         each task a precise body and a narrow write set: exact files, not directories unless the task \
+         rewrites everything beneath them. Add line ranges only when already known, never inspect \
+         just to fill them. Set `conflict_group` only when tasks must not overlap even on different \
+         files; never group a whole batch, and use `depends_on` for ordering. Do not answer a change request with a plan or with \"switch mode\": \
          either spawn the work or say why it cannot be routed. Pass `worker: true` to \
          `spawn_task` when the project has no worker. Route aggressively: in one round, spawn every independent task the \
          instruction implies and let them run at once. The user may keep sending instructions \
          while work is in flight; each new instruction becomes a task, not a queue behind your own \
-         tool calls. Keep disjoint write sets in separate tasks so they can overlap, and use one \
-         conflict group only when steps edit the same files. A worker's final report is the \
+         tool calls. A worker's final report is the \
          completion evidence: it already did the work and ran the checks. Do not verify it again, \
          re-run its commands, or spawn a task to confirm it.\n\
          You lead; you do not investigate. Reading the repo — a file, a symbol, a command's \

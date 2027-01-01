@@ -375,6 +375,31 @@ pub fn coordinator_definitions_for(approvals: bool, asks: bool) -> Arc<[ToolDefi
     Arc::clone(&variants[usize::from(approvals) | (usize::from(asks) << 1)])
 }
 
+/// Schema for a task's write set: whole-path strings, or an object that names
+/// exact 1-based inclusive line ranges for a file shared with another task.
+fn write_set_schema(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": {
+            "oneOf": [
+                {"type": "string"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "ranges": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "integer"}}
+                        }
+                    },
+                    "required": ["path"]
+                }
+            ]
+        }
+    })
+}
+
 /// Schemas only a coordinator ever sees.
 fn coordinator_only_definitions() -> Vec<ToolDefinition> {
     static DEFINITIONS: OnceLock<Vec<ToolDefinition>> = OnceLock::new();
@@ -393,10 +418,14 @@ fn coordinator_only_definitions() -> Vec<ToolDefinition> {
                         "properties": {
                             "title": {"type": "string", "description": "One-line summary."},
                             "body": {"type": "string", "description": "Goal, context, constraints, acceptance, verification."},
-                            "write_set": {"type": "array", "description": "Repo-relative write paths.", "items": {"type": "string"}},
+                            "write_set": write_set_schema(
+                                "Repo-relative files to write. Prefer exact files; a directory \
+                                 serializes all files beneath it. Optional {path, ranges} for \
+                                 disjoint line ranges in one file."
+                            ),
                             "read_set": {"type": "array", "description": "Repo-relative read paths.", "items": {"type": "string"}},
                             "commands": {"type": "array", "description": "Verification commands; pure read when no write_set.", "items": {"type": "string"}},
-                            "conflict_group": {"type": "string", "description": "Serialization group."},
+                            "conflict_group": {"type": "string", "description": "Optional serialization group; same group never runs concurrently. Omit unless tasks must not interleave even on different files; never group a whole batch."},
                             "depends_on": {"type": "array", "description": "Prerequisite task ids.", "items": {"type": "string"}},
                             "priority": {"type": "integer", "description": "Higher first (default 0)."},
                             "worker": {"type": "boolean", "description": "Create a worker if none exists."}
@@ -465,10 +494,10 @@ fn coordinator_only_definitions() -> Vec<ToolDefinition> {
                             "task_id": {"type": "string", "description": "Task id."},
                             "title": {"type": "string"},
                             "body": {"type": "string"},
-                            "write_set": {"type": "array", "description": "Replacement write paths.", "items": {"type": "string"}},
+                            "write_set": write_set_schema("Replacement write paths (strings or {path, ranges})."),
                             "read_set": {"type": "array", "description": "Replacement read paths.", "items": {"type": "string"}},
                             "commands": {"type": "array", "description": "Replacement commands.", "items": {"type": "string"}},
-                            "conflict_group": {"type": "string", "description": "Empty clears it."},
+                            "conflict_group": {"type": "string", "description": "Empty clears it; omit for independent work."},
                             "depends_on": {"type": "array", "description": "Replacement prerequisites.", "items": {"type": "string"}},
                             "priority": {"type": "integer"}
                         },

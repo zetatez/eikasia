@@ -873,6 +873,142 @@ async fn a_disjoint_task_runs_beside_a_busy_worker_in_the_same_directory_body() 
     Ok(())
 }
 
+/// A conflict is project-wide: an idle second worker must not receive a task
+/// whose write set overlaps a task already running on the first worker.
+#[tokio::test]
+async fn conflicting_work_waits_even_when_another_worker_is_idle() -> anyhow::Result<()> {
+    run_test(
+        "conflicting_work_waits_even_when_another_worker_is_idle",
+        conflicting_work_waits_even_when_another_worker_is_idle_body(),
+    )
+    .await
+}
+
+async fn conflicting_work_waits_even_when_another_worker_is_idle_body() -> anyhow::Result<()> {
+    let dir = temp_dir("project-two-workers");
+    std::fs::create_dir_all(&dir)?;
+
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mock = tokio::spawn(mock_provider_gated(
+        listener,
+        Arc::clone(&bodies),
+        Arc::clone(&release),
+    ));
+
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+
+    let first_worker: SessionResult = client
+        .request("session.create", json!({"name": "worker-1", "cwd": dir}))
+        .await?;
+    let second_worker: SessionResult = client
+        .request("session.create", json!({"name": "worker-2", "cwd": dir}))
+        .await?;
+    let project_id = first_worker.session.project_id.clone().expect("project");
+    assert_eq!(
+        second_worker.session.project_id.as_deref(),
+        Some(project_id.as_str())
+    );
+    let worker_a = first_worker.session.id.clone();
+    let worker_b = second_worker.session.id.clone();
+
+    let first: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "edit api.rs",
+                "write_set": [{"path": "src/api.rs"}],
+            }),
+        )
+        .await?;
+    let overlapping: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "edit api.rs again",
+                "write_set": [{"path": "src/api.rs"}],
+            }),
+        )
+        .await?;
+    let disjoint: eikasia_core::TaskResult = client
+        .request(
+            "task.create",
+            json!({
+                "project_id": project_id,
+                "title": "edit docs.rs",
+                "write_set": [{"path": "src/docs.rs"}],
+            }),
+        )
+        .await?;
+
+    let running: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": first.task.id}))
+        .await?;
+    assert_eq!(running.task.state, eikasia_core::TaskState::Running);
+    let busy_session = running
+        .task
+        .session_id
+        .clone()
+        .expect("the running task names its worker");
+    assert!(busy_session == worker_a || busy_session == worker_b);
+    let idle_session = if busy_session == worker_a {
+        worker_b
+    } else {
+        worker_a
+    };
+
+    // Even with an idle worker available, the overlapping task must wait for
+    // the running one and point at the worker it follows.
+    let waiting: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": overlapping.task.id}))
+        .await?;
+    assert_eq!(
+        waiting.task.state,
+        eikasia_core::TaskState::Queued,
+        "overlapping work must wait despite the idle worker: {:?}",
+        waiting.task
+    );
+    assert_eq!(
+        waiting.task.session_id.as_deref(),
+        Some(busy_session.as_str()),
+        "the queued task stays queued behind the conflicting worker: {:?}",
+        waiting.task
+    );
+
+    // Unrelated work still uses the idle worker and runs beside the first.
+    let parallel: eikasia_core::TaskResult = client
+        .request("task.assign", json!({"task_id": disjoint.task.id}))
+        .await?;
+    assert_eq!(parallel.task.state, eikasia_core::TaskState::Running);
+    assert_eq!(
+        parallel.task.session_id.as_deref(),
+        Some(idle_session.as_str()),
+        "disjoint work must take the idle worker: {:?}",
+        parallel.task
+    );
+
+    release.notify_waiters();
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn assigning_a_task_runs_a_turn_and_finishes_it() -> anyhow::Result<()> {
     run_test(

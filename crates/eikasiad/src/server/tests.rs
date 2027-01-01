@@ -152,6 +152,63 @@ fn placement_calls_disjoint_write_sets_parallel_and_overlapping_ones_serial() {
 }
 
 #[tokio::test]
+async fn waiting_on_a_conflict_neither_rewrites_nor_wakes_the_dispatcher_again() {
+    let daemon = test_daemon(Config::default())
+        .await
+        .expect("test daemon builds");
+    let project = daemon
+        .store
+        .upsert_project("/tmp/eikasia-conflict-wait", "dir", "conflict-wait")
+        .unwrap();
+    let mut worker = eikasia_core::Session::new("w1", "worker", "/tmp");
+    worker.project_id = Some(project.id.clone());
+    daemon.store.create_session(&worker).unwrap();
+
+    let mut running = task_with(&["src/a.rs"]);
+    running.id = "running".into();
+    running.project_id = project.id.clone();
+    running.state = eikasia_core::TaskState::Running;
+    running.session_id = Some(worker.id.clone());
+    daemon.store.create_task(&running).unwrap();
+
+    let mut waiting = task_with(&["src/a.rs"]);
+    waiting.id = "waiting".into();
+    waiting.project_id = project.id.clone();
+    waiting.state = eikasia_core::TaskState::Queued;
+    daemon.store.create_task(&waiting).unwrap();
+
+    let params = || eikasia_core::TaskAssignParams {
+        task_id: "waiting".into(),
+        session_id: None,
+    };
+    let first = daemon.assign_task(params()).await.unwrap();
+    assert_eq!(first.state, eikasia_core::TaskState::Queued);
+    assert_eq!(first.session_id.as_deref(), Some(worker.id.as_str()));
+
+    // A second pass while the same conflict is still running must be a no-op:
+    // rewriting the row or waking the dispatcher here would spin the dispatch
+    // loop for as long as the conflicting task lasts.
+    let mut events = daemon.bus.subscribe();
+    let second = daemon.assign_task(params()).await.unwrap();
+    assert_eq!(second.session_id.as_deref(), Some(worker.id.as_str()));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), events.recv())
+            .await
+            .is_err(),
+        "a still-blocked task must not emit another task.updated"
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(50),
+            daemon.task_dispatch_wake.notified()
+        )
+        .await
+        .is_err(),
+        "a still-blocked task must not wake the dispatch loop"
+    );
+}
+
+#[tokio::test]
 async fn the_same_owner_writes_one_file_twice_without_blocking_on_itself() {
     // A nested or repeated write in one session must not treat its own hold
     // as contention: that would burn the whole wait, then fail spuriously.

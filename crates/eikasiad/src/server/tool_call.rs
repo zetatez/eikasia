@@ -485,16 +485,12 @@ impl Daemon {
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let write_set = parse_write_intents(args.get("write_set"))?;
                         let params = eikasia_core::TaskCreateParams {
                             project_id: project_id.clone(),
                             title: title.to_string(),
                             body: body.to_string(),
-                            // Declared paths are whole files: the coordinator
-                            // cannot promise a line range it has not read.
-                            write_set: paths("write_set")
-                                .into_iter()
-                                .map(eikasia_core::WriteIntent::whole)
-                                .collect(),
+                            write_set,
                             read_set: paths("read_set"),
                             commands,
                             conflict_group: args
@@ -767,15 +763,12 @@ impl Daemon {
                         if let Some(body) = args.get("body").and_then(Value::as_str) {
                             task.body = body.to_string();
                         }
-                        if let Some(set) = args.get("write_set").and_then(Value::as_array) {
-                            task.write_set = set
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(|path| {
-                                    eikasia_core::WriteIntent::whole(repo_relative(
-                                        &root,
-                                        std::path::Path::new(path),
-                                    ))
+                        if let Some(set) = args.get("write_set") {
+                            task.write_set = parse_write_intents(Some(set))?
+                                .into_iter()
+                                .map(|intent| eikasia_core::WriteIntent {
+                                    path: repo_relative(&root, &intent.path),
+                                    ranges: intent.ranges,
                                 })
                                 .collect();
                         }
@@ -835,6 +828,9 @@ impl Daemon {
                             .get_task(&task.id)?
                             .ok_or_else(|| rpc("not_found", "unknown task"))?;
                         self.emit_value("task.updated", serde_json::to_value(&updated)?);
+                        // Narrowing the write set, clearing a group or dropping
+                        // a dependency can make a waiting task runnable now.
+                        self.wake_task_dispatch();
                         serde_json::to_string(&json!({
                             "task_id": updated.id,
                             "state": updated.state.as_str(),

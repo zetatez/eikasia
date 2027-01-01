@@ -1,5 +1,4 @@
 use super::*;
-use eikasia_core::{paths_overlap, ranges_overlap};
 
 /// Forward every daemon event to one connection. Unix clients subscribe at
 /// connect time; TCP clients subscribe only after `auth`, so `spawn_bus` is
@@ -206,26 +205,12 @@ pub(super) fn share_images(share_id: &str, images: &[ImageAttachment]) -> Vec<Sh
 
 /// Whether `task` and `other` would write the same bytes.
 ///
-/// Shares the path and range rules with [`eikasia_core::Task::conflicts_with`],
-/// so task-level and placement-level decisions cannot disagree: directory
-/// entries cover the files beneath them, and unrelated string prefixes do not.
+/// Delegates to [`eikasia_core::Task::conflicts_with`] so task-level and
+/// placement-level decisions cannot disagree: directory entries cover the
+/// files beneath them, unrelated string prefixes do not, and the conflict
+/// group wins over read-only or disjoint paths.
 pub(super) fn placement_conflict(task: &eikasia_core::Task, other: &eikasia_core::Task) -> bool {
-    if let (Some(mine), Some(theirs)) = (&task.conflict_group, &other.conflict_group) {
-        if mine == theirs {
-            return true;
-        }
-    }
-    if task.read_only || other.read_only {
-        return false;
-    }
-    if task.write_set.is_empty() || other.write_set.is_empty() {
-        return true;
-    }
-    task.write_set.iter().any(|mine| {
-        other.write_set.iter().any(|theirs| {
-            paths_overlap(&mine.path, &theirs.path) && ranges_overlap(&mine.ranges, &theirs.ranges)
-        })
-    })
+    task.conflicts_with(other)
 }
 
 /// Whether a task's declared write set covers `path`.
@@ -1440,6 +1425,106 @@ pub(super) fn repo_relative(root: &Path, path: &Path) -> PathBuf {
         .collect()
 }
 
+/// Parse the coordinator's `write_set` argument.
+///
+/// Each entry is either a repo-relative path string (the whole file, the
+/// default) or `{"path": "...", "ranges": [[start, end], ...]}` for edits
+/// restricted to inclusive 1-based line ranges. Malformed entries are refused
+/// instead of dropped: silently changing a write set could either widen routing
+/// scope or serialize work that was declared disjoint.
+pub(super) fn parse_write_intents(value: Option<&Value>) -> Result<Vec<eikasia_core::WriteIntent>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| rpc("invalid_params", "write_set must be an array"))?;
+    let mut intents = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(path) = entry.as_str() {
+            intents.push(eikasia_core::WriteIntent::whole(path));
+            continue;
+        }
+        let object = entry.as_object().ok_or_else(|| {
+            rpc(
+                "invalid_params",
+                "write_set entries must be a path string or {path, ranges}",
+            )
+        })?;
+        let path = object
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.trim().is_empty())
+            .ok_or_else(|| {
+                rpc(
+                    "invalid_params",
+                    "write_set object entries need a non-empty path",
+                )
+            })?;
+        let ranges = match object.get("ranges") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let ranges = value.as_array().ok_or_else(|| {
+                    rpc(
+                        "invalid_params",
+                        "write_set ranges must be an array of [start, end] line pairs",
+                    )
+                })?;
+                if ranges.is_empty() {
+                    return Err(rpc(
+                        "invalid_params",
+                        "write_set ranges must not be empty; omit ranges for the whole file",
+                    ));
+                }
+                let mut parsed = Vec::with_capacity(ranges.len());
+                for range in ranges {
+                    let pair =
+                        range
+                            .as_array()
+                            .filter(|pair| pair.len() == 2)
+                            .ok_or_else(|| {
+                                rpc(
+                                    "invalid_params",
+                                    "each write_set range must be a [start, end] pair",
+                                )
+                            })?;
+                    let start = pair[0]
+                        .as_u64()
+                        .filter(|start| *start > 0 && *start <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            rpc(
+                                "invalid_params",
+                                "write_set range start must be a positive line number",
+                            )
+                        })? as u32;
+                    let end = pair[1]
+                        .as_u64()
+                        .filter(|end| *end <= u32::MAX as u64)
+                        .ok_or_else(|| {
+                            rpc(
+                                "invalid_params",
+                                "write_set range end must be a line number",
+                            )
+                        })? as u32;
+                    if end < start {
+                        return Err(rpc(
+                            "invalid_params",
+                            format!("write_set range start {start} is after end {end}"),
+                        ));
+                    }
+                    parsed.push((start, end));
+                }
+                Some(parsed)
+            }
+        };
+        intents.push(eikasia_core::WriteIntent {
+            path: path.into(),
+            ranges,
+        });
+    }
+    Ok(intents)
+}
+
 /// First file named by a unified diff, used to label an auto-applied `patch`.
 pub(super) fn task_prompt(task: &eikasia_core::Task) -> String {
     let mut out = format!("Project task: {}", task.title);
@@ -1714,4 +1799,51 @@ pub(super) fn clean_generated_name(text: &str) -> String {
         .trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == '`' || ch == '#' || ch == '*')
         .trim();
     sanitize_session_name(line)
+}
+
+#[cfg(test)]
+mod write_intent_tests {
+    use super::*;
+
+    #[test]
+    fn write_set_entries_accept_paths_and_line_ranges() {
+        let intents = parse_write_intents(Some(&json!([
+            "src/a.rs",
+            {"path": "src/b.rs", "ranges": [[1, 10], [20, 30]]},
+            {"path": "src/c.rs", "ranges": null}
+        ])))
+        .expect("valid write set");
+        assert_eq!(
+            intents,
+            vec![
+                eikasia_core::WriteIntent::whole("src/a.rs"),
+                eikasia_core::WriteIntent {
+                    path: "src/b.rs".into(),
+                    ranges: Some(vec![(1, 10), (20, 30)]),
+                },
+                eikasia_core::WriteIntent::whole("src/c.rs"),
+            ]
+        );
+        assert!(parse_write_intents(None).unwrap().is_empty());
+        assert!(parse_write_intents(Some(&json!([]))).unwrap().is_empty());
+    }
+
+    #[test]
+    fn malformed_write_set_entries_are_refused() {
+        for value in [
+            json!("src/a.rs"),
+            json!([42]),
+            json!([{"ranges": [[1, 2]]}]),
+            json!([{"path": ""}]),
+            json!([{"path": "src/a.rs", "ranges": []}]),
+            json!([{"path": "src/a.rs", "ranges": [[0, 2]]}]),
+            json!([{"path": "src/a.rs", "ranges": [[5, 2]]}]),
+            json!([{"path": "src/a.rs", "ranges": [[1]]}]),
+        ] {
+            assert!(
+                parse_write_intents(Some(&value)).is_err(),
+                "malformed entry must be refused: {value}"
+            );
+        }
+    }
 }
