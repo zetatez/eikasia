@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Session } from "../../../clients/ts/src/index.ts";
 import { Composer } from "../composer/Composer";
@@ -147,10 +149,10 @@ describe("Composer toolbar", () => {
     expect(screen.getByRole("combobox", { name: "Permission mode" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
 
-    // No "MODEL"/"INTERRUPT" labels and no overflow menu for the four settings.
+    // No uppercase "MODEL"/"INTERRUPT" labels or overflow menu; chips use clear inline prefixes.
     expect(document.querySelectorAll(".composer-chip-label")).toHaveLength(0);
     expect(screen.queryByText("MODEL")).toBeNull();
-    expect(screen.queryByText(/^interrupt$/i)).toBeNull();
+    expect(screen.queryByText("INTERRUPT")).toBeNull();
     expect(document.querySelector("details.composer-more")).toBeNull();
     expect(screen.queryByTitle("More model options")).toBeNull();
     expect(screen.queryByRole("menu")).toBeNull();
@@ -161,19 +163,20 @@ describe("Composer toolbar", () => {
     expect(modelChip).toHaveAttribute("title", "Model: openai/gpt-5.2 (click to choose)");
     // Plan model follows the effective model when unset; agent/interrupt show their defaults.
     const planChip = screen.getByRole("button", { name: "Plan model openai/gpt-5.2" });
-    expect(planChip).toHaveTextContent("plan openai/gpt-5.2");
+    expect(planChip).toHaveTextContent("Plan model openai/gpt-5.2");
     expect(planChip).toHaveAttribute(
       "title",
       "Plan model: openai/gpt-5.2 (click to change)",
     );
     const agentChip = screen.getByRole("button", { name: "Agent default" });
-    expect(agentChip).toHaveTextContent("agent default");
+    expect(agentChip).toHaveTextContent("Agent default");
     expect(agentChip).toHaveAttribute("title", "Agent: default (built-in) (click to change)");
-    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused" });
-    expect(interruptChip).toHaveTextContent("focused");
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused idle" });
+    expect(interruptChip).toHaveTextContent("Interrupt focused");
+    expect(interruptChip).toHaveTextContent("idle");
     expect(interruptChip).toHaveAttribute(
       "title",
-      "Interrupt policy: focused (click to change)",
+      "Interrupt policy: focused · idle (click to change)",
     );
   });
 
@@ -201,7 +204,7 @@ describe("Composer toolbar", () => {
     expect(planChip).toHaveTextContent("anthropic/claude-sonnet-4-5");
     expect(planChip).toHaveAttribute("title", "Model: anthropic/claude-sonnet-4-5 (click to choose)");
     const inlinePlan = screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" });
-    expect(inlinePlan).toHaveTextContent("plan anthropic/claude-sonnet-4-5");
+    expect(inlinePlan).toHaveTextContent("Plan model anthropic/claude-sonnet-4-5");
     rerender(
       <RuntimeTestProvider runtime={runtime}>
         <Composer session={withModel({ model: "openai/gpt-5.2", mode: "build" })} />
@@ -236,7 +239,7 @@ describe("Composer toolbar", () => {
     );
     const modelChip = screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" });
     expect(modelChip).toHaveTextContent("deepseek/deepseek-v4.1");
-    expect(modelChip).not.toHaveTextContent(/model/i);
+    expect(modelChip).toHaveTextContent("Model deepseek/deepseek-v4.1");
     expect(modelChip).toHaveAttribute(
       "title",
       "Model: deepseek/deepseek-v4.1 (click to choose)",
@@ -246,13 +249,13 @@ describe("Composer toolbar", () => {
       "title",
       "Plan model: deepseek/deepseek-v4.1-plan (click to change)",
     );
-    expect(planChip).toHaveTextContent("plan deepseek/deepseek-v4.1-plan");
+    expect(planChip).toHaveTextContent("Plan model deepseek/deepseek-v4.1-plan");
     const agentChip = screen.getByRole("button", { name: "Agent reviewer" });
-    expect(agentChip).toHaveTextContent("agent reviewer");
+    expect(agentChip).toHaveTextContent("Agent reviewer");
     expect(agentChip).toHaveAttribute("title", "Agent: reviewer (click to change)");
-    const interruptChip = screen.getByRole("button", { name: "Interrupt policy always" });
-    expect(interruptChip).toHaveTextContent("always");
-    expect(interruptChip).toHaveAttribute("title", "Interrupt policy: always (click to change)");
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy always idle" });
+    expect(interruptChip).toHaveTextContent("Interrupt always");
+    expect(interruptChip).toHaveAttribute("title", "Interrupt policy: always · idle (click to change)");
 
     fireEvent.click(modelChip);
     fireEvent.click(planChip);
@@ -290,13 +293,13 @@ describe("Composer toolbar", () => {
     );
     const modelChip = screen.getByRole("button", { name: "Model openai/gpt-5" });
     expect(modelChip).toHaveTextContent("openai/gpt-5");
-    expect(modelChip).not.toHaveTextContent(/model|default/i);
+    expect(modelChip).toHaveTextContent("Model openai/gpt-5");
     expect(modelChip).toHaveAttribute("title", "Model: openai/gpt-5 (click to choose)");
     expect(screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" })).toHaveTextContent(
-      "plan anthropic/claude-sonnet-4-5",
+      "Plan model anthropic/claude-sonnet-4-5",
     );
-    expect(screen.getByRole("button", { name: "Agent reviewer" })).toHaveTextContent("agent reviewer");
-    expect(screen.getByRole("button", { name: "Interrupt policy never" })).toHaveTextContent("never");
+    expect(screen.getByRole("button", { name: "Agent reviewer" })).toHaveTextContent("Agent reviewer");
+    expect(screen.getByRole("button", { name: "Interrupt policy never idle" })).toHaveTextContent("Interrupt never");
     // The worktree chip keeps its own "branch" label; model/interrupt labels are gone.
     const labels = Array.from(document.querySelectorAll(".composer-chip-label")).map(
       (node) => node.textContent,
@@ -326,11 +329,11 @@ describe("Composer toolbar", () => {
     );
     // Unpinned plan model falls back to the effective daemon default/current model.
     expect(screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4" })).toHaveTextContent(
-      "plan anthropic/claude-sonnet-4",
+      "Plan model anthropic/claude-sonnet-4",
     );
-    expect(screen.getByRole("button", { name: "Agent default" })).toHaveTextContent("agent default");
-    expect(screen.getByRole("button", { name: "Interrupt policy focused" })).toHaveTextContent(
-      "focused",
+    expect(screen.getByRole("button", { name: "Agent default" })).toHaveTextContent("Agent default");
+    expect(screen.getByRole("button", { name: "Interrupt policy focused idle" })).toHaveTextContent(
+      "Interrupt focused",
     );
     expect(document.querySelectorAll(".composer-chip-label")).toHaveLength(0);
     expect(screen.queryByLabelText(/Worktree branch/)).toBeNull();
@@ -353,8 +356,8 @@ describe("Composer toolbar", () => {
     );
     expect(screen.getByRole("button", { name: "Plan model deepseek/deepseek-v4.1-plan" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Agent explore" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Interrupt policy always" })).toHaveTextContent(
-      "always",
+    expect(screen.getByRole("button", { name: "Interrupt policy always idle" })).toHaveTextContent(
+      "Interrupt always",
     );
   });
 
@@ -378,12 +381,70 @@ describe("Composer toolbar", () => {
     expect(modelChip).toHaveTextContent(longModel);
     expect(modelChip).toHaveClass("composer-chip-model");
     const planChip = screen.getByRole("button", { name: `Plan model ${longPlan}` });
-    expect(planChip).toHaveTextContent(`plan ${longPlan}`);
+    expect(planChip).toHaveTextContent(`Plan model ${longPlan}`);
     expect(planChip).toHaveClass("composer-chip-model");
     // The bare "default" chip was ambiguous: it now names the setting it shows.
     const agentChip = screen.getByRole("button", { name: "Agent default" });
-    expect(agentChip).toHaveTextContent("agent default");
+    expect(agentChip).toHaveTextContent("Agent default");
     expect(agentChip).toHaveAttribute("title", "Agent: default (built-in) (click to change)");
+  });
+
+  it("shows every status inline without ellipsis or overflow menus and wraps on narrow screens", () => {
+    const runtime = makeRuntime({ state: initialAppState() });
+    render(
+      <RuntimeTestProvider runtime={runtime}>
+        <Composer
+          session={withModel({
+            model: "deepseek/deepseek-v4.1",
+            plan_model: "anthropic/claude-sonnet-4-5",
+            agent: "architect",
+            interrupt: "focused",
+            status: "running",
+          })}
+        />
+      </RuntimeTestProvider>,
+    );
+    const bar = document.querySelector(".composer-bar")!;
+    expect(bar).not.toBeNull();
+    // No overflow/more menu or ellipsis affordance inside the status bar.
+    expect(bar.querySelector("details, .composer-more")).toBeNull();
+    for (const button of Array.from(bar.querySelectorAll("button"))) {
+      expect(button.textContent ?? "").not.toMatch(/\.\.\.|…/);
+      expect(button.getAttribute("aria-label") ?? "").not.toMatch(/more|\.\.\.|…/i);
+      expect(button.getAttribute("title") ?? "").not.toMatch(/more model|more options/i);
+    }
+    // All four key fields are visible inline without opening anything.
+    const modelChip = screen.getByRole("button", { name: "Model deepseek/deepseek-v4.1" });
+    const planChip = screen.getByRole("button", { name: "Plan model anthropic/claude-sonnet-4-5" });
+    const agentChip = screen.getByRole("button", { name: "Agent architect" });
+    const interruptChip = screen.getByRole("button", { name: "Interrupt policy focused running" });
+    expect(modelChip).toBeVisible();
+    expect(planChip).toBeVisible();
+    expect(agentChip).toBeVisible();
+    expect(interruptChip).toBeVisible();
+    expect(modelChip).toHaveTextContent("Model deepseek/deepseek-v4.1");
+    expect(planChip).toHaveTextContent("Plan model anthropic/claude-sonnet-4-5");
+    expect(agentChip).toHaveTextContent("Agent architect");
+    expect(interruptChip).toHaveTextContent("Interrupt focused · running");
+
+    // Narrow screens wrap chips instead of truncating with an ellipsis or hiding them.
+    let css = "";
+    for (const base of [process.cwd(), resolve(process.cwd(), "web")]) {
+      try {
+        css = readFileSync(resolve(base, "src/styles/layout.css"), "utf8");
+        break;
+      } catch {
+        // try the next candidate root
+      }
+    }
+    expect(css).not.toBe("");
+    expect(css).toMatch(/\.composer-bar\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(css).toMatch(/\.composer-tools[^{]*\{[^}]*flex-wrap:\s*wrap/);
+    const chipBlock = css.match(/\.composer-chip\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(chipBlock).toMatch(/white-space:\s*normal/);
+    expect(chipBlock).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(chipBlock).not.toMatch(/text-overflow:\s*ellipsis/);
+    expect(chipBlock).not.toMatch(/white-space:\s*nowrap/);
   });
 });
 

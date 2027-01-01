@@ -702,10 +702,10 @@ button.workspace-title:hover { background: var(--bg-hover); }
   padding: 2px 6px;
   min-height: 24px;
   font-size: var(--font-xs);
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 .composer-chip:hover { border-color: var(--accent-border); color: var(--accent-strong); }
 .composer-chip-static:hover { border-color: var(--border); color: var(--text-2); }
@@ -713,6 +713,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
 .composer-chip-value { color: inherit; }
 .composer-chip.mono .composer-chip-label { text-transform: uppercase; }
 .composer-chip-prefix { color: var(--muted); margin-right: 4px; font-size: var(--font-xs); }
+.composer-chip-meta { color: var(--muted); margin-left: 4px; font-size: var(--font-xs); }
 .composer-chip-model {
   max-width: 100%;
   white-space: normal;
@@ -1024,7 +1025,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
     box-shadow: 0 -4px 14px rgb(0 0 0 / 0.14);
   }
   .composer-input { font-size: 16px; min-height: 44px; }
-  .composer-chip { max-width: 160px; min-height: 32px; }
+  .composer-chip { max-width: 100%; min-height: 32px; }
   .composer-chip.composer-chip-model { max-width: 100%; min-height: 32px; }
   .composer-bar { row-gap: 4px; }
   .mode-select { min-height: 32px; }

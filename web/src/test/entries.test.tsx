@@ -207,7 +207,7 @@ describe("entry points open the unified picker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Model test-model" }));
     fireEvent.click(screen.getByRole("button", { name: "Plan model test-model" }));
     fireEvent.click(screen.getByRole("button", { name: "Agent default" }));
-    fireEvent.click(screen.getByRole("button", { name: "Interrupt policy always" }));
+    fireEvent.click(screen.getByRole("button", { name: "Interrupt policy always idle" }));
     expect(openPanel.mock.calls).toEqual([
       ["picker", { mode: "models", sessionId: "s1" }],
       ["picker", { mode: "plan-models", sessionId: "s1" }],

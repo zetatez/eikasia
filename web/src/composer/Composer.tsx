@@ -51,6 +51,14 @@ function modelLabel(model: string): string {
   return model.trim();
 }
 
+/// Resolve a concrete model id for display. A bare "default" alias (or an
+/// unset pin) falls back to the daemon's resolved default when available.
+function concreteModel(value: string | null | undefined, fallback: string | null): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || trimmed === "default") return fallback?.trim() || trimmed || null;
+  return trimmed;
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -869,9 +877,9 @@ export function Composer({ session }: { session: Session }) {
   const uploading = images.some((item) => item.status === "uploading");
   const canSend = !sending && !uploading && (text.trim().length > 0 || images.some((item) => item.status === "ready"));
   // Defaults are quiet: only non-default overrides surface as compact chips.
-  const planModel = session.plan_model ?? null;
+  const planModel = concreteModel(session.plan_model, config?.plan_default_model ?? null);
   const agent = session.agent ?? null;
-  const model = session.model ?? null;
+  const model = concreteModel(session.model, defaultModel);
   const mode = session.mode ?? "build";
   // Mirror the daemon's resolve_model for the model actually in use: Plan-mode
   // turns (for non-agent sessions) prefer plan_model, then the `plan` role,
@@ -886,6 +894,7 @@ export function Composer({ session }: { session: Session }) {
   const effectivePlanModel = planModel ?? config?.plan_default_model ?? effectiveModel;
   const agentLabel = agent ?? "default";
   const interrupt = session.interrupt ?? "focused";
+  const interruptState = running ? "running" : "idle";
   const worktree = session.worktree ?? null;
 
   return (
@@ -1032,6 +1041,7 @@ export function Composer({ session }: { session: Session }) {
             aria-label={effectiveModel ? `Model ${effectiveModel}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
+            <span className="composer-chip-prefix">Model</span>{" "}
             <span className="composer-chip-value">
               {effectiveModel ? modelLabel(effectiveModel) : "choose model"}
             </span>
@@ -1047,7 +1057,7 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Plan model ${effectivePlanModel ?? "choose"}`}
             onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
           >
-            <span className="composer-chip-prefix">plan</span>{" "}
+            <span className="composer-chip-prefix">Plan model</span>{" "}
             <span className="composer-chip-value">
               {effectivePlanModel ? modelLabel(effectivePlanModel) : "choose"}
             </span>
@@ -1059,17 +1069,19 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Agent ${agentLabel}`}
             onClick={() => openPanel("picker", { mode: "agents", sessionId })}
           >
-            <span className="composer-chip-prefix">agent</span>{" "}
+            <span className="composer-chip-prefix">Agent</span>{" "}
             <span className="composer-chip-value">{agentLabel}</span>
           </button>
           <button
             type="button"
             className="composer-chip"
-            title={`Interrupt policy: ${interrupt} (click to change)`}
-            aria-label={`Interrupt policy ${interrupt}`}
+            title={`Interrupt policy: ${interrupt} · ${interruptState}${queued.length ? ` · ${queued.length} queued` : ""} (click to change)`}
+            aria-label={`Interrupt policy ${interrupt} ${interruptState}${queued.length ? ` ${queued.length} queued` : ""}`}
             onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
           >
+            <span className="composer-chip-prefix">Interrupt</span>{" "}
             <span className="composer-chip-value">{interrupt}</span>
+            <span className="composer-chip-meta"> · {interruptState}{queued.length ? ` · ${queued.length} queued` : ""}</span>
           </button>
           {worktree ? (
             <span className="composer-chip composer-chip-static" title={`Worktree branch: ${worktree}`} aria-label={`Worktree branch ${worktree}`}>
