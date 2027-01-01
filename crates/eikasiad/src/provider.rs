@@ -510,6 +510,12 @@ fn legacy_max_tokens_route(route: &ModelRoute) -> bool {
             || model.starts_with("kimi")
             || model.starts_with("glm")
             || model.starts_with("chatglm")
+            // OpenAI-compatible gateways fronting Anthropic/Gemini/Mistral
+            // still translate `max_tokens`; `max_completion_tokens` is often
+            // rejected or ignored on those upstreams.
+            || model.starts_with("claude")
+            || model.starts_with("gemini")
+            || model.starts_with("mistral")
     }
 }
 
@@ -571,6 +577,20 @@ fn openai_relax_unsupported(body: &mut Value, error: &str) -> bool {
     if lowered.contains("verbosity") {
         if let Some(object) = body.as_object_mut() {
             if object.remove("verbosity").is_some() {
+                changed = true;
+            }
+        }
+    }
+    if lowered.contains("stream_options") {
+        if let Some(object) = body.as_object_mut() {
+            if object.remove("stream_options").is_some() {
+                changed = true;
+            }
+        }
+    }
+    if lowered.contains("tool_choice") {
+        if let Some(object) = body.as_object_mut() {
+            if object.remove("tool_choice").is_some() {
                 changed = true;
             }
         }
@@ -721,7 +741,7 @@ impl Provider {
         for _ in 0..6 {
             match response {
                 Err(ProviderError::Api {
-                    status: 400,
+                    status: 400 | 422,
                     body: error,
                     retry_after_secs,
                 }) => {
@@ -3333,10 +3353,45 @@ mod tests {
         assert_eq!(retry["reasoning_effort"], json!("high"));
         assert_eq!(retry["max_completion_tokens"], json!(8_192));
 
+        // A 400/422 naming `stream_options` or `tool_choice` drops only that
+        // field, so gateways that reject OpenAI-only extras still work.
+        let mut retry = body.clone();
+        assert!(openai_relax_unsupported(
+            &mut retry,
+            "stream_options is not supported for this model"
+        ));
+        assert!(retry.get("stream_options").is_none());
+        assert_eq!(retry["tools"], body["tools"]);
+        assert!(openai_relax_unsupported(
+            &mut retry,
+            "tool_choice is not supported for this model"
+        ));
+        assert!(retry.get("tool_choice").is_none());
+        assert_eq!(retry["reasoning_effort"], json!("high"));
+
         // An unrelated 400 must not trigger a second request.
         let mut retry = body.clone();
         assert!(!openai_relax_unsupported(&mut retry, "invalid api key"));
         assert_eq!(retry, body);
+    }
+
+    #[test]
+    fn gateway_claude_gemini_mistral_routes_prefer_max_tokens() {
+        let messages = vec![ChatMessage::user("hello")];
+        for model in [
+            "anthropic/claude-sonnet-4.6",
+            "google/gemini-3.8-flash",
+            "mistral/mistral-large-4",
+        ] {
+            let route = test_route(ProviderKind::OpenAi, model);
+            let body = openai_body(&messages, &route, &[], 4_096).unwrap();
+            assert_eq!(body["max_tokens"], json!(4_096), "{model}");
+            assert!(body.get("max_completion_tokens").is_none(), "{model}");
+        }
+        let route = test_route(ProviderKind::OpenAi, "openai/gpt-6.2-sol");
+        let body = openai_body(&messages, &route, &[], 4_096).unwrap();
+        assert_eq!(body["max_completion_tokens"], json!(4_096));
+        assert!(body.get("max_tokens").is_none());
     }
 
     #[test]
