@@ -52,7 +52,21 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<()> {
-    let cli = Cli::parse()?;
+    let mut cli = Cli::parse(std::env::args().skip(1).collect())?;
+    if let Some(login) = cli.tui_login.take() {
+        let password = if login.password == "-" {
+            if io::stdin().is_terminal() {
+                prompt_secret("Web password: ")?
+            } else {
+                read_stdin_secret()?
+            }
+        } else {
+            login.password
+        };
+        if let Endpoint::Tcp { token, .. } = &mut cli.endpoint {
+            *token = Some(web_login_session(&login.server, &password).await?);
+        }
+    }
     match cli.command.clone() {
         Command::Help => {
             print_help();
@@ -196,7 +210,13 @@ struct Cli {
     overrides: Vec<String>,
     /// Resolved transport: Unix socket or TCP remote.
     endpoint: Endpoint,
+    tui_login: Option<TuiLogin>,
     command: Command,
+}
+
+struct TuiLogin {
+    server: reqwest::Url,
+    password: String,
 }
 
 #[derive(Clone)]
@@ -491,9 +511,6 @@ enum ClientCmd {
         server: Option<String>,
         name: Option<String>,
     },
-    /// Exchange the web password for a web session token and store it for
-    /// later `--tcp` connections. The password is never accepted as `--token`.
-    Login { server: Option<String>, stdin: bool },
     /// Remove the stored remote token.
     Forget,
 }
@@ -508,14 +525,15 @@ enum WorktreeCmd {
 }
 
 impl Cli {
-    fn parse() -> Result<Self> {
-        let mut args: Vec<String> = std::env::args().skip(1).collect();
+    fn parse(mut args: Vec<String>) -> Result<Self> {
         let mut socket = None;
         let mut data_dir = None;
         let mut config_path = None;
         let mut overrides: Vec<String> = Vec::new();
         let mut tcp: Option<String> = std::env::var("EIKASIA_TCP").ok();
-        let mut token: Option<String> = std::env::var("EIKASIA_TCP_TOKEN").ok();
+        let mut token = None;
+        let mut password = None;
+        let mut login_server = None;
 
         // Global flags may appear anywhere (before or after the subcommand).
         // `--` stops flag scanning so prompt text can contain flag-like words.
@@ -544,6 +562,12 @@ impl Cli {
                 "--token" => {
                     token = Some(take_value(&mut args, i, "--token")?);
                 }
+                "--password" => {
+                    password = Some(take_value(&mut args, i, "--password")?);
+                }
+                "--login-server" => {
+                    login_server = Some(take_value(&mut args, i, "--login-server")?);
+                }
                 "-h" | "--help" => {
                     return Ok(Self::help(socket, data_dir, config_path, tcp, token))
                 }
@@ -571,19 +595,47 @@ impl Cli {
 
         let socket = socket.unwrap_or_else(core_config::socket_path);
         let data_dir = data_dir.unwrap_or_else(core_config::data_dir);
-        // A claimed remote token is a fallback, never an override: an explicit
-        // `--token` or EIKASIA_TCP_TOKEN still wins.
-        let token = token.or_else(|| match tcp.as_deref() {
-            Some(_) => read_remote_token(&data_dir),
-            None => None,
-        });
-        let endpoint = Endpoint::new(socket.clone(), tcp, token);
+        let mut endpoint = Endpoint::new(socket.clone(), tcp, token);
+        let tui_login = if let Some(password) = password {
+            let Endpoint::Tcp { addr, token } = &endpoint else {
+                bail!("--password requires --tcp");
+            };
+            if !matches!(command, Command::Tui { .. }) {
+                bail!("--password is only supported with tui");
+            }
+            if token.is_some() {
+                bail!("--password and --token cannot be used together");
+            }
+            if password.is_empty() {
+                bail!("--password requires a value (use - to read it without echo)");
+            }
+            let server = tui_login_server(addr, login_server.as_deref(), || {
+                Ok(
+                    Config::load_with_overrides(config_path.as_deref(), &overrides)?
+                        .server
+                        .http,
+                )
+            })?;
+            Some(TuiLogin { server, password })
+        } else {
+            if login_server.is_some() {
+                bail!("--login-server requires --password");
+            }
+            if let Endpoint::Tcp { token, .. } = &mut endpoint {
+                *token = token
+                    .take()
+                    .or_else(|| std::env::var("EIKASIA_TCP_TOKEN").ok())
+                    .or_else(|| read_remote_token(&data_dir));
+            }
+            None
+        };
         Ok(Self {
             socket,
             data_dir,
             config_path,
             overrides,
             endpoint,
+            tui_login,
             command,
         })
     }
@@ -603,6 +655,7 @@ impl Cli {
             config_path,
             overrides: Vec::new(),
             endpoint,
+            tui_login: None,
             command: Command::Help,
         }
     }
@@ -1334,15 +1387,8 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                     let name = take_flag(&mut args, "--name")?;
                     Ok(Command::Client(ClientCmd::Claim { code, server, name }))
                 }
-                "login" => {
-                    let server = take_flag(&mut args, "--server")?;
-                    let stdin = take_switch(&mut args, "--stdin");
-                    Ok(Command::Client(ClientCmd::Login { server, stdin }))
-                }
                 "forget" | "logout" => Ok(Command::Client(ClientCmd::Forget)),
-                other => bail!(
-                    "usage: eka client claim <CODE> | login [--server URL] [--stdin] | forget (got {other:?})"
-                ),
+                other => bail!("usage: eka client claim <CODE> | forget (got {other:?})"),
             }
         }
         "help" => Ok(Command::Help),
@@ -3381,13 +3427,65 @@ fn write_remote_token(data_dir: &Path, token: &str) -> Result<()> {
     Ok(())
 }
 
-fn normalize_server_url(server: &str) -> String {
-    let server = server.trim().trim_end_matches('/');
-    if server.contains("://") {
-        server.to_string()
-    } else {
-        format!("http://{server}")
+fn is_loopback_host(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
+/// Remote TCP uses the host's HTTPS origin. Loopback TCP can use the local
+/// daemon's separate HTTP listener.
+fn tui_login_server(
+    tcp_addr: &str,
+    server: Option<&str>,
+    local_http: impl FnOnce() -> Result<Option<String>>,
+) -> Result<reqwest::Url> {
+    let mut tcp = reqwest::Url::parse(&format!("https://{tcp_addr}"))
+        .map_err(|_| anyhow::anyhow!("--tcp must be a host:port for password login"))?;
+    if tcp.path() != "/"
+        || !tcp.username().is_empty()
+        || tcp.password().is_some()
+        || tcp.query().is_some()
+        || tcp.fragment().is_some()
+        || !tcp_addr
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| port.parse::<u16>().is_ok())
+    {
+        bail!("--tcp must be a host:port for password login");
     }
+    let local = is_loopback_host(&tcp);
+    let url = if let Some(server) = server {
+        reqwest::Url::parse(server).map_err(|_| anyhow::anyhow!("invalid --login-server URL"))?
+    } else if local {
+        let http =
+            local_http()?.context("configure local server.http or specify --login-server")?;
+        // The listener may bind all interfaces; connect via loopback instead.
+        let addr = match http.trim().rsplit_once(':') {
+            Some(("0.0.0.0", port)) => format!("127.0.0.1:{port}"),
+            Some(("[::]", port)) => format!("[::1]:{port}"),
+            _ => http.trim().to_owned(),
+        };
+        reqwest::Url::parse(&format!("http://{addr}"))
+            .map_err(|_| anyhow::anyhow!("invalid local server.http; specify --login-server"))?
+    } else {
+        tcp.set_port(None)
+            .map_err(|_| anyhow::anyhow!("invalid --tcp host for password login"))?;
+        tcp
+    };
+    if !(url.scheme() == "https" || (url.scheme() == "http" && local && is_loopback_host(&url)))
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        bail!("password login requires HTTPS (or HTTP for loopback TCP and Web login), without credentials, query or fragment");
+    }
+    Ok(url)
 }
 
 /// Extract `name=value` from one `Set-Cookie` header value.
@@ -3398,13 +3496,18 @@ fn cookie_value_from_set_cookie(header: &str, name: &str) -> Option<String> {
 }
 
 /// POST the web password to `/web/login` and return the opaque web session
-/// token from its `Set-Cookie` header. The password travels only in the HTTPS
-/// request body; only the minted session token is stored or sent over TCP.
-async fn web_login_session(server: &str, password: &str) -> Result<String> {
+/// token from its `Set-Cookie` header. Only that token is sent to the TCP RPC
+/// listener.
+async fn web_login_session(server: &reqwest::Url, password: &str) -> Result<String> {
     const WEB_SESSION_COOKIE: &str = "eikasia_web_session";
-    let base = normalize_server_url(server);
+    let base = server.as_str().trim_end_matches('/');
     let url = format!("{base}/web/login");
-    let response = reqwest::Client::new()
+    let mut client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    if is_loopback_host(server) {
+        client = client.no_proxy();
+    }
+    let response = client
+        .build()?
         .post(&url)
         .json(&json!({ "password": password }))
         .send()
@@ -3478,38 +3581,6 @@ async fn client_command(cli: &Cli, cmd: ClientCmd) -> Result<()> {
                 .unwrap_or("client");
             println!(
                 "paired {client} · token stored in {} · reconnect with --tcp {}",
-                remote_token_path(&cli.data_dir).display(),
-                server
-                    .trim_start_matches("http://")
-                    .trim_start_matches("https://")
-            );
-            Ok(())
-        }
-        ClientCmd::Login { server, stdin } => {
-            let server = server
-                .or_else(|| match &cli.endpoint {
-                    Endpoint::Tcp { addr, .. } => Some(format!("http://{addr}")),
-                    Endpoint::Unix(_) => None,
-                    #[cfg(windows)]
-                    Endpoint::Pipe(_) => None,
-                })
-                .context("eka client login needs --server https://host (or --tcp)")?;
-            let password = if stdin {
-                read_stdin_secret()?
-            } else if let Some(value) = std::env::var("EIKASIA_WEB_PASSWORD")
-                .ok()
-                .filter(|value| !value.is_empty())
-            {
-                value
-            } else if io::stdin().is_terminal() {
-                prompt_secret("Web password: ")?
-            } else {
-                read_stdin_secret()?
-            };
-            let token = web_login_session(&server, &password).await?;
-            write_remote_token(&cli.data_dir, &token)?;
-            println!(
-                "logged in · session token stored in {} · reconnect with --tcp {}",
                 remote_token_path(&cli.data_dir).display(),
                 server
                     .trim_start_matches("http://")
@@ -4148,7 +4219,7 @@ fn completion(shell: &str) -> Result<()> {
         "bash" => println!(
             r#"_eka() {{
     local cur="${{COMP_WORDS[COMP_CWORD]}}"
-    COMPREPLY=( $(compgen -W "{words} --socket --data-dir --config --set --tcp --token --json --session --timeout --schema --image --help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "{words} --socket --data-dir --config --set --tcp --token --password --login-server --json --session --timeout --schema --image --help" -- "$cur") )
 }}
 complete -F _eka eka"#
         ),
@@ -4162,6 +4233,8 @@ _eka() {{
         '--data-dir[state directory]:path:_files' \
         '--config[config file]:path:_files' \
         '--set[config override]:key=value:' \
+        '--password[log in to the TCP TUI]:password:' \
+        '--login-server[HTTPS login URL]:url:' \
         '--json[json output]' \
         '--session[session id prefix]:id:' \
         '--timeout[exec wall clock limit]:secs:' \
@@ -4176,6 +4249,8 @@ _eka "$@""#
             println!("complete -c eka -l socket -r -d 'daemon socket'");
             println!("complete -c eka -l data-dir -r -d 'state directory'");
             println!("complete -c eka -l config -r -d 'config file'");
+            println!("complete -c eka -l password -r -d 'log in to the TCP TUI'");
+            println!("complete -c eka -l login-server -r -d 'HTTPS login URL'");
             println!("complete -c eka -l session -r -d 'session id prefix'");
             println!("complete -c eka -l json -d 'json output'");
         }
@@ -4995,10 +5070,6 @@ COMMANDS:
     pair revoke <id>           revoke a paired client
     client claim CODE [--server URL] [--name LABEL]
                                redeem a pairing code and store the remote token
-    client login [--server URL] [--stdin]
-                               log in with the server's web password and store
-                               the session token for --tcp (password from
-                               EIKASIA_WEB_PASSWORD, stdin, or a hidden prompt)
     client forget              remove the stored remote token
     acp                        run the Agent Client Protocol adapter on stdio
     exec [--json] [-o FILE] [--ephemeral] [--session ID | --last]
@@ -5026,6 +5097,10 @@ OPTIONS:
                         e.g. -c model=qwen3 -c server.tcp=127.0.0.1:7777)
     --tcp <host:port>   connect to a remote daemon instead of the socket
     --token <token>     remote token (or EIKASIA_TCP / EIKASIA_TCP_TOKEN)
+    --password <value>  log in before starting a TCP TUI; use - to read without
+                        echo (or from stdin). The session token is not saved.
+    --login-server <URL> Web login URL (default: HTTPS on the --tcp host,
+                        or server.http for loopback TCP)
 
 The daemon starts automatically. With no command, `eka` opens the TUI; when stdout
 is piped it falls back to `eka chat`. Prompt text after `--` is never parsed as a flag.
@@ -5291,36 +5366,12 @@ mod tests {
             Command::Client(ClientCmd::Forget) => {}
             _ => panic!("expected client forget"),
         }
-        match parse_command(
-            "client".to_string(),
-            vec![
-                "login".to_string(),
-                "--server".to_string(),
-                "https://eka.eikasia.space".to_string(),
-                "--stdin".to_string(),
-            ],
-        )
-        .unwrap()
-        {
-            Command::Client(ClientCmd::Login { server, stdin }) => {
-                assert_eq!(server.as_deref(), Some("https://eka.eikasia.space"));
-                assert!(stdin);
-            }
-            _ => panic!("expected client login"),
-        }
+        assert!(parse_command("client".to_string(), vec!["login".to_string()]).is_err());
         assert!(parse_command("client".to_string(), Vec::new()).is_err());
     }
 
     #[test]
-    fn client_login_normalizes_server_urls_and_parses_the_session_cookie() {
-        assert_eq!(
-            normalize_server_url("https://eka.eikasia.space/"),
-            "https://eka.eikasia.space"
-        );
-        assert_eq!(
-            normalize_server_url("127.0.0.1:7777"),
-            "http://127.0.0.1:7777"
-        );
+    fn web_login_parses_the_session_cookie() {
         // Multiple Set-Cookie values: only the exact session cookie matches.
         assert_eq!(
             cookie_value_from_set_cookie(
@@ -5361,6 +5412,55 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tcp_tui_password_uses_the_https_host_and_skips_stored_credentials() {
+        let cli = Cli::parse(
+            ["--tcp", "eka.example:7821", "--password", "-", "tui"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(cli.endpoint.token().is_none());
+        let login = cli.tui_login.unwrap();
+        assert_eq!(login.server.as_str(), "https://eka.example/");
+        assert_eq!(login.password, "-");
+    }
+
+    #[test]
+    fn tcp_tui_password_uses_the_configured_http_port_on_loopback() {
+        assert_eq!(
+            tui_login_server("127.0.0.1:7821", None, || Ok(Some("0.0.0.0:7820".into())))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:7820/"
+        );
+        assert_eq!(
+            tui_login_server("[::1]:7821", None, || Ok(Some("[::]:7820".into())))
+                .unwrap()
+                .as_str(),
+            "http://[::1]:7820/"
+        );
+        assert!(tui_login_server("localhost:7821", None, || Ok(None)).is_err());
+    }
+
+    #[test]
+    fn tcp_tui_password_supports_a_separate_login_address() {
+        assert_eq!(
+            tui_login_server("eka.example:7821", Some("https://web.example:8443"), || Ok(
+                None
+            ))
+            .unwrap()
+            .as_str(),
+            "https://web.example:8443/"
+        );
+        for (tcp, http) in [
+            ("eka.example:7821", "http://127.0.0.1:7820"),
+            ("127.0.0.1:7821", "http://web.example"),
+        ] {
+            assert!(tui_login_server(tcp, Some(http), || Ok(None)).is_err());
+        }
     }
 
     #[test]

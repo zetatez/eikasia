@@ -186,9 +186,8 @@ impl Daemon {
     /// the owner credential and always holds `full`; paired tokens carry the
     /// level they were minted with. A browser session token minted by
     /// `POST /web/login` is also accepted (as `full`, the same access the
-    /// cookie grants), so `eka client login` can reuse the web password over
-    /// an HTTPS login and then talk to the TCP listener without copying the
-    /// raw password onto the wire. The password itself is never accepted here.
+    /// cookie grants), so the TUI can log in over HTTPS and authenticate over
+    /// TCP with the session token. The password itself is never accepted here.
     pub(crate) fn token_scope(&self, given: &str, configured: Option<&str>) -> Option<TokenScope> {
         if configured.is_some_and(|expected| secret_eq(given, expected)) {
             return Some(TokenScope::Full);

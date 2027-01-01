@@ -114,7 +114,7 @@ pub fn resolve_endpoint_with_default(
 pub async fn connect_stream(endpoint: &Endpoint) -> Result<(BoxRead, BoxWrite)> {
     let stream = super::connect(endpoint)
         .await
-        .with_context(|| format!("cannot connect to {endpoint:?}"))?;
+        .with_context(|| format!("cannot connect to {}", endpoint_target(endpoint)))?;
     let (read, write) = tokio::io::split(stream);
     Ok((Box::new(read), Box::new(write)))
 }

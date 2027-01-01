@@ -384,15 +384,17 @@ eka client claim 4F2A-9C11 --server http://127.0.0.1:7777 --name desktop
 eka --tcp 127.0.0.1:7777 tui   # picks up the stored token automatically
 
 # Or log in with the server's web password (HTTPS entry point) instead of pairing:
-eka client login --server https://eka.eikasia.space
-eka --tcp eka.eikasia.space:7821 tui
-eka client forget              # remove the stored token
+eka --tcp eka.eikasia.space:7821 --password - tui
+eka client forget              # remove a previously stored remote token
 ```
 
 `--tcp` / `--token` also work through the environment variables `EIKASIA_TCP` / `EIKASIA_TCP_TOKEN`.
-`client login` reads the password from `EIKASIA_WEB_PASSWORD`, stdin (`--stdin` or a pipe), or a
-hidden prompt; it exchanges the password for a web session token at `POST /web/login` and stores
-only that token in `remote-token` (0600). The raw web password is never stored or sent over TCP.
+`--password -` prompts without echo in a terminal or reads from piped stdin. The TUI exchanges
+the password for a session token at `POST /web/login`, then uses that token for TCP. Neither
+credential is saved to disk. Remote login uses the TCP host's HTTPS origin by default. For
+`eka --tcp 127.0.0.1:7821 --password - tui`, the client instead uses the local `server.http`
+address. Use `--login-server URL` to override the address; HTTP is supported only when both
+the TCP and Web login endpoints are on loopback.
 The TCP listener itself is plain JSON-RPC, so prefer the HTTPS entry point or a tunnel.
 
 HTTP endpoints are `/health`, `/openapi.json`, `/stats`, `POST /rpc`, and the SSE stream at `/events`. A new

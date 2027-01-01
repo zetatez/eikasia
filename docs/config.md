@@ -750,8 +750,9 @@ be set. When `public_url` starts with `https://`, the web login cookie is marked
 `web_password` enables the browser client (see [Web client](./DESIGN-web.md)). It is a separate
 owner credential, independent of `token`: the web password is never accepted as a bearer token,
 and `token` is never accepted as a web password or fallback. The session token minted by
-`POST /web/login` is accepted as a bearer/TCP credential (`eka client login`). Setting `web_password` or `web_dir`
-requires `server.http`, and setting `web_dir` requires `web_password`. A project layer cannot set
+`POST /web/login` is accepted as a bearer/TCP credential (`eka --tcp HOST:PORT --password - tui`).
+Setting `web_password` or `web_dir` requires `server.http`, and setting `web_dir` requires
+`web_password`. A project layer cannot set
 any `server.*` field. `EIKASIA_WEB_PASSWORD` and `EIKASIA_WEB_DIR` override the file values.
 
 `web_dir` points to the built client (`index.html` plus assets). An absolute path is used as-is,
