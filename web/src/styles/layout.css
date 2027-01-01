@@ -550,7 +550,7 @@ button.workspace-title:hover { background: var(--bg-hover); }
   align-items: center;
   justify-content: center;
   flex: none;
-  color: var(--accent);
+  color: var(--status-running);
 }
 .pane-running-spin .transcript-icon {
   display: block;

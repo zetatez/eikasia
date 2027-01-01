@@ -400,10 +400,10 @@ describe("sidebar session row focus", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
 
+    expect(screen.getByRole("button", { name: /^repo/ })).toHaveAttribute("aria-expanded", "true");
     const first = screen.getByRole("button", { name: "Close session First thread" });
-    const second = screen.getByRole("button", { name: "Focus session Second thread" });
+    const second = screen.getByRole("button", { name: "Close session Second thread" });
     const third = screen.getByRole("button", { name: "Open session Third thread" });
     expect(first).toHaveAttribute("aria-pressed", "true");
     expect(first).toHaveAttribute("aria-current", "true");
@@ -412,7 +412,7 @@ describe("sidebar session row focus", () => {
     expect(first.closest(".rail-session")).toHaveClass("active");
     expect(second).toHaveAttribute("aria-pressed", "true");
     expect(second).not.toHaveAttribute("aria-current");
-    expect(second).toHaveAttribute("title", "Focus session Second thread\n/repo");
+    expect(second).toHaveAttribute("title", "Close session Second thread\n/repo");
     expect(second.closest(".rail-session")).toHaveClass("in-pane");
     expect(second.closest(".rail-session")).not.toHaveClass("active");
     expect(third).toHaveAttribute("aria-pressed", "false");
@@ -423,26 +423,23 @@ describe("sidebar session row focus", () => {
     expect(container.querySelectorAll(".rail-session .status-dot")).toHaveLength(3);
   });
 
-  it("focuses an open row and promotes it to the front without closing or opening", () => {
+  it("closes an open unfocused row without focusing or reordering", () => {
     const h = statefulRuntime(railFocusState(["s1", "s2", "s3"], "s1"));
     renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Focus session Third thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close session Third thread" }));
 
-    expect(h.focusPane).toHaveBeenCalledWith("s3");
+    expect(h.removePane).toHaveBeenCalledWith("s3");
+    expect(h.focusPane).not.toHaveBeenCalled();
     expect(h.openSession).not.toHaveBeenCalled();
-    expect(h.removePane).not.toHaveBeenCalled();
-    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s3", "s1", "s2"]);
-    expect(h.store.getState().workspaces["/repo"].focused).toBe("s3");
-    expect(h.store.getState().workspaces["/repo"].dirty).toBe(true);
-    expect(screen.getByRole("button", { name: "Close session Third thread" })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: "Focus session First thread" })).toHaveAttribute("aria-pressed", "true");
+    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s1", "s2"]);
+    expect(h.store.getState().workspaces["/repo"].focused).toBe("s1");
+    expect(screen.getByRole("button", { name: "Open session Third thread" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Close session First thread" })).toHaveAttribute("aria-current", "true");
   });
 
   it("closes the focused row and preserves the other panes", () => {
     const h = statefulRuntime(railFocusState(["s1", "s2", "s3"], "s1"));
     renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     fireEvent.click(screen.getByRole("button", { name: "Close session First thread" }));
 
     expect(h.removePane).toHaveBeenCalledWith("s1");
@@ -455,7 +452,6 @@ describe("sidebar session row focus", () => {
   it("closes a focused pane even when it is not first in sessions", () => {
     const h = statefulRuntime(railFocusState(["s1", "s2", "s3"], "s2"));
     renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     fireEvent.click(screen.getByRole("button", { name: "Close session Second thread" }));
 
     expect(h.removePane).toHaveBeenCalledWith("s2");
@@ -464,10 +460,9 @@ describe("sidebar session row focus", () => {
     expect(h.store.getState().workspaces["/repo"].focused).toBe("s1");
   });
 
-  it("reopens a closed row and promotes it to the front", async () => {
+  it("reopens a closed row in a non-Hacker layout without reordering", async () => {
     const h = statefulRuntime(railFocusState(["s1", "s2"], "s1"));
     renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Open session Third thread" }));
     });
@@ -475,13 +470,13 @@ describe("sidebar session row focus", () => {
     expect(h.openSession).toHaveBeenCalledWith("s3", { focus: true });
     expect(h.focusPane).not.toHaveBeenCalled();
     expect(h.removePane).not.toHaveBeenCalled();
-    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s3", "s1", "s2"]);
+    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s1", "s2", "s3"]);
     expect(h.store.getState().workspaces["/repo"].focused).toBe("s3");
     expect(h.store.getState().workspaces["/repo"].dirty).toBe(true);
     expect(screen.getByRole("button", { name: "Close session Third thread" })).toHaveAttribute("aria-current", "true");
   });
 
-  it("opens a row from a non-active workspace and promotes it after switching", () => {
+  it("opens a row from a non-active workspace", () => {
     const runtime = makeRuntime({
       state: {
         ...(railFocusState(["s1", "s2"], "s1") as Record<string, unknown>),
@@ -512,7 +507,6 @@ describe("sidebar session row focus", () => {
     const openPanel = vi.fn();
     h.runtime.openPanel = openPanel;
     const { container } = renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const summary = screen.getByLabelText("Actions for First thread");
     fireEvent.click(summary);
     expect(h.openSession).not.toHaveBeenCalled();
@@ -533,7 +527,6 @@ describe("sidebar session row focus", () => {
   it("keeps the pane-mark from triggering the row toggle", () => {
     const h = statefulRuntime(railFocusState(["s1", "s2"], "s1"));
     const { container } = renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const mark = container.querySelector(".pane-mark")!;
     expect(mark).not.toBeNull();
     fireEvent.click(mark);
@@ -545,9 +538,8 @@ describe("sidebar session row focus", () => {
   it("activates rows with Enter/Space while ignoring IME and unrelated keys", async () => {
     const h = statefulRuntime(railFocusState(["s1", "s2"], "s1"));
     renderRail(h);
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const first = screen.getByRole("button", { name: "Close session First thread" });
-    const second = screen.getByRole("button", { name: "Focus session Second thread" });
+    const second = screen.getByRole("button", { name: "Close session Second thread" });
     const third = screen.getByRole("button", { name: "Open session Third thread" });
 
     second.focus();
@@ -555,32 +547,31 @@ describe("sidebar session row focus", () => {
     fireEvent.keyDown(second, { key: "Enter", isComposing: true } as never);
     fireEvent.keyDown(second, { key: "Enter", keyCode: 229 } as never);
     fireEvent.keyDown(second, { key: "a" });
-    expect(h.focusPane).toHaveBeenCalledTimes(1);
-    expect(h.removePane).not.toHaveBeenCalled();
-    expect(h.store.getState().workspaces["/repo"].focused).toBe("s2");
+    expect(h.removePane).toHaveBeenCalledTimes(1);
+    expect(h.removePane).toHaveBeenCalledWith("s2");
+    expect(h.focusPane).not.toHaveBeenCalled();
+    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s1"]);
     expect(document.activeElement).toBe(second);
 
-    // Space on the now-focused row toggles it closed.
-    fireEvent.keyDown(second, { key: " " });
-    expect(h.removePane).toHaveBeenCalledWith("s2");
-    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s1"]);
-
-    // Enter on a focused row closes it; the first row is still open and focused after toggle.
+    // Enter on the remaining open row closes it.
     first.focus();
     fireEvent.keyDown(first, { key: "Enter" });
     expect(h.removePane).toHaveBeenLastCalledWith("s1");
 
-    // Enter/Space on a closed row opens it once; IME-composed Space is ignored.
-    third.focus();
-    fireEvent.keyDown(third, { key: " ", isComposing: true } as never);
+    // Closing every pane clears focus, so the group collapses; re-open it for the
+    // closed-row keyboard check.
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
+    const thirdAgain = screen.getByRole("button", { name: "Open session Third thread" });
+    thirdAgain.focus();
+    fireEvent.keyDown(thirdAgain, { key: " ", isComposing: true } as never);
     expect(h.openSession).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.keyDown(third, { key: "Enter" });
+      fireEvent.keyDown(thirdAgain, { key: "Enter" });
     });
-    fireEvent.keyDown(third, { key: " ", isComposing: true } as never);
+    fireEvent.keyDown(thirdAgain, { key: " ", isComposing: true } as never);
     expect(h.openSession).toHaveBeenCalledTimes(1);
     expect(h.openSession).toHaveBeenCalledWith("s3", { focus: true });
-    expect(document.activeElement).toBe(third);
+    expect(document.activeElement).toBe(thirdAgain);
   });
 
   it("updates row focus/open state from store workspace updates", () => {
@@ -596,42 +587,41 @@ describe("sidebar session row focus", () => {
         </RuntimeStoreContext.Provider>
       </RuntimeContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     expect(screen.getByRole("button", { name: "Close session First thread" })).toHaveAttribute("aria-current", "true");
     act(() => {
       store.setState(reducer(store.getState(), { type: "workspace/update", cwd: "/repo", patch: { sessions: [], focused: null, dirty: true } }));
       store.notify();
     });
+    // Clearing focus also returns the only group to its collapsed default.
+    expect(screen.getByRole("button", { name: /^repo/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     expect(screen.getByRole("button", { name: "Open session First thread" })).not.toHaveAttribute("aria-current");
     expect(container.querySelector(".rail-session.in-pane")).toBeNull();
   });
 
-  it("promotes an opened row to the front in grid and Hacker layouts", async () => {
-    for (const layout of ["grid", "hacker"]) {
+  it("promotes an opened row to the front only in the Hacker layout", async () => {
+    for (const layout of ["grid", "rows", "columns", "hacker"]) {
       const h = statefulRuntime(railFocusState(["s1", "s2"], "s1", layout));
       const view = renderRail(h);
-      fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Open session Third thread" }));
       });
       expect(h.openSession).toHaveBeenCalledWith("s3", { focus: true });
-      expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s3", "s1", "s2"]);
+      const expected = layout === "hacker" ? ["s3", "s1", "s2"] : ["s1", "s2", "s3"];
+      expect(h.store.getState().workspaces["/repo"].sessions).toEqual(expected);
       expect(h.store.getState().workspaces["/repo"].focused).toBe("s3");
+      expect(h.store.getState().workspaces["/repo"].dirty).toBe(true);
       view.unmount();
     }
   });
 
-  it("focuses and promotes an open row in grid and Hacker layouts", () => {
-    for (const layout of ["grid", "hacker"]) {
-      const h = statefulRuntime(railFocusState(["s1", "s2", "s3"], "s1", layout));
-      const view = renderRail(h);
-      fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
-      fireEvent.click(screen.getByRole("button", { name: "Focus session Second thread" }));
-      expect(h.focusPane).toHaveBeenCalledWith("s2");
-      expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s2", "s1", "s3"]);
-      expect(h.store.getState().workspaces["/repo"].focused).toBe("s2");
-      view.unmount();
-    }
+  it("closes a row again in the Hacker layout instead of re-promoting it", () => {
+    const h = statefulRuntime(railFocusState(["s1", "s2", "s3"], "s3", "hacker"));
+    renderRail(h);
+    fireEvent.click(screen.getByRole("button", { name: "Close session Third thread" }));
+    expect(h.removePane).toHaveBeenCalledWith("s3");
+    expect(h.openSession).not.toHaveBeenCalled();
+    expect(h.store.getState().workspaces["/repo"].sessions).toEqual(["s1", "s2"]);
   });
 
   it("keeps open, focused and keyboard-focus states visually distinct without heavy row frames", () => {
@@ -680,12 +670,192 @@ describe("sidebar session row focus", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const name = container.querySelector(".rail-session-name")!;
     expect(name).toHaveTextContent(longName.trim());
     expect(name).toHaveAttribute("title", longName);
     const layout = readStyle("layout.css");
     expect(layout).toMatch(/\.rail-session-name\s*\{[^}]*text-overflow:\s*ellipsis/);
     expect(layout).toMatch(/\.rail-group-name\s*\{[^}]*text-overflow:\s*ellipsis/);
+  });
+});
+
+describe("sidebar focused project auto expand", () => {
+  const p1 = { id: "p1", kind: "project", name: "repo", root: "/repo" };
+  const p2 = { id: "p2", kind: "project", name: "other", root: "/other" };
+  const a = session("a1", "Alpha thread");
+  const a2 = session("a2", "Alpha second");
+  const bRaw = session("b1", "Beta thread");
+  const b = { ...bRaw, cwd: "/other", project_id: "p2" } as Session;
+  const focusedState = (overrides: Record<string, unknown> = {}) => {
+    const base = initialAppState();
+    return {
+      ...base,
+      auth: "authenticated" as const,
+      ui: { ...base.ui, railOpen: true },
+      projects: [p1, p2],
+      sessions: [a, a2, b],
+      workspaces: {
+        "/repo": { sessions: ["a1", "a2"], focused: "a1", layout: "grid", loaded: true, dirty: false },
+        "/other": { sessions: ["b1"], focused: "b1", layout: "grid", loaded: true, dirty: false },
+      },
+      activeCwd: "/repo",
+      ...overrides,
+    } as never;
+  };
+  function renderStore(initial: ReturnType<typeof focusedState>) {
+    const store = createRuntimeStore(initial);
+    const dispatch = vi.fn((action: Parameters<typeof reducer>[1]) => {
+      store.setState(reducer(store.getState(), action));
+      store.notify();
+    });
+    const runtime = makeRuntime({ state: initial, rpc: stubRpc(), dispatch });
+    const view = render(
+      <RuntimeContext.Provider value={runtime}>
+        <RuntimeStoreContext.Provider value={store}>
+          <RuntimeActionsContext.Provider value={runtime as never}>
+            <SessionRail />
+          </RuntimeActionsContext.Provider>
+        </RuntimeStoreContext.Provider>
+      </RuntimeContext.Provider>,
+    );
+    const toggle = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    const update = (action: Parameters<typeof reducer>[1]) => {
+      act(() => {
+        store.setState(reducer(store.getState(), action));
+        store.notify();
+      });
+    };
+    return { store, dispatch, view, toggle, update };
+  }
+
+  it("expands only the focused project initially and collapses the rest", () => {
+    const h = renderStore(focusedState());
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Close session Alpha thread" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /session Beta thread/ })).toBeNull();
+  });
+
+  it("moves the single expanded project when focus switches and back", () => {
+    const h = renderStore(focusedState());
+    h.update({ type: "cwd/set", cwd: "/other" });
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Close session Beta thread" })).toBeInTheDocument();
+    h.update({ type: "cwd/set", cwd: "/repo" });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("allows manually collapsing the focused project without forcing it back on refresh", () => {
+    const h = renderStore(focusedState());
+    fireEvent.click(h.toggle("repo"));
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    h.update({
+      type: "sessions/set",
+      sessions: [{ ...a, updated_at: 9 }, a2, b],
+      projects: [p1, p2],
+    });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    // A focus move within the same project is an explicit focus change and
+    // restores the automatic expand.
+    h.update({ type: "workspace/update", cwd: "/repo", patch: { focused: "a2" } });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+    // Manually collapse again; switching to another project and back restores it.
+    fireEvent.click(h.toggle("repo"));
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    h.update({ type: "cwd/set", cwd: "/other" });
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    h.update({ type: "cwd/set", cwd: "/repo" });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a manually expanded other project until focus changes", () => {
+    const h = renderStore(focusedState());
+    fireEvent.click(h.toggle("other"));
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    h.update({
+      type: "sessions/set",
+      sessions: [{ ...a, updated_at: 42 }, a2, b],
+      projects: [p1, p2],
+    });
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "true");
+    h.update({ type: "workspace/update", cwd: "/repo", patch: { focused: "a2" } });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("stays idempotent on unrelated updates and does not dispatch", () => {
+    const h = renderStore(focusedState());
+    const calls = h.dispatch.mock.calls.length;
+    h.update({ type: "sessions/archived", include: true });
+    h.update({ type: "sessions/archived", include: false });
+    expect(h.dispatch.mock.calls.length).toBe(calls);
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("handles missing focus and expands once focused session and project data arrive", () => {
+    const base = focusedState({
+      sessions: [],
+      projects: [],
+      workspaces: {
+        "/repo": { sessions: ["a1"], focused: null, layout: "grid", loaded: true, dirty: false },
+      },
+      activeCwd: "/repo",
+    });
+    const h = renderStore(base);
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /session/ })).toBeNull();
+
+    // Session list arrives with focus, but its project data is still missing:
+    // the cwd is used as the temporary group key.
+    const aMoved = { ...a, cwd: "/tmp/a", project_id: "p1" } as Session;
+    h.update({
+      type: "sessions/set",
+      sessions: [aMoved],
+      projects: [],
+    });
+    h.update({ type: "workspace/update", cwd: "/repo", patch: { sessions: ["a1"], focused: "a1" } });
+    expect(h.toggle("a")).toHaveAttribute("aria-expanded", "true");
+
+    // Projects arrive and remap the session to its project root: only the newly
+    // known focused project stays open.
+    h.update({
+      type: "sessions/set",
+      sessions: [{ ...aMoved, project_id: "p1" }, a2, b],
+      projects: [p1, p2],
+    });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("does not expand when the focused session is unknown", () => {
+    const h = renderStore(
+      focusedState({
+        sessions: [b],
+        workspaces: {
+          "/repo": { sessions: ["ghost"], focused: "ghost", layout: "grid", loaded: true, dirty: false },
+        },
+        activeCwd: "/repo",
+      }),
+    );
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "false");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("expands matching projects while searching and restores the focused project after", () => {
+    const h = renderStore(focusedState());
+    const search = screen.getByLabelText("Search threads") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "Beta" } });
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: /^repo/ })).toBeNull();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(h.toggle("repo")).toHaveAttribute("aria-expanded", "true");
+    expect(h.toggle("other")).toHaveAttribute("aria-expanded", "false");
   });
 });

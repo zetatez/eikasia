@@ -6855,14 +6855,17 @@ fn blend_color(base: Color, tint: Color, amount: f32) -> Color {
     Color::Rgb(mix(br, tr), mix(bg, tg), mix(bb, tb))
 }
 
+/// Running is always this blue, independent of the active theme.
+const STATUS_RUNNING_COLOR: Color = Color::Rgb(74, 158, 255);
+
 /// Session state on the prompt banner uses the same restrained palette as the
 /// transcript instead of the brighter ANSI colors.
 fn composer_status_color(status: SessionStatus, theme: Theme) -> Color {
     match status {
-        // The running spinner keeps the accent blue: progress should not read
-        // as success.
+        // Progress should not read as success: running uses one fixed blue in
+        // every theme, while idle stays the theme's success green.
         SessionStatus::Idle => composer_success(theme),
-        SessionStatus::Running => composer_accent(theme),
+        SessionStatus::Running => STATUS_RUNNING_COLOR,
         SessionStatus::AwaitingApproval => composer_warn(theme),
         SessionStatus::AwaitingInput => composer_accent(theme),
         SessionStatus::Error => composer_danger(theme),

@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { Session } from "../../../clients/ts/src/index.ts";
-import { useCommandRunner } from "../commandRunner";
+import { resolvedWorkspaceLayout, useCommandRunner } from "../commandRunner";
 import { actionHint, resolveKeymap } from "../keymap";
 import {
   RAIL_DEFAULT_WIDTH,
@@ -147,7 +147,6 @@ export function SessionRail() {
     setRailOpen,
     setRailWidth,
     openSession,
-    focusPane,
     removePane,
     createSession,
     refreshSessions,
@@ -202,8 +201,6 @@ export function SessionRail() {
   const keymap = useMemo(() => resolveKeymap(config), [config]);
   const newThreadShortcut = actionHint(keymap, "new_session");
   const [query, setQuery] = useState("");
-  // Workspaces start collapsed; expanding one is a per-view choice, not persisted.
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [, bumpPromotion] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -299,6 +296,18 @@ export function SessionRail() {
 
   const activeWorkspace = workspaces[activeCwd];
   const openIds = new Set(activeWorkspace?.sessions ?? []);
+  const focusedSessionId = activeWorkspace?.focused ?? null;
+  const focusedSession = focusedSessionId
+    ? allSessions.find((session) => session.id === focusedSessionId)
+    : undefined;
+  const focusedGroupKey = focusedSession
+    ? workspaceKeyForSession(focusedSession, projects)
+    : null;
+  // Only the focused session's project opens by default; manual toggles are
+  // per-view and not persisted.
+  const [expanded, setExpanded] = useState<Set<string>>(() =>
+    focusedGroupKey ? new Set([focusedGroupKey]) : new Set(),
+  );
 
   const needle = query.trim().toLowerCase();
   // Query filtering is separate from grouping/sorting: typing only re-filters
@@ -379,13 +388,39 @@ export function SessionRail() {
   };
 
   // A search must surface its matches, so expand the matching groups while
-  // filtering and return to the collapsed default when the query is cleared.
+  // filtering and return to the focused-project rule when the query is cleared.
   const wasSearching = useRef(false);
+  const searchingRef = useRef(searching);
+  searchingRef.current = searching;
   useEffect(() => {
     if (searching === wasSearching.current) return;
     wasSearching.current = searching;
-    setExpanded(searching ? new Set(groups.map((group) => group.key)) : new Set());
-  }, [searching, groups]);
+    setExpanded(
+      searching
+        ? new Set(groups.map((group) => group.key))
+        : focusedGroupKey
+          ? new Set([focusedGroupKey])
+          : new Set(),
+    );
+  }, [searching, groups, focusedGroupKey]);
+
+  // Only the focused session's project is expanded by default. Reconcile when
+  // focus changes (or project data for it arrives later); manual toggles and
+  // streaming refreshes keep the same identity and are left alone.
+  const focusKey =
+    focusedGroupKey && focusedSessionId ? `${focusedGroupKey}\0${focusedSessionId}` : null;
+  const lastFocusKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastFocusKeyRef.current === focusKey) return;
+    lastFocusKeyRef.current = focusKey;
+    // While searching, the search effect owns the expanded set.
+    if (searchingRef.current) return;
+    setExpanded((previous) => {
+      if (!focusedGroupKey) return previous.size === 0 ? previous : new Set();
+      if (previous.size === 1 && previous.has(focusedGroupKey)) return previous;
+      return new Set([focusedGroupKey]);
+    });
+  }, [focusKey, focusedGroupKey]);
 
   const newThreadIn = async (cwd: string) => {
     if (!cwd) {
@@ -458,10 +493,8 @@ export function SessionRail() {
     }
   };
 
-  // Row clicks keep toggle semantics: a closed row opens and takes the front
-  // slot; an open but unfocused row focuses and moves to the front; clicking
-  // the already focused row closes its pane. Order changes are persisted
-  // through workspace.set by dirtifying the workspace.
+  // Promotions are only used by the Hacker layout: opening a row moves its
+  // pane to the front of workspace.sessions and persists the order.
   const promotePane = (key: string, sessionId: string): boolean => {
     const workspace = getRuntimeState().workspaces[key];
     const sessions = workspace?.sessions ?? [];
@@ -495,32 +528,37 @@ export function SessionRail() {
   const openRowFromRail = async (session: Session) => {
     const state = getRuntimeState();
     const key = workspaceKeyForSession(session, state.projects);
+    const { layout } = resolvedWorkspaceLayout({
+      activeCwd: key,
+      workspaces: state.workspaces,
+      config: state.config,
+      prefs,
+    });
     await openSession(session.id, { focus: true });
-    pendingPromotionsRef.current.set(key, session.id);
-    // Trigger a render so the effect can promote against the post-open store
-    // state, even if openSession flushed before this continuation ran.
-    bumpPromotion((value) => value + 1);
+    if (layout === "hacker") {
+      pendingPromotionsRef.current.set(key, session.id);
+      // Trigger a render so the effect can promote against the post-open store
+      // state, even if openSession flushed before this continuation ran.
+      bumpPromotion((value) => value + 1);
+    }
     closeNarrowRail();
   };
 
+  // Row clicks toggle: an open row closes its pane; a closed row (or one in a
+  // non-active workspace) opens and focuses. Ordinary layouts keep the
+  // existing session order; only Hacker reorders the opened pane to the front.
   const toggleFromRail = (session: Session) => {
     const current = getRuntimeState();
     const key = workspaceKeyForSession(session, current.projects);
     const workspace = current.workspaces[key];
     const isActive = key === current.activeCwd;
     const open = workspace?.sessions.includes(session.id) ?? false;
-    if (!isActive || !open || !workspace) {
-      void openRowFromRail(session);
-      return;
-    }
-    if (workspace.focused === session.id) {
+    if (isActive && open) {
       removePane(session.id);
       closeNarrowRail();
       return;
     }
-    focusPane(session.id);
-    promotePane(key, session.id);
-    closeNarrowRail();
+    void openRowFromRail(session);
   };
 
   return (
@@ -669,7 +707,7 @@ export function SessionRail() {
                       const waiting = status.waiting;
                       const isFocused = activeCwd === group.key && activeWorkspace?.focused === session.id;
                       const inPane = activeCwd === group.key && openIds.has(session.id);
-                      const rowLabel = isFocused ? "Close" : inPane ? "Focus" : "Open";
+                      const rowLabel = inPane ? "Close" : "Open";
                       return (
                         <div
                           key={session.id}

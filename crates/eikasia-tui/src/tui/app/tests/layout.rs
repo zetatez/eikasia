@@ -1973,8 +1973,8 @@ fn running_pane_icon_rotates_and_uses_status_color() {
     assert!(
         icons
             .iter()
-            .all(|cell| cell.fg == composer_accent(app.theme)),
-        "running icon should be blue"
+            .all(|cell| cell.fg == STATUS_RUNNING_COLOR),
+        "running icon should use the fixed running blue"
     );
 
     app.spinner = 1;

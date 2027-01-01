@@ -216,7 +216,7 @@ describe("entry points open the unified picker", () => {
     ]);
   });
 
-  it("SessionRail starts with workspaces collapsed, then expands and collapses on toggle", () => {
+  it("SessionRail starts with the focused workspace expanded, then collapses and expands on toggle", () => {
     const runtime = makeRuntime({ state: railOpenState() });
     render(
       <RuntimeTestProvider runtime={runtime}>
@@ -224,16 +224,17 @@ describe("entry points open the unified picker", () => {
       </RuntimeTestProvider>,
     );
     const toggle = screen.getByRole("button", { name: /^repo/ });
-    // Default: the workspace is collapsed, so no session rows are rendered.
+    // Default: the focused session's workspace is expanded.
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Thread")).toBeInTheDocument();
+    // Clicking collapses it.
+    fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Thread")).toBeNull();
+    // Clicking again expands it back.
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Thread")).toBeInTheDocument();
-    // Clicking again collapses it back.
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Thread")).toBeNull();
   });
 
   it("SessionRail marks the selected row current with a paired, high-contrast fill", () => {
@@ -253,7 +254,6 @@ describe("entry points open the unified picker", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const selected = container.querySelector(".rail-session.active");
     expect(selected).not.toBeNull();
     const main = selected!.querySelector(".rail-session-main");
@@ -284,8 +284,6 @@ describe("entry points open the unified picker", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    // Workspaces default to collapsed; expand the group to reach its rows.
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const details = document.querySelector<HTMLDetailsElement>("details.row-menu");
     expect(details).not.toBeNull();
     details!.setAttribute("open", "");
@@ -304,8 +302,6 @@ describe("entry points open the unified picker", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
-
     // The model name is no longer rendered in the rail, for either row shape.
     expect(container.querySelector(".rail-session-meta")).toBeNull();
     expect(screen.queryByText("deepseek/deepseek-v4.1")).toBeNull();
@@ -340,14 +336,12 @@ describe("entry points open the unified picker", () => {
     expect(screen.queryByText(/Show archived/)).toBeNull();
     const toggle = screen.getByRole("button", { name: "Show archived" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     expect(screen.getByText("Thread")).toBeInTheDocument();
     expect(screen.queryByText("Archived thread")).toBeNull();
     first.unmount();
 
     const second = renderRail(true);
     expect(screen.getByRole("button", { name: "Show archived" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     expect(screen.getByText("Archived thread")).toBeInTheDocument();
     second.unmount();
   });
@@ -368,7 +362,6 @@ describe("entry points open the unified picker", () => {
         <SessionRail />
       </RuntimeTestProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const rows = [...container.querySelectorAll(".rail-session")];
     const openRow = rows.find((row) => row.textContent?.includes("Open thread"));
     const closedRow = rows.find((row) => row.textContent?.includes("Closed thread"));
@@ -611,7 +604,7 @@ describe("Transcript icons", () => {
     expect(layout).toMatch(/\.pane-title h2\s*\{[^}]*font-size:\s*var\(--font-sm\)/);
     expect(layout).toMatch(/\.pane-title h2\s*\{[^}]*font-weight:\s*500/);
     expect(layout).not.toMatch(/\.pane-title h2\s*\{[^}]*font-weight:\s*[67]00/);
-    expect(layout).toMatch(/\.pane-running-spin\s*\{[^}]*color:\s*var\(--accent\)/);
+    expect(layout).toMatch(/\.pane-running-spin\s*\{[^}]*color:\s*var\(--status-running\)/);
     expect(layout).toMatch(/\.pane-running-spin \.transcript-icon\s*\{[^}]*animation:\s*spin 0\.9s linear infinite/);
     expect(layout).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.pane-running-spin \.transcript-icon\s*\{[^}]*animation:\s*none/);
   });

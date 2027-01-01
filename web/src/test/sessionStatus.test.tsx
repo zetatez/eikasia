@@ -148,8 +148,6 @@ describe("SessionRail status dots", () => {
         </RuntimeStoreContext.Provider>
       </RuntimeContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
-
     const dot = (id: string) => {
       const row = [...container.querySelectorAll(".rail-session")].find((el) =>
         el.textContent?.includes(id),
@@ -195,7 +193,6 @@ describe("SessionRail status dots", () => {
         </RuntimeStoreContext.Provider>
       </RuntimeContext.Provider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^repo/ }));
     const dot = () => container.querySelector(".rail-session .status-dot")!;
     expect(dot().className).toContain("tone-accent");
 
@@ -231,6 +228,7 @@ describe("SessionRail status dots", () => {
     const layout = readStyle("layout.css");
     expect(base).toMatch(/\.status-dot\.tone-ok[^{]*\{[^}]*background:\s*var\(--ok\)/);
     expect(base).toMatch(/\.status-dot\.tone-accent[^{]*\{[^}]*background:\s*var\(--accent\)/);
+    expect(base).toMatch(/\.status-dot\.tone-accent\.pulse[^{]*\{[^}]*background:\s*var\(--status-running\)/);
     expect(base).toMatch(/\.status-dot\.tone-warn[^{]*\{[^}]*background:\s*var\(--warn\)/);
     expect(base).toMatch(/\.status-dot\.tone-error[^{]*\{[^}]*background:\s*var\(--error\)/);
     expect(base).toMatch(/\.status-dot\[data-shape="hollow"\][^{]*\{[^}]*border:\s*1\.5px solid var\(--ok\)/);
