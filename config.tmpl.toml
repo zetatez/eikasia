@@ -110,6 +110,8 @@ api_key = ""
 
 # --- Runtime ----------------------------------------------------------------
 [provider_runtime]
+# Optional proxy for models and catalog requests. Loopback and NO_PROXY bypass it.
+# proxy_url = "http://127.0.0.1:13660"
 timeout_secs = 300
 retry_attempts = 8
 retry_base_ms = 250

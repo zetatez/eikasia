@@ -3,6 +3,8 @@
 //! One adapter covers OpenAI, Ollama, vLLM, OpenRouter, LM Studio and friends:
 //! POST `/chat/completions` with `stream: true` and parse SSE `data:` lines.
 
+mod responses;
+
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -348,6 +350,7 @@ fn usage_from_openai(value: &Value) -> Option<Usage> {
         .unwrap_or_else(|| prompt.saturating_add(completion));
     let cache_read = value
         .pointer("/prompt_tokens_details/cached_tokens")
+        .or_else(|| value.pointer("/input_tokens_details/cached_tokens"))
         .and_then(Value::as_u64)
         .or_else(|| value.get("cache_read_input_tokens").and_then(Value::as_u64))
         .unwrap_or_default();
@@ -357,6 +360,7 @@ fn usage_from_openai(value: &Value) -> Option<Usage> {
         .unwrap_or_default();
     let reasoning = value
         .pointer("/completion_tokens_details/reasoning_tokens")
+        .or_else(|| value.pointer("/output_tokens_details/reasoning_tokens"))
         .and_then(Value::as_u64)
         .unwrap_or_default();
     (prompt > 0 || completion > 0 || total > 0).then_some(Usage {
@@ -574,6 +578,26 @@ fn openai_relax_unsupported(body: &mut Value, error: &str) -> bool {
     changed
 }
 
+/// A GUI or a reconnecting client may start the daemon without the shell's
+/// proxy variables. Scope the override to model traffic, not shell tools.
+pub(crate) fn model_client(config: &Config) -> Result<reqwest::ClientBuilder, ProviderError> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(url) = config.provider_runtime.proxy_url.as_deref() {
+        let mut bypass = String::from("localhost,127.0.0.1,::1");
+        for key in ["NO_PROXY", "no_proxy"] {
+            if let Ok(extra) = std::env::var(key) {
+                bypass.push(',');
+                bypass.push_str(&extra);
+            }
+        }
+        let proxy = reqwest::Proxy::all(url)
+            .map_err(|_| ProviderError::Config("invalid provider_runtime.proxy_url".into()))?
+            .no_proxy(reqwest::NoProxy::from_string(&bypass));
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder)
+}
+
 impl Provider {
     pub fn new(config: &Config, data_dir: &std::path::Path) -> Result<Self, ProviderError> {
         Self::with_store(config, crate::auth::Store::under_data_dir(data_dir))
@@ -583,7 +607,7 @@ impl Provider {
         config: &Config,
         credentials: crate::auth::Store,
     ) -> Result<Self, ProviderError> {
-        let client = reqwest::Client::builder()
+        let client = model_client(config)?
             .user_agent(format!("eikasia/{}", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(config.provider_runtime.timeout_secs))
@@ -678,6 +702,12 @@ impl Provider {
     {
         if cancel.load(Ordering::Relaxed) {
             return Err(ProviderError::Cancelled);
+        }
+
+        if responses::applies(route) {
+            return self
+                .stream_responses(messages, route, tools, cancel, on_delta, on_tool_call)
+                .await;
         }
 
         let model = route.model.as_str();
@@ -2768,6 +2798,17 @@ fn restore_tool_arguments(tool: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_proxy_rejects_invalid_urls_instead_of_going_direct() {
+        let mut config = Config::default();
+        assert!(model_client(&config).is_ok());
+        config.provider_runtime.proxy_url = Some("http://[".into());
+        assert!(matches!(
+            model_client(&config),
+            Err(ProviderError::Config(_))
+        ));
+    }
 
     #[test]
     fn decoder_handles_split_chunks_and_crlf() {

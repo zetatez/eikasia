@@ -1981,6 +1981,8 @@ impl PromptProfile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderRuntimeConfig {
+    /// Optional proxy for model requests and catalog refreshes only.
+    pub proxy_url: Option<String>,
     /// Overall request timeout. Streaming responses are bounded by this.
     pub timeout_secs: u64,
     /// Advertised context window for the default model, when known.
@@ -2020,6 +2022,7 @@ pub struct ProviderRuntimeConfig {
 impl Default for ProviderRuntimeConfig {
     fn default() -> Self {
         Self {
+            proxy_url: None,
             timeout_secs: 300,
             context_tokens: None,
             retry_attempts: 8,
@@ -5984,6 +5987,7 @@ base_url = "http://127.0.0.1:11434/v1"
 model = "qwen3"
 
 [provider_runtime]
+proxy_url = "http://127.0.0.1:13660"
 timeout_secs = 42
 retry_attempts = 2
 retry_base_ms = 10
@@ -5996,6 +6000,10 @@ persistent_mode = true
         )
         .expect("parse");
         config.validate().expect("valid runtime");
+        assert_eq!(
+            config.provider_runtime.proxy_url.as_deref(),
+            Some("http://127.0.0.1:13660")
+        );
         assert_eq!(config.provider_runtime.timeout_secs, 42);
         assert_eq!(config.provider_runtime.retry_attempts, 2);
         assert_eq!(config.provider_runtime.context_tokens, Some(8192));

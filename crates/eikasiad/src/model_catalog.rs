@@ -27,7 +27,11 @@ const MAX_PAGES: usize = 10;
 const PAGE_SIZE: usize = 1000;
 
 pub async fn fetch_all(config: &Config, credentials: &Store) -> (Vec<ModelInfo>, Vec<String>) {
-    let client = match reqwest::Client::builder()
+    let builder = match crate::provider::model_client(config) {
+        Ok(builder) => builder,
+        Err(err) => return (Vec::new(), vec![err.to_string()]),
+    };
+    let client = match builder
         .user_agent(format!("eikasia/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(5))
         .timeout(FETCH_TIMEOUT)
