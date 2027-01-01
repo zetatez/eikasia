@@ -598,6 +598,33 @@ fn openai_relax_unsupported(body: &mut Value, error: &str) -> bool {
     changed
 }
 
+/// A gateway that wraps an upstream parameter rejection in `502`/`503`
+/// without naming the field. Channel-pool failures ("no available channel",
+/// "all channels ... cooling down") are real capacity errors and keep their
+/// normal backoff path instead.
+fn looks_like_generic_upstream_failure(body: &str) -> bool {
+    let lowered = body.to_ascii_lowercase();
+    lowered.contains("upstream request failed") && !looks_like_upstream_gateway(&lowered)
+}
+
+/// Drop the optional parameters we added, one per retry, when a gateway
+/// rejects them without naming which one. `reasoning_effort` steps down to
+/// `low` before being removed, same as the named 400 path.
+fn openai_relax_generic(body: &mut Value) -> bool {
+    for field in [
+        "reasoning_effort",
+        "thinking",
+        "verbosity",
+        "stream_options",
+        "tool_choice",
+    ] {
+        if openai_relax_unsupported(body, field) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A GUI or a reconnecting client may start the daemon without the shell's
 /// proxy variables. Scope the override to model traffic, not shell tools.
 pub(crate) fn model_client(config: &Config) -> Result<reqwest::ClientBuilder, ProviderError> {
@@ -750,6 +777,27 @@ impl Provider {
                     } else {
                         response = Err(ProviderError::Api {
                             status: 400,
+                            body: error,
+                            retry_after_secs,
+                        });
+                        break;
+                    }
+                }
+                // Aggregators such as llmstack wrap a rejected optional field
+                // into a generic `502 upstream request failed` instead of a
+                // 400 naming it. Relax the extras we added one at a time so an
+                // unsupported `reasoning_effort`/`verbosity` does not fail a
+                // turn the model would otherwise answer.
+                Err(ProviderError::Api {
+                    status: status @ (502 | 503),
+                    body: error,
+                    retry_after_secs,
+                }) if looks_like_generic_upstream_failure(&error) => {
+                    if openai_relax_generic(&mut body) {
+                        response = self.openai_request(route, &body, cancel).await;
+                    } else {
+                        response = Err(ProviderError::Api {
+                            status,
                             body: error,
                             retry_after_secs,
                         });
@@ -2362,11 +2410,31 @@ where
 /// (sometimes `thinking`). Accept any of them.
 fn extract_reasoning(value: &Value) -> Option<String> {
     for key in ["reasoning_content", "reasoning", "thinking"] {
-        if let Some(text) = extract_content(value.get(key)) {
+        if let Some(text) = extract_content(value.get(key)).filter(|text| !text.is_empty()) {
             return Some(text);
         }
     }
-    None
+    // OpenRouter/llmstack-style gateways also send a structured
+    // `reasoning_details` array (`reasoning.text`/`reasoning.summary` parts).
+    // Use it when the plain-string keys are absent or empty.
+    let mut out = String::new();
+    for part in value
+        .get("reasoning_details")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        for key in ["text", "summary"] {
+            if let Some(text) = part.get(key).and_then(Value::as_str) {
+                out.push_str(text);
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 /// OpenAI sends `content` as a string; newer multimodal APIs use an array of
@@ -4039,5 +4107,62 @@ mod tests {
     fn parse_context_limit_ignores_following_numbers_in_the_same_body() {
         let body = r#"{"error":{"message":"Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction. Request id 123456.","code":"context_length_exceeded"}}"#;
         assert_eq!(parse_context_limit(body), None);
+    }
+
+    #[test]
+    fn reasoning_details_supply_text_when_plain_keys_are_absent() {
+        let delta = json!({
+            "reasoning_details": [
+                {"type": "reasoning.summary", "format": "openai-responses-v1", "summary": "step one "},
+                {"type": "reasoning.text", "text": "step two"}
+            ]
+        });
+        assert_eq!(
+            extract_reasoning(&delta).as_deref(),
+            Some("step one step two")
+        );
+        // An empty `reasoning` string must not mask `reasoning_details`.
+        let both = json!({"reasoning": "", "reasoning_details": [{"text": "only detail"}]});
+        assert_eq!(extract_reasoning(&both).as_deref(), Some("only detail"));
+        let plain = json!({"reasoning_content": "deepseek thinking"});
+        assert_eq!(
+            extract_reasoning(&plain).as_deref(),
+            Some("deepseek thinking")
+        );
+        assert!(extract_reasoning(&json!({"content": "hi"})).is_none());
+    }
+
+    #[test]
+    fn generic_502_upstream_failure_relaxes_optional_fields_one_by_one() {
+        let route = test_route(ProviderKind::OpenAi, "gpt-4.1");
+        let messages = vec![ChatMessage::user("hello")];
+        let mut body = openai_body(&messages, &route, &[tool_definition()], 8_192).unwrap();
+        let gateway_error = r#"{"message":"upstream request failed","type":"server_error"}"#;
+        assert!(looks_like_generic_upstream_failure(gateway_error));
+        // A real capacity error is not a parameter rejection.
+        assert!(!looks_like_generic_upstream_failure(
+            r#"{"message":"upstream request failed: no available channel","type":"upstream_error"}"#
+        ));
+        // A concrete effort is removed; `none`/`off`/`minimal` step down to
+        // `low` before removal, same as the named 400 path.
+        assert!(openai_relax_generic(&mut body));
+        assert!(body.get("reasoning_effort").is_none());
+        let mut minimal = json!({"reasoning_effort": "minimal"});
+        assert!(openai_relax_generic(&mut minimal));
+        assert_eq!(minimal["reasoning_effort"], json!("low"));
+        // Next in line is `stream_options`; the budget and tools stay.
+        assert!(openai_relax_generic(&mut body));
+        assert!(body.get("stream_options").is_none());
+        assert_eq!(body["max_completion_tokens"], json!(8_192));
+        // Every optional field we added can be removed; then nothing changes.
+        for _ in 0..8 {
+            openai_relax_generic(&mut body);
+        }
+        assert!(body.get("stream_options").is_none());
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("verbosity").is_none());
+        assert!(!openai_relax_generic(&mut body));
+        assert_eq!(body["max_completion_tokens"], json!(8_192));
+        assert!(body.get("tools").is_some());
     }
 }

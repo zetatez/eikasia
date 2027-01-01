@@ -128,6 +128,34 @@ const NON_CHAT: &[&str] = &[
     "sdxl",
     "llama-guard",
     "text-similarity",
+    // Aggregator catalogs (llmstack, OpenRouter, Together) list media
+    // generation, transcription and speech endpoints next to chat models.
+    // They reach `/chat/completions` with a 502 or 400 and are useless in
+    // `/model`. Each fragment is distinctive enough that a chat model name
+    // cannot contain it by accident.
+    "-asr",
+    "asr-",
+    "-stt",
+    "stt-",
+    "-tts",
+    "veo-",
+    "sora-",
+    "seedance",
+    "kling-",
+    "flux-",
+    "pixverse",
+    "happywan",
+    "wan3.0-",
+    "gpt-image",
+    "grok-imagine",
+    "seedream",
+    "seededit",
+    "unlimited-svg",
+    "minimax-h3",
+    "muse-image",
+    "clef-omni",
+    "clef-flash",
+    "-video",
 ];
 
 /// Whether a catalog id looks like a chat/completion model.
@@ -372,6 +400,21 @@ mod tests {
             "dall-e-3",
             "omni-moderation-latest",
             "llama-guard-3-8b",
+            // Aggregator catalogs list media/speech endpoints beside chat.
+            "bytedance/doubao-seed-asr-2.0",
+            "qwen/qwen-audio-3.1-asr-flash",
+            "x-ai/grok-voice-stt-1.0",
+            "openai/gpt-image-2",
+            "x-ai/grok-imagine-image-2.0",
+            "bytedance/doubao-seedance-2.6",
+            "klingai/kling-4.0",
+            "bfl/flux-3-video",
+            "alibaba/wan3.0-video",
+            "minimax/minimax-h3",
+            "meta/muse-image-1.0",
+            "baidu/unlimited-svg",
+            "pixverse/v6",
+            "alibaba/happywan",
         ] {
             assert!(!looks_like_chat_model(id), "{id} should be filtered");
         }
@@ -380,6 +423,9 @@ mod tests {
             "claude-sonnet-4",
             "llama-3.3-70b-versatile",
             "qwen3-coder",
+            "meta/muse-spark-1.3",
+            "minimax/minimax-m3.1-flash",
+            "x-ai/grok-4.5",
         ] {
             assert!(looks_like_chat_model(id), "{id} should be kept");
         }
