@@ -1041,7 +1041,6 @@ export function Composer({ session }: { session: Session }) {
             aria-label={effectiveModel ? `Model ${effectiveModel}` : "Choose model"}
             onClick={() => openPanel("picker", { mode: "models", sessionId })}
           >
-            <span className="composer-chip-prefix">Model</span>{" "}
             <span className="composer-chip-value">
               {effectiveModel ? modelLabel(effectiveModel) : "choose model"}
             </span>
@@ -1057,7 +1056,6 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Plan model ${effectivePlanModel ?? "choose"}`}
             onClick={() => openPanel("picker", { mode: "plan-models", sessionId })}
           >
-            <span className="composer-chip-prefix">Plan model</span>{" "}
             <span className="composer-chip-value">
               {effectivePlanModel ? modelLabel(effectivePlanModel) : "choose"}
             </span>
@@ -1069,7 +1067,6 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Agent ${agentLabel}`}
             onClick={() => openPanel("picker", { mode: "agents", sessionId })}
           >
-            <span className="composer-chip-prefix">Agent</span>{" "}
             <span className="composer-chip-value">{agentLabel}</span>
           </button>
           <button
@@ -1079,7 +1076,6 @@ export function Composer({ session }: { session: Session }) {
             aria-label={`Interrupt policy ${interrupt} ${interruptState}${queued.length ? ` ${queued.length} queued` : ""}`}
             onClick={() => openPanel("picker", { mode: "interrupt", sessionId })}
           >
-            <span className="composer-chip-prefix">Interrupt</span>{" "}
             <span className="composer-chip-value">{interrupt}</span>
             <span className="composer-chip-meta"> · {interruptState}{queued.length ? ` · ${queued.length} queued` : ""}</span>
           </button>
