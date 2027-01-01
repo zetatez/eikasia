@@ -359,6 +359,31 @@ mod tests {
         assert!(b.get("messages").is_none() && b.get("reasoning_effort").is_none());
     }
 
+    #[test]
+    fn gpt_6_1_sol_builds_a_responses_body() {
+        let mut r = route();
+        r.model = "gpt-6.1.sol".into();
+        assert!(applies(&r));
+        let tool = ToolDefinition::function(
+            "read",
+            "read file",
+            json!({"type":"object","properties":{}}),
+        );
+        let b = body(
+            &[ChatMessage::system("sys"), ChatMessage::user("hi")],
+            &r,
+            &[tool],
+        );
+        assert_eq!(b["model"], "gpt-6.1.sol");
+        assert!(b["input"].is_array());
+        assert_eq!(b["stream"], true);
+        assert_eq!(b["store"], false);
+        assert_eq!(b["include"], json!(["reasoning.encrypted_content"]));
+        assert!(b.get("messages").is_none());
+        assert!(b.get("reasoning_effort").is_none());
+        assert_eq!(b["tools"][0]["name"], "read");
+    }
+
     fn call() -> Value {
         json!({"type":"function_call","id":"fc_internal","call_id":"call_123","name":"read",
             "arguments":"{}","status":"completed"})
