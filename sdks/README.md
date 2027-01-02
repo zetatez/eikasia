@@ -24,7 +24,7 @@ plugin written by hand.
 
 ## ABI / protocol notes
 
-- Handshake: `initialize` with `protocol_version` and `api_version` both `1`;
+- Handshake: `initialize` reports the single `api_version` field, which must equal `1`;
   the result advertises tools, commands, events, hooks, UI surfaces and RPC
   methods.
 - Request ids are matched per direction. The daemon allocates from `1`; the

@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import type { ToolStatus } from "../state/store";
+import { useRuntimeSelector } from "../state/runtime";
+import {
+  findToolCardContribution,
+  readResultField,
+  type PluginUiContribution,
+} from "../plugins/contributions";
 import { TranscriptIcon } from "./icons";
 import { compactJson, prettyJson, summarizeArguments } from "./utils";
+
+const NO_CONTRIBUTIONS: PluginUiContribution[] = [];
 
 export interface ToolCallData {
   call_id?: string;
@@ -47,6 +55,10 @@ export function ToolCard({
 }) {
   const callId = call?.call_id ?? result?.call_id ?? "";
   const tool = call?.tool ?? result?.tool ?? "tool";
+  const contributions = useRuntimeSelector(
+    (state) => state.pluginContributions ?? NO_CONTRIBUTIONS,
+  );
+  const card = result ? findToolCardContribution(contributions, tool) : null;
   const args = call?.arguments;
   const summary = summarizeArguments(tool, args);
   const hasResult = result !== undefined;
@@ -106,6 +118,22 @@ export function ToolCard({
       </button>
       {expanded ? (
         <div className="tool-body">
+          {card ? (
+            <div className="tool-section plugin-tool-card" data-contribution-id={card.id}>
+              <div className="tool-section-label">{card.title}</div>
+              <dl className="plugin-fields">
+                {card.fields.map((field) => {
+                  const value = readResultField(result, field.path);
+                  return value === null ? null : (
+                    <div key={field.path} className="plugin-field">
+                      <dt>{field.label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            </div>
+          ) : null}
           {argsText && argsText !== "{}" && argsText !== "null" ? (
             <div className="tool-section">
               <div className="tool-section-label">Arguments</div>

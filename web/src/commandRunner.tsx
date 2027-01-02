@@ -26,6 +26,7 @@ import {
   workspaceKeyForSession,
 } from "./state/runtime";
 import type { GoalState } from "./state/store";
+import { contributionCommandDefs } from "./plugins/contributions";
 
 function downloadText(filename: string, text: string, type = "application/json") {
   const blob = new Blob([text], { type });
@@ -135,9 +136,14 @@ export function useCommandRunner() {
   // the palette or streaming an event does not re-render every caller.
   const customCommands = useRuntimeSelector((state) => state.customCommands);
   const pluginCommands = useRuntimeSelector((state) => state.pluginCommands);
+  const contributions = useRuntimeSelector((state) => state.pluginContributions);
   const catalog = useMemo(
-    () => mergeCommandCatalog(customCommands, pluginCommands, { includeWeb: true }),
-    [customCommands, pluginCommands],
+    () =>
+      mergeCommandCatalog(customCommands, pluginCommands, {
+        includeWeb: true,
+        extra: contributionCommandDefs(contributions),
+      }),
+    [customCommands, pluginCommands, contributions],
   );
 
   const activeSession = useRuntimeSelector((state) => {

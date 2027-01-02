@@ -50,6 +50,39 @@ pub struct PluginClient {
 }
 
 impl PluginClient {
+    /// Validate an `initialize` result against the current protocol.
+    ///
+    /// `api_version` is the single handshake version: the host sends it and
+    /// the plugin must echo the same value. The legacy `protocol_version`
+    /// field is rejected instead of being treated as an alias.
+    fn validate_initialize(name: &str, value: Value) -> Result<PluginInitializeResult> {
+        if value.get("protocol_version").is_some() {
+            bail!(
+                "plugin {} uses the removed `protocol_version` field; report only `api_version` ({})",
+                name,
+                PLUGIN_API_VERSION
+            );
+        }
+        if value.get("api_version").and_then(Value::as_u64).is_none() {
+            bail!(
+                "plugin {} initialize result is missing `api_version` (host expects {})",
+                name,
+                PLUGIN_API_VERSION
+            );
+        }
+        let init: PluginInitializeResult =
+            serde_json::from_value(value).context("invalid initialize result")?;
+        if init.api_version != PLUGIN_API_VERSION {
+            bail!(
+                "plugin {} speaks API version {}, host expects {}",
+                name,
+                init.api_version,
+                PLUGIN_API_VERSION
+            );
+        }
+        Ok(init)
+    }
+
     pub async fn spawn(
         spec: &PluginSpec,
         store: Arc<Store>,
@@ -162,7 +195,6 @@ impl PluginClient {
         workspace: &Path,
     ) -> Result<PluginInitializeResult> {
         let params = PluginInitializeParams {
-            protocol_version: PLUGIN_API_VERSION,
             api_version: PLUGIN_API_VERSION,
             plugin: PluginIdentity {
                 name: spec.name.clone(),
@@ -198,16 +230,7 @@ impl PluginClient {
             .request("initialize", serde_json::to_value(params)?)
             .await
             .context("initialize failed")?;
-        let init: PluginInitializeResult =
-            serde_json::from_value(value).context("invalid initialize result")?;
-        if init.api_version != PLUGIN_API_VERSION {
-            bail!(
-                "plugin {} speaks API version {}, host expects {}",
-                spec.name,
-                init.api_version,
-                PLUGIN_API_VERSION
-            );
-        }
+        let init = Self::validate_initialize(&spec.name, value)?;
         if !init.name.is_empty() && init.name != spec.name {
             bail!(
                 "plugin {} initialized as {:?}, which does not match its manifest",
@@ -660,5 +683,49 @@ fn landlock_paths(workspace: &Path, data_dir: &Path) {
     unsafe {
         libc::syscall(RESTRICT_SELF, ruleset_fd, 0u32);
         libc::close(ruleset_fd as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn current_initialize_result_is_accepted() {
+        let value = json!({"name": "current", "api_version": PLUGIN_API_VERSION});
+        let init = PluginClient::validate_initialize("current", value).expect("current accepted");
+        assert_eq!(init.api_version, PLUGIN_API_VERSION);
+    }
+
+    #[test]
+    fn api_version_mismatch_reports_actual_and_supported() {
+        let value = json!({"name": "future", "api_version": 99});
+        let err = PluginClient::validate_initialize("future", value).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("99"), "{message}");
+        assert!(
+            message.contains(&PLUGIN_API_VERSION.to_string()),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn legacy_protocol_version_field_is_rejected() {
+        let value =
+            json!({"name": "legacy", "api_version": PLUGIN_API_VERSION, "protocol_version": 1});
+        let err = PluginClient::validate_initialize("legacy", value).unwrap_err();
+        assert!(format!("{err:#}").contains("protocol_version"), "{err:#}");
+    }
+
+    #[test]
+    fn missing_api_version_is_rejected() {
+        let err = PluginClient::validate_initialize("empty", json!({"name": "empty"})).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("missing `api_version`"), "{message}");
+        assert!(
+            message.contains(&PLUGIN_API_VERSION.to_string()),
+            "{message}"
+        );
     }
 }

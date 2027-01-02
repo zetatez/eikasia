@@ -11,6 +11,7 @@ import type {
   SharedWorkspace,
   WebConfig,
 } from "../api/web";
+import type { PluginUiContribution } from "../plugins/contributions";
 import { loadPrefs } from "./prefs";
 
 export type AuthState = "probing" | "unauthenticated" | "authenticated";
@@ -157,6 +158,8 @@ export interface AppState {
   error: string | null;
   customCommands: CustomCommand[];
   pluginCommands: PluginCommandInfo[];
+  /** Validated declarative Web UI contributions from enabled, healthy plugins. */
+  pluginContributions: PluginUiContribution[];
   ui: UiState;
   processes: { version: number; streams: Record<string, string> };
   composerSignal: ComposerSignal | null;
@@ -203,6 +206,7 @@ export function initialAppState(): AppState {
     error: null,
     customCommands: [],
     pluginCommands: [],
+    pluginContributions: [],
     ui: {
       panel: null,
       panelContext: {},
@@ -692,6 +696,7 @@ export type Action =
   | { type: "status/set"; status: string }
   | { type: "error/set"; error: string | null }
   | { type: "commands/set"; custom: CustomCommand[]; plugin: PluginCommandInfo[] }
+  | { type: "plugin/contributions"; contributions: PluginUiContribution[] }
   | { type: "ui/patch"; patch: Partial<UiState> }
   | { type: "ui/panel"; panel: string | null; context?: Record<string, unknown>; pluginPanel?: PluginPanelState | null }
   | { type: "ui/historyJump"; sessionId: string; seq: number }
@@ -832,6 +837,7 @@ export function reducer(state: AppState, action: Action): AppState {
               error: null,
               customCommands: [],
               pluginCommands: [],
+              pluginContributions: [],
               ui: {
                 ...state.ui,
                 panel: null,
@@ -1332,6 +1338,13 @@ export function reducer(state: AppState, action: Action): AppState {
         customCommands: action.custom,
         pluginCommands: action.plugin,
       };
+    case "plugin/contributions": {
+      const same =
+        state.pluginContributions === action.contributions ||
+        (state.pluginContributions.length === action.contributions.length &&
+          state.pluginContributions.every((item, index) => item === action.contributions[index]));
+      return same ? state : { ...state, pluginContributions: action.contributions };
+    }
     case "ui/patch":
       return { ...state, ui: { ...state.ui, ...action.patch } };
     case "ui/panel":

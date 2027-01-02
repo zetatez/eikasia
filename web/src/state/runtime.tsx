@@ -52,6 +52,10 @@ import {
 } from "./store";
 import { WorkspaceSaver } from "./workspace";
 import { appendStreaming, resetStreaming } from "./streaming";
+import {
+  normalizePluginContributions,
+  samePluginContributions,
+} from "../plugins/contributions";
 
 export interface SessionListPayload {
   sessions: Session[];
@@ -1126,6 +1130,14 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       return { total: 0, failed: 0, degraded: 0 };
     }
     const plugins = result.plugins ?? [];
+    try {
+      const { items: contributions } = normalizePluginContributions(plugins);
+      if (!samePluginContributions(stateRef.current.pluginContributions, contributions)) {
+        dispatch({ type: "plugin/contributions", contributions });
+      }
+    } catch {
+      // Malformed contribution payloads never take down the host UI.
+    }
     const failed = plugins.filter((plugin) => plugin.state === "failed").length;
     const degraded = plugins.filter((plugin) => plugin.state === "degraded").length;
     if (failed + degraded > 0) {

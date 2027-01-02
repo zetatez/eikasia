@@ -16,6 +16,7 @@ mod dylib;
 mod host_api;
 mod logs;
 mod process;
+mod state;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use eikasia_core::plugin::{
 };
 use eikasia_core::redact::redact;
 use eikasia_core::{Config, Notification, ToolDefinition};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, Mutex};
 
@@ -69,6 +71,25 @@ const MAX_HOOK_OUTPUT_CHARS: usize = 4096;
 struct PluginEvent {
     method: String,
     params: Value,
+}
+
+/// One stable, serializable diagnostic from static preflight or a load failure.
+///
+/// It never carries raw stderr, configuration values, or credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginDiagnostic {
+    pub plugin: String,
+    pub phase: String,
+    pub code: String,
+    pub reason: String,
+    pub remediation: String,
+}
+
+/// Result of `plugin.preflight`: static only, plugin code is never executed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PluginPreflightResult {
+    pub ok: bool,
+    pub diagnostics: Vec<PluginDiagnostic>,
 }
 
 /// Host-side view of one advertised tool.
@@ -161,6 +182,7 @@ struct PluginSpec {
     intercept: Arc<std::sync::RwLock<PluginIntercept>>,
     has_server: bool,
     declarative_commands: Vec<ManifestCommand>,
+    manifest_ui: Vec<eikasia_core::plugin::ManifestUiContribution>,
 }
 
 impl PluginSpec {
@@ -247,6 +269,7 @@ impl PluginStatus {
             rpc: self.rpc,
             events: self.events.clone(),
             capabilities: self.capabilities.clone(),
+            ui_contributions: Vec::new(),
             failures: self.failures,
             error: self.error.clone(),
         }
@@ -266,6 +289,9 @@ pub struct PluginManager {
     commands: Mutex<Vec<CommandRef>>,
     hooks: Mutex<Vec<HookRef>>,
     ui: Mutex<Vec<UiRef>>,
+    /// Validated declarative Web UI contributions per plugin; cleared with
+    /// the rest of a plugin's registry rows.
+    ui_contributions: Mutex<BTreeMap<String, Vec<Value>>>,
     /// RPC methods per plugin, copied from `initialize`.
     rpc_methods: Arc<Mutex<BTreeMap<String, BTreeSet<String>>>>,
     statuses: Mutex<BTreeMap<String, PluginStatus>>,
@@ -276,6 +302,8 @@ pub struct PluginManager {
     specs: Mutex<BTreeMap<String, PluginSpec>>,
     /// Crash-restart state for plugins that have been started at least once.
     lifecycle: Mutex<BTreeMap<String, Lifecycle>>,
+    /// Diagnostics recorded by the last load attempt, keyed by plugin name.
+    load_diagnostics: Mutex<BTreeMap<String, PluginDiagnostic>>,
     /// Dependents a crashed provider took down, keyed by that provider. The
     /// supervisor replays these once the provider is back, so a crash does not
     /// silently leave a consumer stopped forever.
@@ -377,11 +405,13 @@ impl PluginManager {
             commands: Mutex::new(Vec::new()),
             hooks: Mutex::new(Vec::new()),
             ui: Mutex::new(Vec::new()),
+            ui_contributions: Mutex::new(BTreeMap::new()),
             rpc_methods,
             statuses: Mutex::new(BTreeMap::new()),
             logs: Arc::clone(&log_buffer),
             specs: Mutex::new(BTreeMap::new()),
             lifecycle: Mutex::new(BTreeMap::new()),
+            load_diagnostics: Mutex::new(BTreeMap::new()),
             awaiting: Mutex::new(BTreeMap::new()),
             entries: Mutex::new(BTreeMap::new()),
             disposals: Mutex::new(BTreeMap::new()),
@@ -419,6 +449,7 @@ impl PluginManager {
     /// changed since the previous load.
     pub async fn load(&self, config: &Config) {
         self.shutting_down.store(false, Ordering::Relaxed);
+        self.load_diagnostics.lock().await.clear();
         // A group entry is a branch node: it instantiates nothing and scopes the
         // entries it names. Resolving the tree here, once, keeps every registry
         // below keyed by plugin name — the same reason `inject` is resolved to
@@ -1022,9 +1053,22 @@ impl PluginManager {
         commands: Vec<CommandRef>,
         disposal: &Arc<Disposal>,
     ) -> Result<()> {
+        let mut reserved: BTreeSet<String> = commands.iter().map(|c| c.exposed.clone()).collect();
+        reserved.extend(self.commands.lock().await.iter().map(|c| c.exposed.clone()));
+        let (ui_values, ui_commands) = build_ui_contributions(spec, &[], &reserved);
+        let mut commands = commands;
+        commands.extend(ui_commands);
         self.check_command_conflicts(&commands).await?;
         let count = commands.len();
         self.commands.lock().await.extend(commands);
+        {
+            let mut ui = self.ui_contributions.lock().await;
+            if ui_values.is_empty() {
+                ui.remove(&spec.name);
+            } else {
+                ui.insert(spec.name.clone(), ui_values);
+            }
+        }
         self.record_registry_prune(&spec.name, disposal);
         self.statuses.lock().await.insert(
             spec.name.clone(),
@@ -1108,6 +1152,11 @@ impl PluginManager {
         let rpc = validate_rpc(spec, &init.rpc)?;
         let mut commands = declarative;
         commands.extend(validate_commands(spec, &init.commands)?);
+        let mut reserved: BTreeSet<String> = commands.iter().map(|c| c.exposed.clone()).collect();
+        reserved.extend(self.commands.lock().await.iter().map(|c| c.exposed.clone()));
+        let (ui_values, ui_commands) =
+            build_ui_contributions(spec, &init.ui_contributions, &reserved);
+        commands.extend(ui_commands);
 
         self.check_tool_conflicts(&tools).await?;
         self.check_command_conflicts(&commands).await?;
@@ -1121,6 +1170,14 @@ impl PluginManager {
         self.commands.lock().await.extend(commands);
         self.hooks.lock().await.extend(hooks);
         self.ui.lock().await.extend(ui);
+        {
+            let mut contributions = self.ui_contributions.lock().await;
+            if ui_values.is_empty() {
+                contributions.remove(&spec.name);
+            } else {
+                contributions.insert(spec.name.clone(), ui_values);
+            }
+        }
         self.rpc_methods.lock().await.insert(spec.name.clone(), rpc);
         self.backends
             .lock()
@@ -1244,6 +1301,17 @@ impl PluginManager {
 
     async fn mark_failed(&self, name: &str, plugin: &PluginConfig, err: &anyhow::Error) {
         let message = redact(&format!("{err:#}"));
+        let code = classify_resolve_error(&message);
+        self.load_diagnostics.lock().await.insert(
+            name.to_string(),
+            PluginDiagnostic {
+                plugin: name.to_string(),
+                phase: "load".into(),
+                code: code.into(),
+                reason: message.clone(),
+                remediation: remediation_for(code).into(),
+            },
+        );
         crate::log_info!("eikasiad: plugin {name}: {message}");
         self.logs.push(name, "error", &message);
         if let Some(status) = self.statuses.lock().await.get_mut(name) {
@@ -1391,6 +1459,7 @@ impl PluginManager {
             .retain(|command| command.plugin != name);
         self.hooks.lock().await.retain(|hook| hook.plugin != name);
         self.ui.lock().await.retain(|ui| ui.plugin != name);
+        self.ui_contributions.lock().await.remove(name);
         self.rpc_methods.lock().await.remove(name);
         self.refresh_has_hooks().await;
         let mut subscriptions = self.subscriptions.lock().await;
@@ -1752,9 +1821,173 @@ impl PluginManager {
     pub async fn list(&self) -> PluginListResult {
         self.refresh().await;
         let statuses = self.statuses.lock().await;
+        let contributions = self.ui_contributions.lock().await.clone();
         PluginListResult {
-            plugins: statuses.values().map(PluginStatus::info).collect(),
+            plugins: statuses
+                .values()
+                .map(|status| {
+                    let mut info = status.info();
+                    if info.enabled
+                        && matches!(info.state, PluginState::Ready | PluginState::Degraded)
+                    {
+                        if let Some(items) = contributions.get(&status.name) {
+                            info.ui_contributions = items.clone();
+                        }
+                    }
+                    info
+                })
+                .collect(),
         }
+    }
+
+    /// Explicit administrator cleanup of one plugin's persistent storage.
+    /// Disable and uninstall never call this.
+    pub async fn clear_state(&self, name: &str) -> Result<usize> {
+        if !valid_plugin_name(name) {
+            bail!("invalid plugin name {name:?}");
+        }
+        state::clear(&self.store, name)
+    }
+
+    /// Static preflight: validates configuration, manifests, identities and
+    /// declared dependencies without spawning any plugin code.
+    ///
+    /// Handshake rule (shared with the runtime handshake): a process plugin
+    /// speaks the exact major version `PLUGIN_API_VERSION` in `api_version`.
+    /// Any mismatch, or the removed `protocol_version` field, is rejected and
+    /// reports both actual and supported versions.
+    pub async fn preflight(&self, config: &Config) -> PluginPreflightResult {
+        let mut diagnostics = Vec::new();
+        let desired = match flatten_plugin_groups(&config.plugins) {
+            Ok(flat) => flat,
+            Err(err) => {
+                diagnostics.push(PluginDiagnostic {
+                    plugin: "<plugins>".into(),
+                    phase: "config".into(),
+                    code: "invalid_config".into(),
+                    reason: redact(&err),
+                    remediation: remediation_for("invalid_config").into(),
+                });
+                return PluginPreflightResult {
+                    ok: false,
+                    diagnostics,
+                };
+            }
+        };
+
+        let mut owner_counts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (name, plugin) in &desired {
+            owner_counts
+                .entry(plugin.entry_id(name).to_string())
+                .or_default()
+                .push(name.clone());
+        }
+
+        let mut resolved: BTreeMap<String, PluginSpec> = BTreeMap::new();
+        for (name, plugin) in &desired {
+            if !plugin.enabled {
+                diagnostics.push(PluginDiagnostic {
+                    plugin: name.clone(),
+                    phase: "config".into(),
+                    code: "disabled".into(),
+                    reason: "plugin is disabled in config and will not start".into(),
+                    remediation: remediation_for("disabled").into(),
+                });
+                continue;
+            }
+            if let Some(names) = owner_counts.get(plugin.entry_id(name)) {
+                if names.len() > 1 {
+                    diagnostics.push(PluginDiagnostic {
+                        plugin: name.clone(),
+                        phase: "config".into(),
+                        code: "identity_conflict".into(),
+                        reason: format!(
+                            "entry id {:?} is shared by plugins: {}",
+                            plugin.entry_id(name),
+                            names.join(", ")
+                        ),
+                        remediation: remediation_for("identity_conflict").into(),
+                    });
+                    continue;
+                }
+            }
+            match resolve_spec(name, plugin, &config.load_cwd, &self.data_dir) {
+                Ok(spec) => {
+                    resolved.insert(name.clone(), spec);
+                }
+                Err(err) => {
+                    let message = redact(&format!("{err:#}"));
+                    let code = classify_resolve_error(&message);
+                    diagnostics.push(PluginDiagnostic {
+                        plugin: name.clone(),
+                        phase: "manifest".into(),
+                        code: code.into(),
+                        reason: message,
+                        remediation: remediation_for(code).into(),
+                    });
+                }
+            }
+        }
+
+        // Binding is purely static: it reads declared keys and returns the same
+        // collisions and unresolved dependencies `load` reports, without
+        // touching any backend or executing plugin code.
+        let mut bound = resolved;
+        bind_keys(&mut bound);
+        for (name, spec) in &bound {
+            let mut missing = Vec::new();
+            if let Some(reason) = spec.unresolved.first() {
+                missing.push(reason.clone());
+            }
+            for dependency in &spec.inject {
+                match desired.get(dependency) {
+                    Some(target) if !target.enabled => {
+                        missing.push(format!("{dependency} (disabled)"));
+                    }
+                    None => missing.push(format!("{dependency} (not configured)")),
+                    _ => {}
+                }
+            }
+            if !missing.is_empty() {
+                diagnostics.push(PluginDiagnostic {
+                    plugin: name.clone(),
+                    phase: "dependencies".into(),
+                    code: "missing_dependency".into(),
+                    reason: format!("declared dependencies cannot start: {}", missing.join(", ")),
+                    remediation: remediation_for("missing_dependency").into(),
+                });
+            }
+        }
+
+        for diagnostic in self.load_diagnostics.lock().await.values() {
+            if desired.contains_key(&diagnostic.plugin)
+                && !diagnostics
+                    .iter()
+                    .any(|item| item.plugin == diagnostic.plugin && item.code == diagnostic.code)
+            {
+                diagnostics.push(diagnostic.clone());
+            }
+        }
+        diagnostics.sort_by(|a, b| {
+            a.plugin
+                .cmp(&b.plugin)
+                .then_with(|| a.phase.cmp(&b.phase))
+                .then_with(|| a.code.cmp(&b.code))
+                .then_with(|| a.reason.cmp(&b.reason))
+        });
+        let ok = !diagnostics.iter().any(|item| item.code != "disabled");
+        PluginPreflightResult { ok, diagnostics }
+    }
+
+    /// Diagnostics recorded by the last load attempt, for callers that want
+    /// them without re-running static preflight.
+    pub async fn diagnostics(&self) -> Vec<PluginDiagnostic> {
+        self.load_diagnostics
+            .lock()
+            .await
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// Fetch ring-buffer logs. `since` is the `next` value from a previous
@@ -3223,6 +3456,10 @@ fn resolve_spec(
         .as_ref()
         .map(|(_, manifest)| manifest.contributes.commands.clone())
         .unwrap_or_default();
+    let manifest_ui = manifest
+        .as_ref()
+        .map(|(_, manifest)| manifest.contributes.ui.clone())
+        .unwrap_or_default();
     let version = manifest
         .as_ref()
         .map(|(_, manifest)| manifest.version.clone())
@@ -3278,6 +3515,7 @@ fn resolve_spec(
         intercept: Arc::new(std::sync::RwLock::new(plugin.intercept.clone())),
         has_server,
         declarative_commands,
+        manifest_ui,
     })
 }
 
@@ -3526,6 +3764,166 @@ fn validate_rpc(spec: &PluginSpec, rpc: &[PluginRpc]) -> Result<BTreeSet<String>
     Ok(out)
 }
 
+const UI_KEY_MAX: usize = 64;
+const UI_TEXT_MAX: usize = 512;
+const UI_FIELDS_MAX: usize = 24;
+
+fn ui_key_ok(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= UI_KEY_MAX
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn ui_text(value: &str) -> String {
+    value.trim().chars().take(UI_TEXT_MAX).collect()
+}
+
+fn ui_path_ok(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('.').all(|part| {
+            !part.is_empty()
+                && part.len() <= UI_KEY_MAX
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+}
+
+/// Validate declarative UI contributions from the manifest and the runtime
+/// `initialize` result. Invalid or duplicate entries are dropped and never
+/// executed. Valid command contributions are appended to the host command
+/// registry unless their exposed name collides with a reserved/existing one.
+fn build_ui_contributions(
+    spec: &PluginSpec,
+    runtime: &[eikasia_core::plugin::ManifestUiContribution],
+    reserved: &BTreeSet<String>,
+) -> (Vec<Value>, Vec<CommandRef>) {
+    let mut entries = spec.manifest_ui.clone();
+    entries.extend(runtime.iter().cloned());
+    let mut parsed: Vec<(i64, String, String, Value, Option<CommandRef>)> = Vec::new();
+    for raw in entries {
+        let local_id = ui_text(&raw.id);
+        if !ui_key_ok(&local_id) || !ui_key_ok(&spec.name) {
+            continue;
+        }
+        if !spec.capabilities.contains(&PluginCapability::Ui) {
+            continue;
+        }
+        let order = raw.order;
+        let kind = raw.kind.trim();
+        if kind == "command" {
+            if !spec.capabilities.contains(&PluginCapability::Commands) {
+                continue;
+            }
+            let name = ui_text(&raw.name);
+            let prompt = raw.prompt.as_deref().map(ui_text).unwrap_or_default();
+            let action = raw.action.as_deref().map(ui_text).unwrap_or_default();
+            if !ui_key_ok(&name) || (prompt.is_empty() == action.is_empty()) {
+                continue;
+            }
+            let exposed = format!("{PLUGIN_COMMAND_PREFIX}{}/{}", spec.name, name);
+            if reserved.contains(&exposed) {
+                continue;
+            }
+            if !action.is_empty() && (!spec.has_server || validate_rpc_name(&action).is_err()) {
+                continue;
+            }
+            let value = serde_json::json!({
+                "kind": "command",
+                "id": local_id,
+                "plugin": spec.name,
+                "name": name,
+                "description": ui_text(&raw.description),
+                "args": ui_text(&raw.args),
+                "prompt": (!prompt.is_empty()).then_some(prompt.clone()),
+                "action": (!action.is_empty()).then_some(action.clone()),
+                "order": order,
+            });
+            let command = CommandRef {
+                plugin: spec.name.clone(),
+                exposed,
+                args: ui_text(&raw.args),
+                description: ui_text(&raw.description),
+                prompt,
+                action: (!action.is_empty()).then_some(action),
+            };
+            parsed.push((order, local_id, kind.to_string(), value, Some(command)));
+        } else if kind == "tool-card" {
+            let tool = ui_text(raw.tool.as_deref().unwrap_or_default());
+            let prefix = format!("{PLUGIN_TOOL_PREFIX}{}__", spec.name);
+            if tool.is_empty()
+                || tool.len() > 128
+                || !tool.starts_with(&prefix)
+                || !tool
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-'))
+            {
+                continue;
+            }
+            let mut fields = Vec::new();
+            for field in raw.fields.iter().take(UI_FIELDS_MAX) {
+                let label = ui_text(&field.label);
+                let path = ui_text(&field.path);
+                if label.is_empty() || !ui_path_ok(&path) {
+                    continue;
+                }
+                fields.push(serde_json::json!({"label": label, "path": path}));
+            }
+            if fields.is_empty() {
+                continue;
+            }
+            let title = {
+                let title = ui_text(&raw.title);
+                if title.is_empty() {
+                    "Plugin result".to_string()
+                } else {
+                    title
+                }
+            };
+            let value = serde_json::json!({
+                "kind": "tool-card",
+                "id": local_id,
+                "plugin": spec.name,
+                "tool": tool,
+                "title": title,
+                "fields": fields,
+                "order": order,
+            });
+            parsed.push((order, local_id, kind.to_string(), value, None));
+        }
+    }
+    parsed.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut seen_ids = BTreeSet::new();
+    let mut seen_targets = BTreeSet::new();
+    let mut values = Vec::new();
+    let mut commands = Vec::new();
+    for (_, local_id, _, value, command) in parsed {
+        if !seen_ids.insert(local_id.clone()) {
+            continue;
+        }
+        let target = command
+            .as_ref()
+            .map(|c| format!("command:{}", c.exposed))
+            .unwrap_or_else(|| format!("tool:{}", value["tool"].as_str().unwrap_or_default()));
+        if !seen_targets.insert(target) {
+            continue;
+        }
+        values.push(value);
+        if let Some(command) = command {
+            commands.push(command);
+        }
+    }
+    (values, commands)
+}
+
 fn validate_events(spec: &PluginSpec, events: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for pattern in events {
@@ -3606,6 +4004,37 @@ fn backend_kind(spec: &PluginSpec) -> String {
         "dylib".into()
     } else {
         "process".into()
+    }
+}
+
+/// Map a redacted resolve/load failure message onto one stable diagnostic
+/// code. The message stored in `reason` is always passed through [`redact`].
+fn classify_resolve_error(message: &str) -> &'static str {
+    if message.contains("API version") || message.contains("ABI") || message.contains("abi") {
+        "incompatible_version"
+    } else if message.contains("signature") {
+        "invalid_signature"
+    } else if message.contains("manifest") || message.contains("unsupported manifest schema") {
+        "invalid_manifest"
+    } else if message.contains("declares name") {
+        "identity_conflict"
+    } else if message.contains("needs `command`") || message.contains("both a dylib") {
+        "invalid_config"
+    } else {
+        "load_failed"
+    }
+}
+
+fn remediation_for(code: &str) -> &'static str {
+    match code {
+        "disabled" => "enable the plugin in config if it should run",
+        "invalid_config" => "fix the plugin entry in config and reload",
+        "identity_conflict" => "give each plugin a unique name or entry id",
+        "invalid_manifest" => "fix eikasia-plugin.toml and reload the plugin",
+        "invalid_signature" => "reinstall or re-sign the plugin package",
+        "incompatible_version" => "install a plugin build matching this host API/ABI version",
+        "missing_dependency" => "enable or configure every plugin the manifest injects",
+        _ => "check plugin logs and doctor output, then retry",
     }
 }
 
@@ -3929,6 +4358,7 @@ mod tests {
             intercept: Arc::new(std::sync::RwLock::new(PluginIntercept::default())),
             has_server: false,
             declarative_commands: Vec::new(),
+            manifest_ui: Vec::new(),
         }
     }
 
@@ -4958,6 +5388,267 @@ mod tests {
             assert_eq!(reloaded.plugins["acme"].settings["repo"], "acme");
             assert!(!reloaded.plugins["acme"].settings.contains_key("auto_sync"));
             let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn preflight_is_static_and_reports_stable_diagnostics() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let dir =
+                std::env::temp_dir().join(format!("eikasia-preflight-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let bad_manifest = dir.join("bad.toml");
+            std::fs::write(
+                &bad_manifest,
+                r#"schema = 1
+name = "bad"
+api_version = 9
+[components.server]
+command = "python3"
+entry = "plugin.py"
+"#,
+            )
+            .unwrap();
+
+            let mut config = Config {
+                load_cwd: dir.clone(),
+                ..Config::default()
+            };
+            config.plugins.insert(
+                "off".into(),
+                PluginConfig {
+                    command: "python3".into(),
+                    enabled: false,
+                    ..PluginConfig::default()
+                },
+            );
+            config.plugins.insert(
+                "bad".into(),
+                PluginConfig {
+                    manifest: Some(bad_manifest.clone()),
+                    ..PluginConfig::default()
+                },
+            );
+            config.plugins.insert(
+                "a".into(),
+                PluginConfig {
+                    id: Some("shared".into()),
+                    command: "python3".into(),
+                    ..PluginConfig::default()
+                },
+            );
+            config.plugins.insert(
+                "b".into(),
+                PluginConfig {
+                    id: Some("shared".into()),
+                    command: "python3".into(),
+                    ..PluginConfig::default()
+                },
+            );
+
+            let manager = test_manager();
+            let result = manager.preflight(&config).await;
+            assert!(!result.ok);
+            let codes: Vec<(&str, &str)> = result
+                .diagnostics
+                .iter()
+                .map(|item| (item.plugin.as_str(), item.code.as_str()))
+                .collect();
+            assert!(codes.contains(&("off", "disabled")), "{codes:?}");
+            assert!(
+                codes.contains(&("bad", "incompatible_version")),
+                "{codes:?}"
+            );
+            assert!(codes.contains(&("a", "identity_conflict")), "{codes:?}");
+            assert!(codes.contains(&("b", "identity_conflict")), "{codes:?}");
+            assert!(result.diagnostics.iter().all(|item| {
+                item.phase == "config" || item.phase == "manifest" || item.phase == "dependencies"
+            }));
+            assert!(result
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "incompatible_version"
+                    && item.reason.contains("9")
+                    && item.reason.contains("1")));
+            // Running preflight twice is deterministic and spawns nothing.
+            let again = manager.preflight(&config).await;
+            assert_eq!(
+                result.diagnostics, again.diagnostics,
+                "preflight output must be stable"
+            );
+            assert!(manager.backends.lock().await.is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn disabled_plugin_receives_no_new_hooks() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let manager = test_manager();
+            manager.hooks.lock().await.push(HookRef {
+                plugin: "acme".into(),
+                point: "tool.before".into(),
+                priority: 1,
+                timeout: None,
+                on_error: "allow".into(),
+            });
+            manager.hooks.lock().await.push(HookRef {
+                plugin: "other".into(),
+                point: "tool.before".into(),
+                priority: 2,
+                timeout: None,
+                on_error: "allow".into(),
+            });
+            manager
+                .backends
+                .lock()
+                .await
+                .insert("acme".into(), Arc::new(RecordingBackend::default()));
+            manager.refresh_has_hooks().await;
+
+            manager.disable("acme", &PluginConfig::default()).await;
+            let hooks = manager.hook_refs("tool.before").await;
+            assert_eq!(hooks.len(), 1);
+            assert_eq!(hooks[0].plugin, "other");
+            assert!(!manager.backends.lock().await.contains_key("acme"));
+            // A disabled plugin's registry rows are gone before any new hook.
+            let outcome = manager
+                .run_tool_before("s", "t", "exec", &json!({}), Path::new("/tmp"))
+                .await;
+            assert!(outcome.is_none());
+        });
+    }
+
+    #[test]
+    fn ui_contributions_are_validated_and_disappear_on_stop() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let manager = test_manager();
+            let mut spec = spec("alpha");
+            spec.capabilities = vec![
+                PluginCapability::Tools,
+                PluginCapability::Commands,
+                PluginCapability::Ui,
+            ];
+            spec.manifest_ui = vec![
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "command".into(),
+                    id: "sync".into(),
+                    name: "sync".into(),
+                    prompt: Some("sync it".into()),
+                    order: 2,
+                    ..Default::default()
+                },
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "command".into(),
+                    id: "sync2".into(),
+                    name: "sync".into(),
+                    prompt: Some("dup target".into()),
+                    order: 3,
+                    ..Default::default()
+                },
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "command".into(),
+                    id: "bad".into(),
+                    name: "bad".into(),
+                    prompt: Some("x".into()),
+                    action: Some("y".into()),
+                    ..Default::default()
+                },
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "tool-card".into(),
+                    id: "card".into(),
+                    tool: Some("plugin__alpha__search".into()),
+                    fields: vec![eikasia_core::plugin::ManifestToolCardField {
+                        label: "Hits".into(),
+                        path: "output".into(),
+                    }],
+                    order: 1,
+                    ..Default::default()
+                },
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "tool-card".into(),
+                    id: "foreign".into(),
+                    tool: Some("plugin__beta__search".into()),
+                    fields: vec![eikasia_core::plugin::ManifestToolCardField {
+                        label: "X".into(),
+                        path: "output".into(),
+                    }],
+                    ..Default::default()
+                },
+                eikasia_core::plugin::ManifestUiContribution {
+                    kind: "html".into(),
+                    id: "raw".into(),
+                    ..Default::default()
+                },
+            ];
+            let reserved = BTreeSet::new();
+            let (values, commands) = build_ui_contributions(&spec, &[], &reserved);
+            assert_eq!(values.len(), 2, "invalid and duplicate entries dropped");
+            assert_eq!(values[0]["id"], "card");
+            assert_eq!(values[1]["id"], "sync");
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].exposed, "plugin/alpha/sync");
+
+            manager.specs.lock().await.insert("alpha".into(), spec);
+            manager
+                .commit_declarative(
+                    &manager.specs.lock().await["alpha"].clone(),
+                    Vec::new(),
+                    &Arc::new(Disposal::new()),
+                )
+                .await
+                .unwrap();
+            let listed = manager.list().await;
+            let row = listed.plugins.iter().find(|p| p.name == "alpha").unwrap();
+            assert_eq!(row.ui_contributions.len(), 2);
+            // Wire compatibility: rows without declarations omit the field.
+            let plain = PluginInfo {
+                name: "legacy".into(),
+                version: String::new(),
+                description: String::new(),
+                enabled: true,
+                command: String::new(),
+                state: PluginState::Ready,
+                tools: 0,
+                commands: 0,
+                hooks: 0,
+                ui: 0,
+                rpc: 0,
+                events: Vec::new(),
+                capabilities: Vec::new(),
+                ui_contributions: Vec::new(),
+                failures: 0,
+                error: None,
+            };
+            let encoded = serde_json::to_value(&plain).unwrap();
+            assert!(encoded.get("ui_contributions").is_none());
+
+            // Disabling keeps persistent state but drops contributions.
+            manager
+                .store
+                .plugin_kv_set("alpha", "global", "keep", "v")
+                .unwrap();
+            manager.disable("alpha", &PluginConfig::default()).await;
+            assert!(manager.ui_contributions.lock().await.get("alpha").is_none());
+            let after = manager.list().await;
+            let row = after
+                .plugins
+                .iter()
+                .find(|plugin| plugin.name == "alpha")
+                .unwrap();
+            assert!(!row.enabled);
+            assert!(row.ui_contributions.is_empty());
+            assert_eq!(
+                manager
+                    .store
+                    .plugin_kv_get("alpha", "global", "keep")
+                    .unwrap(),
+                Some("v".to_string())
+            );
         });
     }
 }

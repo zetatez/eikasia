@@ -1954,6 +1954,32 @@ pub fn specs() -> Vec<MethodSpec> {
             PL,
         ),
         d(
+            "plugin.preflight",
+            "Static plugin preflight diagnostics; never executes plugin code.",
+            obj(&[], json!({})),
+            obj(
+                &["ok", "diagnostics"],
+                json!({
+                    "ok": { "type": "boolean" },
+                    "diagnostics": { "type": "array", "items": { "type": "object" } }
+                }),
+            ),
+            PL,
+        ),
+        d(
+            "plugin.state.clear",
+            "Delete all persistent storage and versioned state for one plugin (administrator only).",
+            obj(&["name"], json!({ "name": { "type": "string" } })),
+            obj(
+                &["cleared", "rows"],
+                json!({
+                    "cleared": { "type": "string" },
+                    "rows": { "type": "integer" }
+                }),
+            ),
+            PL,
+        ),
+        d(
             "plugin.ui.list",
             "Panels the installed plugins contribute.",
             obj(&[], json!({})),
@@ -2025,6 +2051,84 @@ pub fn specs() -> Vec<MethodSpec> {
             PL,
         ),
         u("plugin.disable", "Disable a plugin.", PL),
+        d(
+            "plugin.plan",
+            "Install/update preview: verifies the candidate, resolves locked dependencies, reports identity/source/trust/permission changes and a plan digest. It reads the candidate directory and daemon state, never executes plugin code, and requires a full-scope credential.",
+            obj(
+                &["directory"],
+                json!({
+                    "directory": { "type": "string" },
+                    "update": { "type": "boolean" },
+                    "allow_unsigned": { "type": "boolean" },
+                    "signature_required": { "type": "boolean" },
+                    "allow_source_change": { "type": "boolean" },
+                    "approve_expansion": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["action", "name", "version", "source", "package_digest", "signature", "plan_digest", "allowed", "requires_approval"],
+                json!({
+                    "action": { "type": "string" },
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "source": { "type": "string" },
+                    "package_digest": { "type": "string" },
+                    "signature": { "type": "string" },
+                    "plan_digest": { "type": "string" },
+                    "allowed": { "type": "boolean" },
+                    "requires_approval": { "type": "boolean" }
+                }),
+            ),
+            PL,
+        ),
+        d(
+            "plugin.install",
+            "Install a verified package using a previewed plan digest.",
+            obj(
+                &["directory", "plan_digest"],
+                json!({
+                    "directory": { "type": "string" },
+                    "plan_digest": { "type": "string" },
+                    "allow_unsigned": { "type": "boolean" },
+                    "signature_required": { "type": "boolean" },
+                    "allow_source_change": { "type": "boolean" },
+                    "approve_expansion": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["installed", "version", "path"],
+                json!({
+                    "installed": { "type": "string" },
+                    "version": { "type": "string" },
+                    "path": { "type": "string" }
+                }),
+            ),
+            PL,
+        ),
+        d(
+            "plugin.update",
+            "Update an installed plugin using a previewed plan digest; permission expansion needs independent approval.",
+            obj(
+                &["directory", "plan_digest"],
+                json!({
+                    "directory": { "type": "string" },
+                    "plan_digest": { "type": "string" },
+                    "allow_unsigned": { "type": "boolean" },
+                    "signature_required": { "type": "boolean" },
+                    "allow_source_change": { "type": "boolean" },
+                    "approve_expansion": { "type": "boolean" }
+                }),
+            ),
+            obj(
+                &["installed", "version", "path"],
+                json!({
+                    "installed": { "type": "string" },
+                    "version": { "type": "string" },
+                    "path": { "type": "string" }
+                }),
+            ),
+            PL,
+        ),
         u("plugin.uninstall", "Uninstall a plugin from the store.", PL),
         u(
             "asr.start",

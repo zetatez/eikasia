@@ -1142,6 +1142,104 @@ impl Daemon {
                 }
                 Ok(json!({"disabled": name}))
             }
+            "plugin.plan" | "plugin.install" | "plugin.update" => {
+                let method = request.method.as_str();
+                let directory = request
+                    .params
+                    .get("directory")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| rpc("invalid_params", format!("{method} needs `directory`")))?;
+                let directory = PathBuf::from(directory);
+                let allow_unsigned = request
+                    .params
+                    .get("allow_unsigned")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let allow_source_change = request
+                    .params
+                    .get("allow_source_change")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let approve_expansion = request
+                    .params
+                    .get("approve_expansion")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let update = method == "plugin.update"
+                    || request
+                        .params
+                        .get("update")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                let signature_required = request
+                    .params
+                    .get("signature_required")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let config = self.config.load_full();
+                let manifest =
+                    eikasia_core::PluginManifest::load(&directory.join("eikasia-plugin.toml"))?;
+                let config_capabilities = config
+                    .plugins
+                    .get(&manifest.name)
+                    .map(|plugin| plugin.capabilities.clone())
+                    .unwrap_or_default();
+                let options = eikasia_core::plugin_package::InstallPlanOptions {
+                    update,
+                    allow_unsigned,
+                    signature_required,
+                    allow_source_change,
+                    approve_expansion,
+                    config_capabilities,
+                    current_capabilities: None,
+                };
+                let plugins_root = eikasia_core::config::config_dir().join("plugins");
+                let trust = eikasia_core::PluginTrustStore::load(
+                    &eikasia_core::config::config_dir().join("plugin-trust.toml"),
+                )?;
+                let plan = eikasia_core::plugin_package::plan_install(
+                    &directory,
+                    &plugins_root,
+                    &trust,
+                    &options,
+                )?;
+                if method == "plugin.plan" {
+                    return Ok(serde_json::to_value(plan)?);
+                }
+                let digest = request
+                    .params
+                    .get("plan_digest")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        rpc(
+                            "invalid_params",
+                            format!("{method} needs `plan_digest` from a read-only preview"),
+                        )
+                    })?;
+                let (_, installed) = eikasia_core::plugin_package::execute_plan(
+                    &directory,
+                    &plugins_root,
+                    &trust,
+                    &options,
+                    digest,
+                )?;
+                let manifest_path = installed.path.join("eikasia-plugin.toml");
+                self.self_config_write.store(true, Ordering::SeqCst);
+                config.register_plugin(&installed.name, &manifest_path)?;
+                let mut next = (*config).clone();
+                let entry = next.plugins.entry(installed.name.clone()).or_default();
+                entry.manifest = Some(manifest_path);
+                entry.enabled = true;
+                self.config.store(Arc::new(next));
+                let next = self.config.load_full();
+                self.plugins.load(&next).await;
+                Ok(json!({
+                    "installed": installed.name,
+                    "version": installed.manifest.version,
+                    "path": installed.path,
+                    "plan": plan,
+                }))
+            }
             "plugin.uninstall" => {
                 let name = request
                     .params
@@ -1187,6 +1285,19 @@ impl Daemon {
                 Ok(json!({"ok": true}))
             }
             "plugin.doctor" => Ok(serde_json::to_value(self.plugins.doctor().await)?),
+            "plugin.preflight" => {
+                let config = self.config.load_full();
+                Ok(serde_json::to_value(self.plugins.preflight(&config).await)?)
+            }
+            "plugin.state.clear" => {
+                let name = request
+                    .params
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| rpc("invalid_params", "plugin.state.clear needs `name`"))?;
+                let removed = self.plugins.clear_state(name).await?;
+                Ok(json!({"cleared": name, "rows": removed}))
+            }
             "stats" => Ok(serde_json::to_value(self.stats().await?)?),
             "asr.start" => {
                 let config = self.config.load();

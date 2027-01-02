@@ -16,7 +16,6 @@ import sys
 
 PLUGIN_NAME = "echo"
 API_VERSION = 1
-PROTOCOL_VERSION = 1
 _next_host_id = 1000
 
 # JSON-RPC 2.0 error codes used by this example.
@@ -231,13 +230,13 @@ def main():
 
         try:
             if method == "initialize":
-                protocol = params.get("protocol_version")
-                if protocol != PROTOCOL_VERSION:
+                api_version = params.get("api_version")
+                if api_version != API_VERSION:
                     reply(
                         request_id,
                         error={
                             "code": INVALID_PARAMS,
-                            "message": f"unsupported protocol version {protocol!r}",
+                            "message": f"unsupported API version {api_version!r}",
                         },
                     )
                     continue

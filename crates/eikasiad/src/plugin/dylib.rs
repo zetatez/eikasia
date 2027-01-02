@@ -410,6 +410,7 @@ fn descriptor_to_init(descriptor: Descriptor) -> PluginInitializeResult {
         events: descriptor.contributions.events,
         hooks: descriptor.contributions.hooks,
         ui: descriptor.contributions.ui,
+        ui_contributions: descriptor.contributions.ui_contributions,
         rpc: descriptor.contributions.rpc,
     }
 }
@@ -437,6 +438,7 @@ struct Contributions {
     events: Vec<String>,
     hooks: Vec<PluginHook>,
     ui: Vec<PluginUi>,
+    ui_contributions: Vec<eikasia_core::plugin::ManifestUiContribution>,
     rpc: Vec<PluginRpc>,
 }
 
@@ -590,9 +592,33 @@ impl DylibHost {
                     .plugin_kv_list(&self.name, &scope)
                     .map_err(internal)?
                     .into_iter()
+                    .filter(|(key, _)| key != "state")
                     .map(|(key, value)| json!({"key": key, "value": value}))
                     .collect::<Vec<_>>();
                 Ok(json!({"items": items}))
+            }
+            "host.state.get" => {
+                let scope = self.storage_scope(params)?;
+                let state = super::state::get(&self.store, &self.name, &scope).map_err(internal)?;
+                Ok(json!({"state": state}))
+            }
+            "host.state.set" => {
+                let scope = self.storage_scope(params)?;
+                let schema_version = params
+                    .get("schema_version")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(|| {
+                        HostError::new(
+                            abi::EIKASIA_ERR_INVALID,
+                            "host.state.set needs an integer `schema_version`",
+                        )
+                    })?;
+                let data = params.get("data").cloned().unwrap_or(Value::Null);
+                let document =
+                    super::state::set(&self.store, &self.name, &scope, schema_version, data)
+                        .map_err(internal)?;
+                Ok(json!({"ok": true, "state": document}))
             }
             "host.secrets.get" => self.secret_get(params),
             "host.fs.read" => {
@@ -700,6 +726,12 @@ impl DylibHost {
             return Err(HostError::new(
                 abi::EIKASIA_ERR_INVALID,
                 "storage key must not contain control characters",
+            ));
+        }
+        if key == "state" {
+            return Err(HostError::new(
+                abi::EIKASIA_ERR_INVALID,
+                "storage key `state` is reserved for host.state.*",
             ));
         }
         Ok(key.to_string())
@@ -988,6 +1020,7 @@ mod tests {
             )),
             has_server: true,
             declarative_commands: Vec::new(),
+            manifest_ui: Vec::new(),
         }
     }
 

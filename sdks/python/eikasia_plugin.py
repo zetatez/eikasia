@@ -40,7 +40,6 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 API_VERSION = 1
-PROTOCOL_VERSION = 1
 
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
@@ -401,9 +400,9 @@ class Plugin:
 
     def _dispatch(self, method: str, params: dict[str, Any]) -> Any:
         if method == "initialize":
-            protocol = params.get("protocol_version")
-            if protocol != PROTOCOL_VERSION:
-                raise ValueError(f"unsupported protocol version {protocol!r}")
+            api_version = params.get("api_version")
+            if api_version != API_VERSION:
+                raise ValueError(f"unsupported API version {api_version!r}")
             self._initialized = True
             self._log_safely("info", "initialized")
             return self.describe()
@@ -570,7 +569,6 @@ def _normalize_tool_result(value: Any) -> dict[str, Any]:
 
 __all__ = [
     "API_VERSION",
-    "PROTOCOL_VERSION",
     "Context",
     "Plugin",
     "diff",

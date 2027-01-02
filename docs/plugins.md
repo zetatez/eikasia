@@ -237,6 +237,41 @@ action = "sync"
 - A purely declarative package (only `contributes.commands`) may omit server, UI, and dylib
   components. Action commands are the exception and require a server or dylib.
 
+### 4.4 Install/update plans, source locking and permission checks
+
+Install and update are two-phase. The read-only plan never executes plugin code, never writes
+config or `plugins.lock`, and never copies files; execution re-runs the same rules and must match
+the previewed `plan_digest`.
+
+- `eka plugin plan <dir> [--update] [--allow-unsigned] [--allow-source-change]
+  [--approve-expansion]` is the CLI preview. `eka plugin install <dir>` and
+  `eka plugin update <dir>` compute the plan, print it, and apply it only when it is allowed.
+- Daemon RPC: `plugin.plan` requires a full-scope credential because it reads the candidate
+  directory and daemon state; it returns the plan (action, target identity, version,
+  package digest, signature state, dependencies, permission changes, `requires_approval`,
+  `allowed`, `blocking_reasons`, `approval_reasons`, `plan_digest`). `plugin.install` and
+  `plugin.update` require a full-scope credential and the matching `plan_digest`; a stale plan,
+  changed candidate bytes, or changed lockfile/trust state is refused. There is no path that
+  bypasses the plan.
+- Candidate identity stays `version` + `package_digest` (manifest + checksum-file bytes), plus the
+  verified state of the detached Ed25519 signature against `plugin-trust.toml`. Unsigned packages
+  need explicit `allow_unsigned`; `signature_required` refuses them outright.
+- Dependencies come from the manifest's `inject` list. Each dependency must already have a trusted
+  entry in `plugins.lock` whose installed files verify; unknown dependencies fail the plan loudly
+  rather than guessing or downloading. Duplicate, self, and cyclic dependencies are refused.
+- Source changes (same plugin name installed from a different canonical directory) are blocked
+  unless `allow_source_change` is passed; a source path already used by another installed plugin
+  is an identity conflict.
+- Only one version of a plugin is kept installed: an update replaces the directory and its lock
+  entry in place, never side-by-side.
+- Effective permissions are the manifest request narrowed by the config grant. An update that
+  widens previously effective permissions (missing capabilities, network/host, secrets, file
+  access, and plugin-related authorization) is reported change by change and denied by default;
+  only the independent `approve_expansion` flag allows it. Signatures and generic confirmation
+  do not imply that approval.
+- Plan output shows publisher, source, digest, dependency pins, signature outcome and permission
+  deltas only; it never prints secrets, private path contents, or raw config.
+
 ---
 
 ## 5. Contribution points
@@ -396,7 +431,6 @@ NDJSON over stdio, with explicit constraints:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-  "protocol_version": 1,
   "api_version": 1,
   "plugin": {"name":"acme","version":"2.1.0"},
   "host": {"name":"eikasiad","version":"0.9.0"},
@@ -477,6 +511,7 @@ A single `host.*` namespace, with a capability check before every method:
  | `host.info`                            | —                 | Returns plugin name, API version, capabilities, workspace, and allowlists                          |
  | `host.ping`                            | —                 | Returns `{"pong":true}`                                                                            |
  | `host.storage.get/set/delete/list`     | `storage`         | Reuses the KV store, partitioned by global/workspace; key <=512 B, value <=1 MB                    |
+ | `host.state.get/set`                   | `storage`         | Versioned state document (`schema_version`, `data`) on the same KV, isolated per plugin and scope  |
  | `host.fs.read` / `list`                | `workspace_read`  | Workspace only; rejects `..`, escapes, and symlinks; single file <=1 MiB                           |
  | `host.fs.write`                        | `workspace_write` | Same rules; the parent directory must exist                                                        |
  | `host.net.request`                     | `network`         | `https` only, domain allowlist, no redirects or URL credentials; request <=1 MiB, response <=4 MiB |
@@ -926,7 +961,20 @@ Project-level configuration still cannot add or modify plugins.
 
 ### 12.3 Database
 
-- `plugin_kv`: used for storage, isolated per plugin name and global/workspace scope.
+- `plugin_kv`: used for storage, isolated per plugin name and global/workspace scope. Versioned
+  state lives under the reserved key `state` (hidden from `host.storage.*` and from `plugin.list`,
+  `plugin.doctor`); schema versions are the plugin's own data schema, independent of the wire API
+  and release version. Only the current document format is accepted: schema changes,
+  unrecognized values, and `from_version` migrations are rejected while the stored value is kept
+  intact. Commits are compare-and-swap inside one SQLite transaction (failure keeps the old
+  value). Disable and uninstall keep state; only the administrator-scoped
+  `plugin.state.clear {name}` deletes it.
+- Declarative UI contributions (`[[contributes.ui]]` or `initialize.ui_contributions`) are validated
+  by the host (command/tool-card, namespaced `plugin/<plugin>/<id>`, deterministic order, dedup,
+  tool-card targets restricted to the plugin's own `plugin__<plugin>__*` tools, scalar dotted
+  paths only). `plugin.list` exposes them as `ui_contributions` (omitted when empty, so old clients
+  are unchanged); valid command contributions are appended as `plugin/<plugin>/<name>` and never
+  override built-in or existing commands.
 - `plugin_audit` and `plugin_installs`: planned, not implemented; observability currently uses the
   per-plugin ring buffer and `plugin.doctor`.
 - Install state lives in `plugins/plugins.lock` (TOML), not in SQLite.

@@ -19,7 +19,6 @@
 import readline from "node:readline";
 
 export const API_VERSION = 1;
-export const PROTOCOL_VERSION = 1;
 
 export const METHOD_NOT_FOUND = -32601;
 export const INVALID_PARAMS = -32602;
@@ -305,8 +304,8 @@ export class Plugin {
   async dispatch(method, params) {
     switch (method) {
       case "initialize": {
-        if (params.protocol_version !== PROTOCOL_VERSION) {
-          throw new Error(`unsupported protocol version ${params.protocol_version}`);
+        if (params.api_version !== API_VERSION) {
+          throw new Error(`unsupported API version ${params.api_version}`);
         }
         this.log("initialized");
         return this.describe();

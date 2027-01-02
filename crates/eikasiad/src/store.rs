@@ -4330,6 +4330,74 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Delete every storage row belonging to one plugin, across all scopes.
+    /// Only called by an explicit administrator action; disable/uninstall
+    /// keep the data.
+    pub fn plugin_kv_purge(&self, plugin: &str) -> Result<usize> {
+        let conn = self.conn();
+        Ok(conn.execute("DELETE FROM plugin_kv WHERE plugin = ?1", params![plugin])?)
+    }
+
+    /// Read the raw versioned-state document for one plugin/scope.
+    pub fn plugin_state_read(&self, plugin: &str, scope: &str) -> Result<Option<String>> {
+        self.plugin_kv_get(plugin, scope, "state")
+    }
+
+    /// Compare-and-swap the versioned-state document in one transaction.
+    ///
+    /// `expected` is the exact raw value the caller read (or `None` when no
+    /// row existed). If another writer changed it, nothing is written and
+    /// `Ok(None)` is returned; quota checks apply on the same terms as
+    /// `plugin_kv_set`.
+    pub fn plugin_state_compare_and_swap(
+        &self,
+        plugin: &str,
+        scope: &str,
+        expected: Option<&str>,
+        next: &str,
+    ) -> Result<Option<String>> {
+        if next.len() > MAX_PLUGIN_STORAGE_BYTES as usize {
+            bail!("plugin {plugin} state exceeds the storage budget");
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT value FROM plugin_kv
+                 WHERE plugin = ?1 AND scope = ?2 AND key = 'state'",
+                params![plugin, scope],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if current.as_deref() != expected {
+            return Ok(None);
+        }
+        let (rows, bytes): (i64, i64) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0)
+             FROM plugin_kv WHERE plugin = ?1",
+            params![plugin],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let replaced = current
+            .as_ref()
+            .map(|value| value.len() as i64)
+            .unwrap_or(0);
+        let next_rows = rows + i64::from(current.is_none());
+        let next_bytes = bytes - replaced + next.len() as i64;
+        if next_rows > MAX_PLUGIN_STORAGE_ROWS || next_bytes > MAX_PLUGIN_STORAGE_BYTES {
+            bail!("plugin {plugin} state exceeds the storage budget");
+        }
+        tx.execute(
+            "INSERT INTO plugin_kv (plugin, scope, key, value, updated_at)
+             VALUES (?1, ?2, 'state', ?3, ?4)
+             ON CONFLICT(plugin, scope, key)
+             DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![plugin, scope, next, now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(Some(next.to_string()))
+    }
+
     /// List keys (and values) for one plugin/scope. Values are included so a
     /// plugin can restore a small cursor cache without N round trips.
     pub fn plugin_kv_list(&self, plugin: &str, scope: &str) -> Result<Vec<(String, String)>> {

@@ -425,6 +425,16 @@ enum PluginCmd {
     Update {
         directory: PathBuf,
         allow_unsigned: bool,
+        approve_expansion: bool,
+    },
+    /// Read-only install/update preview; never executes plugin code or writes
+    /// config, the lockfile or installed files.
+    Plan {
+        directory: PathBuf,
+        allow_unsigned: bool,
+        update: bool,
+        allow_source_change: bool,
+        approve_expansion: bool,
     },
     /// Remove an installed package and its config entry.
     Uninstall { name: String },
@@ -1300,14 +1310,34 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
                 }
                 "update" => {
                     let allow_unsigned = take_switch(&mut args, "--allow-unsigned");
+                    let approve_expansion = take_switch(&mut args, "--approve-expansion");
                     let directory = args.first().map(PathBuf::from).ok_or_else(|| {
                         anyhow::anyhow!(
-                            "usage: eka plugin update <directory> [--allow-unsigned]"
+                            "usage: eka plugin update <directory> [--allow-unsigned] [--approve-expansion]"
                         )
                     })?;
                     Ok(Command::Plugin(PluginCmd::Update {
                         directory,
                         allow_unsigned,
+                        approve_expansion,
+                    }))
+                }
+                "plan" => {
+                    let allow_unsigned = take_switch(&mut args, "--allow-unsigned");
+                    let update = take_switch(&mut args, "--update");
+                    let allow_source_change = take_switch(&mut args, "--allow-source-change");
+                    let approve_expansion = take_switch(&mut args, "--approve-expansion");
+                    let directory = args.first().map(PathBuf::from).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "usage: eka plugin plan <directory> [--update] [--allow-unsigned] [--allow-source-change] [--approve-expansion]"
+                        )
+                    })?;
+                    Ok(Command::Plugin(PluginCmd::Plan {
+                        directory,
+                        allow_unsigned,
+                        update,
+                        allow_source_change,
+                        approve_expansion,
                     }))
                 }
                 "uninstall" | "remove" => {
@@ -2368,7 +2398,7 @@ async fn kill(cli: &Cli, process: &str) -> Result<()> {
 
 /// Package, verify, install and trust plugins. `install` and `update` register
 /// the package under `[plugins.<name>]`; the daemon still needs a reload.
-async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
+async fn plugin_command(cli: &Cli, cmd: PluginCmd) -> Result<()> {
     let config_dir = core_config::config_dir();
     let plugins_root = config_dir.join("plugins");
     let trust_path = config_dir.join("plugin-trust.toml");
@@ -2478,7 +2508,6 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
             let stdout = child.stdout.take().context("plugin stdout was not piped")?;
             let mut stdout = tokio::io::BufReader::new(stdout);
             let params = json!({
-                "protocol_version": eikasia_core::plugin::PLUGIN_API_VERSION,
                 "api_version": eikasia_core::plugin::PLUGIN_API_VERSION,
                 "plugin": {"name": manifest.name, "version": manifest.version},
                 "host": {"name": "eikasia", "version": eikasia_core::plugin::PLUGIN_HOST_VERSION},
@@ -2573,12 +2602,20 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
                 prepare_local_package(&directory)?;
             }
             let trust = eikasia_core::PluginTrustStore::load(&trust_path)?;
-            let installed = eikasia_core::install_plugin(
+            let options = plan_options(cli, &directory, force, allow_unsigned, false, false)?;
+            let plan = eikasia_core::plugin_package::plan_install(
                 &directory,
                 &plugins_root,
                 &trust,
-                allow_unsigned,
-                force,
+                &options,
+            )?;
+            print_install_plan(&plan);
+            let (_, installed) = eikasia_core::plugin_package::execute_plan(
+                &directory,
+                &plugins_root,
+                &trust,
+                &options,
+                &plan.plan_digest,
             )?;
             println!(
                 "installed {} ({}) to {}",
@@ -2603,17 +2640,33 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
         PluginCmd::Update {
             directory,
             allow_unsigned,
+            approve_expansion,
         } => {
             if allow_unsigned {
                 prepare_local_package(&directory)?;
             }
             let trust = eikasia_core::PluginTrustStore::load(&trust_path)?;
-            let installed = eikasia_core::install_plugin(
+            let options = plan_options(
+                cli,
+                &directory,
+                true,
+                allow_unsigned,
+                false,
+                approve_expansion,
+            )?;
+            let plan = eikasia_core::plugin_package::plan_install(
                 &directory,
                 &plugins_root,
                 &trust,
-                allow_unsigned,
-                true,
+                &options,
+            )?;
+            print_install_plan(&plan);
+            let (_, installed) = eikasia_core::plugin_package::execute_plan(
+                &directory,
+                &plugins_root,
+                &trust,
+                &options,
+                &plan.plan_digest,
             )?;
             println!(
                 "updated {} to {} in {}",
@@ -2629,6 +2682,37 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
                 eikasia_core::lockfile_path(&plugins_root).display()
             );
             println!("Reload the daemon to pick up the new version.");
+            Ok(())
+        }
+        PluginCmd::Plan {
+            directory,
+            allow_unsigned,
+            update,
+            allow_source_change,
+            approve_expansion,
+        } => {
+            // Read-only: never packs, signs, copies or writes config/lock, and
+            // never executes plugin code.
+            let trust = eikasia_core::PluginTrustStore::load(&trust_path)?;
+            let options = eikasia_core::plugin_package::InstallPlanOptions {
+                update,
+                allow_unsigned,
+                signature_required: false,
+                allow_source_change,
+                approve_expansion,
+                config_capabilities: config_capabilities_for(cli, &directory)?,
+                current_capabilities: None,
+            };
+            let plan = eikasia_core::plugin_package::plan_install(
+                &directory,
+                &plugins_root,
+                &trust,
+                &options,
+            )?;
+            print_install_plan(&plan);
+            if !plan.allowed {
+                anyhow::bail!("plan is not allowed: {}", plan.reasons.join("; "));
+            }
             Ok(())
         }
         PluginCmd::Uninstall { name } => {
@@ -2711,6 +2795,122 @@ async fn plugin_command(_cli: &Cli, cmd: PluginCmd) -> Result<()> {
 /// Prepare a local package for `install --allow-unsigned`: a manifest with no
 /// `[package]` table gets one, then checksums are regenerated. Signed or
 /// already-packaged directories are left untouched.
+/// Whether the local manifest asks to update or install; used to pick config
+/// grants for the plan review.
+fn manifest_name(directory: &Path) -> Option<String> {
+    eikasia_core::PluginManifest::load(&directory.join("eikasia-plugin.toml"))
+        .ok()
+        .map(|manifest| manifest.name)
+}
+
+fn config_capabilities_for(
+    cli: &Cli,
+    directory: &Path,
+) -> Result<Vec<eikasia_core::PluginCapability>> {
+    let Some(name) = manifest_name(directory) else {
+        return Ok(Vec::new());
+    };
+    let config = Config::load(cli.config_path.as_deref()).unwrap_or_default();
+    Ok(config
+        .plugins
+        .get(&name)
+        .map(|plugin| plugin.capabilities.clone())
+        .unwrap_or_default())
+}
+
+fn plan_options(
+    cli: &Cli,
+    directory: &Path,
+    update: bool,
+    allow_unsigned: bool,
+    allow_source_change: bool,
+    approve_expansion: bool,
+) -> Result<eikasia_core::plugin_package::InstallPlanOptions> {
+    let config = Config::load(cli.config_path.as_deref()).unwrap_or_default();
+    let Some(name) = manifest_name(directory) else {
+        return Ok(eikasia_core::plugin_package::InstallPlanOptions {
+            update,
+            allow_unsigned,
+            signature_required: false,
+            allow_source_change,
+            approve_expansion,
+            config_capabilities: Vec::new(),
+            current_capabilities: None,
+        });
+    };
+    let entry = config.plugins.get(&name);
+    let config_capabilities = entry
+        .map(|plugin| plugin.capabilities.clone())
+        .unwrap_or_default();
+    // The effective grant before the update is the installed manifest replied
+    // with the config narrowing; `plan_install` derives it from the installed
+    // directory when `current_capabilities` is omitted.
+    Ok(eikasia_core::plugin_package::InstallPlanOptions {
+        update,
+        allow_unsigned,
+        signature_required: false,
+        allow_source_change,
+        approve_expansion,
+        config_capabilities,
+        current_capabilities: None,
+    })
+}
+
+fn print_install_plan(plan: &eikasia_core::plugin_package::InstallPlan) {
+    println!(
+        "plan {} {} {} (signature: {}, digest: {})",
+        plan.action,
+        plan.name,
+        plan.version,
+        plan.signature,
+        &plan.plan_digest[..plan.plan_digest.len().min(12)]
+    );
+    println!("  source: {}", plan.source);
+    if let Some(publisher) = &plan.publisher {
+        println!("  publisher: {publisher}");
+    }
+    for dependency in &plan.dependencies {
+        println!(
+            "  dependency: {} {} from {} (signature: {}, digest: {})",
+            dependency.name,
+            dependency.version,
+            dependency.source,
+            dependency.signature,
+            &dependency.package_digest[..dependency.package_digest.len().min(12)]
+        );
+    }
+    for change in &plan.permission_changes {
+        println!(
+            "  permission {}: {} -> {} ({}{})",
+            change.area,
+            capability_label(change.capability),
+            if change.after { "granted" } else { "removed" },
+            if change.expansion {
+                "expansion"
+            } else if change.after {
+                "new"
+            } else {
+                "narrowing"
+            },
+            if change.before {
+                ", was granted"
+            } else {
+                ", was not granted"
+            }
+        );
+    }
+    for reason in &plan.blocking_reasons {
+        println!("  blocked: {reason}");
+    }
+    for reason in &plan.approval_reasons {
+        println!("  needs approval: {reason}");
+    }
+}
+
+fn capability_label(capability: eikasia_core::PluginCapability) -> &'static str {
+    capability.as_str()
+}
+
 fn prepare_local_package(directory: &Path) -> Result<()> {
     let manifest_path = directory.join("eikasia-plugin.toml");
     let manifest = eikasia_core::PluginManifest::load(&manifest_path)?;

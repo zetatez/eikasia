@@ -1576,6 +1576,7 @@ export function defaultCommandCatalog(
   custom: Parameters<typeof mergeCommandCatalog>[0],
   plugin: Parameters<typeof mergeCommandCatalog>[1],
   includeWeb = false,
+  extra: readonly CommandDef[] = [],
 ): CommandDef[] {
-  return mergeCommandCatalog(custom, plugin, { includeWeb });
+  return mergeCommandCatalog(custom, plugin, { includeWeb, extra });
 }

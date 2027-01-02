@@ -32,7 +32,6 @@ import time
 from typing import Any, Optional
 
 API_VERSION = 1
-PROTOCOL_VERSION = 1
 TIMEOUT = 10.0
 
 
@@ -175,7 +174,6 @@ def run(command: list[str]) -> None:
             1,
             "initialize",
             {
-                "protocol_version": PROTOCOL_VERSION,
                 "api_version": API_VERSION,
                 "plugin": {"name": "conformance", "version": "0.0.0"},
                 "host": {"name": "eikasia-conformance", "version": "0.0.0"},

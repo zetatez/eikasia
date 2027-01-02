@@ -22,7 +22,6 @@ import sys
 PLUGIN_NAME = "repo-guard"
 PLUGIN_VERSION = "1.0.0"
 API_VERSION = 1
-PROTOCOL_VERSION = 1
 
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
@@ -294,9 +293,9 @@ def initialize(params):
 
 def handle_request(method, params):
     if method == "initialize":
-        protocol = params.get("protocol_version")
-        if protocol is not None and int(protocol) != PROTOCOL_VERSION:
-            raise ValueError(f"unsupported protocol version {protocol!r}")
+        api_version = params.get("api_version")
+        if api_version is None or int(api_version) != API_VERSION:
+            raise ValueError(f"unsupported API version {api_version!r}")
         return initialize(params)
     if method == "tools/call":
         return call_tool(params)

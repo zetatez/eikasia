@@ -3776,6 +3776,58 @@ _No parameters._
 }
 ```
 
+### `plugin.preflight`
+
+Static plugin preflight diagnostics; never executes plugin code. Scope: `read`. Read-only.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"plugin.preflight","params":{}}'
+```
+
+**Parameters**
+
+_No parameters._
+
+**Response**
+
+```json
+{
+  "diagnostics": [
+    {}
+  ],
+  "ok": false
+}
+```
+
+### `plugin.state.clear`
+
+Delete all persistent storage and versioned state for one plugin (administrator only). Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"plugin.state.clear","params":{"name":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `name` | string | yes |  |
+
+**Response**
+
+```json
+{
+  "cleared": "string",
+  "rows": 0
+}
+```
+
 ### `plugin.ui.list`
 
 Panels the installed plugins contribute. Scope: `read`. Read-only.
@@ -3982,6 +4034,108 @@ mandatory shape; read that module for the fields.
 **Response**
 
 Payload owned by `crates/eikasia-core/src/plugin.rs`; fetch it with the method or read the module.
+
+### `plugin.plan`
+
+Install/update preview: verifies the candidate, resolves locked dependencies, reports identity/source/trust/permission changes and a plan digest. It reads the candidate directory and daemon state, never executes plugin code, and requires a full-scope credential. Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"plugin.plan","params":{"directory":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `allow_source_change` | boolean | no |  |
+| `allow_unsigned` | boolean | no |  |
+| `approve_expansion` | boolean | no |  |
+| `directory` | string | yes |  |
+| `signature_required` | boolean | no |  |
+| `update` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "action": "string",
+  "allowed": false,
+  "name": "string",
+  "package_digest": "string",
+  "plan_digest": "string",
+  "requires_approval": false,
+  "signature": "string",
+  "source": "string",
+  "version": "string"
+}
+```
+
+### `plugin.install`
+
+Install a verified package using a previewed plan digest. Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"plugin.install","params":{"directory":"string","plan_digest":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `allow_source_change` | boolean | no |  |
+| `allow_unsigned` | boolean | no |  |
+| `approve_expansion` | boolean | no |  |
+| `directory` | string | yes |  |
+| `plan_digest` | string | yes |  |
+| `signature_required` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "installed": "string",
+  "path": "string",
+  "version": "string"
+}
+```
+
+### `plugin.update`
+
+Update an installed plugin using a previewed plan digest; permission expansion needs independent approval. Scope: `full`. Mutating.
+
+```bash
+curl -s "$EIKASIA/rpc" \
+  -H "Authorization: Bearer $EIKASIA_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"id":1,"jsonrpc":"2.0","method":"plugin.update","params":{"directory":"string","plan_digest":"string"}}'
+```
+
+**Parameters**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `allow_source_change` | boolean | no |  |
+| `allow_unsigned` | boolean | no |  |
+| `approve_expansion` | boolean | no |  |
+| `directory` | string | yes |  |
+| `plan_digest` | string | yes |  |
+| `signature_required` | boolean | no |  |
+
+**Response**
+
+```json
+{
+  "installed": "string",
+  "path": "string",
+  "version": "string"
+}
+```
 
 ### `plugin.uninstall`
 

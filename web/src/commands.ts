@@ -233,7 +233,7 @@ function pluginToDef(command: PluginCommandInfo): CommandDef {
 export function mergeCommandCatalog(
   custom: readonly CustomCommand[] = [],
   plugin: readonly PluginCommandInfo[] = [],
-  options: { includeWeb?: boolean } = {},
+  options: { includeWeb?: boolean; extra?: readonly CommandDef[] } = {},
 ): CommandDef[] {
   const commands = BUILTIN_COMMANDS.map((command) => ({ ...command }));
   for (const item of custom) {
@@ -244,6 +244,9 @@ export function mergeCommandCatalog(
   }
   for (const item of plugin) {
     const spec = pluginToDef(item);
+    if (!commands.some((entry) => entry.name === spec.name)) commands.push(spec);
+  }
+  for (const spec of options.extra ?? []) {
     if (!commands.some((entry) => entry.name === spec.name)) commands.push(spec);
   }
   if (options.includeWeb) commands.push(...WEB_COMMANDS.map((command) => ({ ...command })));

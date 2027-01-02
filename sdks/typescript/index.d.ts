@@ -6,7 +6,6 @@
  */
 
 export const API_VERSION: 1;
-export const PROTOCOL_VERSION: 1;
 export const METHOD_NOT_FOUND: -32601;
 export const INVALID_PARAMS: -32602;
 export const INTERNAL: -32603;

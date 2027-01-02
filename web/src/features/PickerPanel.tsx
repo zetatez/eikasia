@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Event as SessionEvent, Session } from "../../../clients/ts/src/index.ts";
 import { useCommandRunner } from "../commandRunner";
+import { contributionCommandDefs } from "../plugins/contributions";
 import { Panel } from "../components/Panel";
 import { TranscriptIcon } from "../transcript/icons";
 import { errorMessage, shallowEqual, useRuntimeActions, useRuntimeSelector } from "../state/runtime";
@@ -169,6 +170,7 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
       config: s.config,
       customCommands: s.customCommands,
       pluginCommands: s.pluginCommands,
+      pluginContributions: s.pluginContributions,
       projectCounts: s.projectCounts,
       projects: s.projects,
       sessions: s.sessions,
@@ -578,11 +580,12 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
       case "commands": {
         const rows = commandItems(
           catalog.length
-            ? catalog
+              ? catalog
             : defaultCommandCatalog(
                 stateRef.current.customCommands,
                 stateRef.current.pluginCommands,
                 true,
+                contributionCommandDefs(stateRef.current.pluginContributions),
               ),
         );
         setItems(rows);

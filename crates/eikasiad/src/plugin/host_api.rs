@@ -205,9 +205,33 @@ impl HostContext {
                         .store
                         .plugin_kv_list(&self.name, &scope)?
                         .into_iter()
+                        .filter(|(key, _)| key != "state")
                         .map(|(key, value)| json!({"key": key, "value": value}))
                         .collect::<Vec<_>>()
                 }))
+            }
+            "host.state.get" => {
+                let scope = self.storage_scope(params)?;
+                Ok(json!({
+                    "state": super::state::get(&self.store, &self.name, &scope)?
+                }))
+            }
+            "host.state.set" => {
+                let scope = self.storage_scope(params)?;
+                if params.get("from_version").is_some() {
+                    bail!(
+                        "host.state.set does not support `from_version`; clear state explicitly to change schema"
+                    );
+                }
+                let schema_version = params
+                    .get("schema_version")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .context("host.state.set needs an integer `schema_version`")?;
+                let data = params.get("data").cloned().unwrap_or(Value::Null);
+                let document =
+                    super::state::set(&self.store, &self.name, &scope, schema_version, data)?;
+                Ok(json!({"ok": true, "state": document}))
             }
             "host.fs.read" => self.fs_read(params),
             "host.fs.write" => self.fs_write(params),
@@ -1075,6 +1099,8 @@ fn known_host_method(method: &str) -> bool {
             | "host.storage.set"
             | "host.storage.delete"
             | "host.storage.list"
+            | "host.state.get"
+            | "host.state.set"
             | "host.fs.read"
             | "host.fs.write"
             | "host.fs.list"
@@ -1101,6 +1127,8 @@ pub(super) fn required_capability(method: &str) -> Option<PluginCapability> {
         | "host.storage.set"
         | "host.storage.delete"
         | "host.storage.list"
+        | "host.state.get"
+        | "host.state.set"
         | "host.blob.put"
         | "host.blob.get" => Some(PluginCapability::Storage),
         "host.fs.read" | "host.fs.list" => Some(PluginCapability::WorkspaceRead),
@@ -1129,6 +1157,9 @@ fn storage_key(params: &Value) -> Result<String> {
     }
     if key.chars().any(char::is_control) {
         bail!("storage key must not contain control characters");
+    }
+    if key == "state" {
+        bail!("storage key `state` is reserved for host.state.*");
     }
     Ok(key.to_string())
 }
@@ -1381,6 +1412,70 @@ mod tests {
             json!({"scope": "global", "key": "k"}),
         )
         .await;
+        assert_eq!(
+            response.error.expect("error").code,
+            error_code::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn versioned_state_is_isolated_and_rejects_schema_changes() {
+        let (host, mut rx) = context(&[PluginCapability::Storage]);
+        let response = call(&host, &mut rx, "host.state.get", json!({"scope": "global"})).await;
+        assert!(response.error.is_none());
+        assert!(response.result.unwrap()["state"].is_null());
+        let response = call(
+            &host,
+            &mut rx,
+            "host.state.set",
+            json!({"scope": "global", "schema_version": 1, "data": {"n": 1}}),
+        )
+        .await;
+        assert!(response.error.is_none());
+        let response = call(
+            &host,
+            &mut rx,
+            "host.state.set",
+            json!({"scope": "global", "schema_version": 2, "data": {"n": 2}}),
+        )
+        .await;
+        assert!(response.error.is_some(), "schema changes are rejected");
+        let response = call(
+            &host,
+            &mut rx,
+            "host.state.set",
+            json!({"scope": "global", "schema_version": 2, "from_version": 1, "data": {"n": 2}}),
+        )
+        .await;
+        assert!(response.error.is_some(), "from_version is not supported");
+        let response = call(
+            &host,
+            &mut rx,
+            "host.state.set",
+            json!({"scope": "global", "schema_version": 1, "data": {"n": 1}}),
+        )
+        .await;
+        assert!(response.error.is_none(), "same schema updates in place");
+        // State is not listed through host.storage.list or deleted by storage.
+        let response = call(
+            &host,
+            &mut rx,
+            "host.storage.list",
+            json!({"scope": "global"}),
+        )
+        .await;
+        let items = response.result.unwrap()["items"].clone();
+        assert!(items.as_array().unwrap().is_empty());
+        let response = call(&host, &mut rx, "host.state.get", json!({"scope": "global"})).await;
+        let state = response.result.unwrap()["state"].clone();
+        assert_eq!(state["schema_version"], 1);
+        assert_eq!(state["data"]["n"], 1);
+    }
+
+    #[tokio::test]
+    async fn state_requires_storage_capability() {
+        let (host, mut rx) = context(&[]);
+        let response = call(&host, &mut rx, "host.state.get", json!({"scope": "global"})).await;
         assert_eq!(
             response.error.expect("error").code,
             error_code::UNAUTHORIZED

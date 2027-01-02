@@ -159,13 +159,63 @@ pub struct ManifestCommand {
 #[serde(default)]
 pub struct PluginContributions {
     pub commands: Vec<ManifestCommand>,
+    /// Declarative Web UI contributions: command entries and tool result
+    /// cards. The host validates them again and drops invalid/duplicate rows.
+    pub ui: Vec<ManifestUiContribution>,
+}
+
+/// One declarative UI contribution declared in `eikasia-plugin.toml`.
+///
+/// Only plain text records are allowed: no HTML, JavaScript or URLs. `kind`
+/// is `command` or `tool-card`; `id` is the plugin-local identifier and is
+/// namespaced as `plugin/<plugin>/<id>` by the host UI.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManifestUiContribution {
+    pub kind: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub fields: Vec<ManifestToolCardField>,
+    #[serde(default)]
+    pub order: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManifestToolCardField {
+    pub label: String,
+    pub path: String,
+}
+
+/// Versioned persistent state document for one plugin and scope.
+///
+/// `schema_version` belongs to the plugin's own data schema, independent of
+/// the wire/protocol version and the plugin release version. Only documents in
+/// this exact shape are accepted; `data` is opaque JSON owned by the plugin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginStateDoc {
+    pub schema_version: u32,
+    pub data: Value,
 }
 
 /// `eikasia-plugin.toml` next to a plugin's entry point.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginManifest {
     /// Manifest format version. Must equal [`PLUGIN_MANIFEST_SCHEMA`].
-    #[serde(default = "default_schema")]
     pub schema: u32,
     pub name: String,
     #[serde(default)]
@@ -173,7 +223,6 @@ pub struct PluginManifest {
     #[serde(default)]
     pub description: String,
     /// Major protocol version the package implements.
-    #[serde(default = "default_api_version")]
     pub api_version: u32,
     /// Advisory minimum host version. The host records it but does not
     /// enforce it yet.
@@ -230,18 +279,10 @@ pub struct PluginPackage {
     pub checksums: Option<PathBuf>,
 }
 
-fn default_schema() -> u32 {
-    PLUGIN_MANIFEST_SCHEMA
-}
-
-fn default_api_version() -> u32 {
-    PLUGIN_API_VERSION
-}
-
 impl Default for PluginManifest {
     fn default() -> Self {
         Self {
-            schema: default_schema(),
+            schema: PLUGIN_MANIFEST_SCHEMA,
             name: String::new(),
             version: String::new(),
             description: String::new(),
@@ -910,7 +951,7 @@ pub mod error_code {
 /// Handshake parameters sent to a server plugin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginInitializeParams {
-    pub protocol_version: u32,
+    /// The single process wire-protocol version; must equal [`PLUGIN_API_VERSION`].
     pub api_version: u32,
     pub plugin: PluginIdentity,
     pub host: PluginIdentity,
@@ -949,6 +990,9 @@ pub struct PluginInitializeResult {
     pub hooks: Vec<PluginHook>,
     /// Static UI surfaces. Requires the `ui` capability.
     pub ui: Vec<PluginUi>,
+    /// Declarative Web UI contributions advertised by the process plugin.
+    #[serde(default)]
+    pub ui_contributions: Vec<ManifestUiContribution>,
     /// RPC methods other plugins may call. Requires the `rpc` capability.
     pub rpc: Vec<PluginRpc>,
 }
@@ -1625,6 +1669,10 @@ pub struct PluginInfo {
     pub events: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<PluginCapability>,
+    /// Validated declarative UI contributions for the Web host. Omitted when
+    /// empty so existing clients see an unchanged wire shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui_contributions: Vec<Value>,
     /// Consecutive backend failures since the last successful call. Repeated
     /// failures move the plugin to `degraded`; the counter is exposed so the
     /// UI can explain why.
@@ -2155,6 +2203,7 @@ mod tests {
             r#"
             schema = 1
             name = "hello"
+            api_version = 1
             abi = 1
             capabilities = ["tools"]
 

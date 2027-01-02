@@ -501,6 +501,30 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
+    /// Read this plugin's state document in `scope` (`"global"`, or
+    /// `"workspace"`). Returns `{"schema_version": u32, "data": ...}` or
+    /// `Value::Null` when no state has been written yet.
+    pub fn state_get(&self, scope: &str) -> Result<Value> {
+        let value = self.call("host.state.get", json!({"scope": scope}))?;
+        Ok(value.get("state").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Commit a state document at `schema_version`.
+    ///
+    /// Only the current document format is accepted. An existing document at
+    /// another schema version, or an unrecognized stored value, is rejected
+    /// and left untouched. The host always uses the plugin's verified
+    /// identity as the namespace.
+    pub fn state_set(&self, scope: &str, schema_version: u32, data: Value) -> Result<Value> {
+        let params = json!({
+            "scope": scope,
+            "schema_version": schema_version,
+            "data": data,
+        });
+        let value = self.call("host.state.set", params)?;
+        Ok(value.get("state").cloned().unwrap_or(Value::Null))
+    }
+
     pub fn secrets_get(&self, name: &str) -> Result<Option<String>> {
         let value = self.call("host.secrets.get", json!({"name": name}))?;
         Ok(value

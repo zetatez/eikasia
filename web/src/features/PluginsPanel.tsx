@@ -4,6 +4,7 @@ import { Panel, EmptyState, LoadingRow } from "../components/Panel";
 import { Markdown } from "../transcript/Markdown";
 import { useRuntimeActions, useRuntimeSelector, shallowEqual } from "../state/runtime";
 import { Badge, ErrorNote, formatTime, relativeTime, useActiveSession, useRpcData } from "./common";
+import { normalizePluginContributions, type PluginInfo } from "../plugins/contributions";
 
 interface PluginRow {
   name: string;
@@ -397,7 +398,7 @@ function pluginTabFromContext(context: Record<string, unknown>): PluginTab {
 }
 
 export function PluginsPanel({ context = {} }: { context?: Record<string, unknown> }) {
-  const { rpc, closePanel, toast, notifyError } = useRuntimeActions();
+  const { rpc, closePanel, toast, notifyError, refreshPluginHealth } = useRuntimeActions();
   const active = useActiveSession();
   const contextTab = pluginTabFromContext(context);
   const contextName = typeof context.name === "string" ? context.name : "";
@@ -487,6 +488,7 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
       plugins.reload();
       doctor.reload();
       surfaces.reload();
+      await refreshPluginHealth();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       notifyError(err, label);
@@ -816,6 +818,19 @@ export function PluginsPanel({ context = {} }: { context?: Record<string, unknow
           <p className="muted small">
             Plugin panels render as a sanitized view tree; unsupported actions fall back to their plain-text body.
           </p>
+          {(() => {
+            const normalized = normalizePluginContributions(
+              (plugins.data?.plugins ?? []) as unknown as PluginInfo[],
+            );
+            return (
+              <p className="muted small" data-testid="plugin-contributions-summary">
+                Web contributions: {normalized.items.length} active
+                {normalized.dropped.length > 0
+                  ? ` · ${normalized.dropped.length} dropped (${normalized.dropped.slice(0, 5).join(", ")})`
+                  : ""}
+              </p>
+            );
+          })()}
           {surfaces.loading && !surfaces.data ? <LoadingRow /> : null}
           <ErrorNote message={surfaces.error} />
           {surfaces.data?.surfaces.length === 0 ? <EmptyState title="No plugin UI surfaces" /> : null}
