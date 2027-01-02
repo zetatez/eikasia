@@ -30,6 +30,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use eikasia_tui::client::Client;
 
+mod config_upgrade;
+
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     match run().await {
@@ -76,6 +78,7 @@ async fn run() -> Result<()> {
         Command::Restart { when_idle, force } => restart(&cli, when_idle, force).await,
         Command::Doctor { json } => doctor(&cli, json).await,
         Command::SandboxCheck { json } => sandbox_check(&cli, json).await,
+        Command::ConfigUpgrade { template } => config_upgrade(&cli, &template),
         Command::Completion { shell } => completion(&shell),
         Command::Mcp(cmd) => mcp_command(&cli, cmd).await,
         Command::Plugin(cmd) => plugin_command(&cli, cmd).await,
@@ -384,6 +387,9 @@ enum Command {
     },
     SandboxCheck {
         json: bool,
+    },
+    ConfigUpgrade {
+        template: PathBuf,
     },
     Completion {
         shell: String,
@@ -1096,6 +1102,14 @@ fn parse_command(name: String, mut args: Vec<String>) -> Result<Command> {
             args.remove(0);
             let json = take_switch(&mut args, "--json");
             Ok(Command::SandboxCheck { json })
+        }
+        "config-upgrade" => {
+            let template = take_flag(&mut args, "--template")?.ok_or_else(|| {
+                anyhow::anyhow!("usage: eka [--config PATH] config-upgrade --template FILE")
+            })?;
+            Ok(Command::ConfigUpgrade {
+                template: PathBuf::from(template),
+            })
         }
         "completion" => {
             let shell = args
@@ -4275,6 +4289,36 @@ fn attention(checks: &[eikasia_core::doctor::Check]) -> usize {
 /// Report the effective sandbox policy without starting the daemon. This is
 /// the same local config surface `doctor` reads, so it is safe in CI and works
 /// before the first daemon start.
+/// Merge a newer default template into the live config, with a private
+/// byte-for-byte backup and atomic replacement. Never prints config content.
+fn config_upgrade(cli: &Cli, template: &Path) -> Result<()> {
+    let live = cli
+        .config_path
+        .clone()
+        .unwrap_or_else(eikasia_core::config::default_config_path);
+    let validator = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map(|text| eikasia_core::config::validate_config_text(&text).is_ok())
+            .unwrap_or(false)
+    };
+    match config_upgrade::upgrade(&live, template, &validator) {
+        Ok(config_upgrade::Outcome::Unchanged) => {
+            println!("config unchanged: {}", live.display());
+            Ok(())
+        }
+        Ok(config_upgrade::Outcome::Applied) => {
+            println!(
+                "config upgraded: {} (original backed up beside it)",
+                live.display()
+            );
+            Ok(())
+        }
+        Err(reason) => {
+            anyhow::bail!("config not upgraded at {}: {reason}", live.display())
+        }
+    }
+}
+
 async fn sandbox_check(cli: &Cli, json: bool) -> Result<()> {
     let config = match Config::load_relaxed(cli.config_path.as_deref()) {
         Ok((config, _)) => config,
@@ -5251,6 +5295,9 @@ COMMANDS:
     plugin verify-lock         compare installed files with plugins.lock
     plugin trust PUBLISHER KEY trust a base64 Ed25519 publisher key
     plugin untrust PUBLISHER   remove a trusted publisher key
+    config-upgrade --template FILE
+                               merge a newer default template into the config
+                               (private byte-for-byte backup before replace)
     auth login PROVIDER [--api-key KEY | --stdin] [--no-browser]
                                store an API key or run the provider's OAuth flow
     auth list [--json]         show providers and where each credential comes from

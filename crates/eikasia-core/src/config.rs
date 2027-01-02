@@ -5469,6 +5469,155 @@ pub fn default_config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+/// Merge a newer default config template under an existing user config.
+///
+/// The user document is the base: existing values, comments, unknown keys,
+/// arrays and explicit settings win. Only keys missing from the user document
+/// are copied from the template. Tables merge recursively; nothing else is
+/// combined, migrated, or rewritten.
+pub fn merge_config_template(existing: &str, template: &str) -> Result<String, String> {
+    let mut user = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| "existing config is not valid TOML".to_string())?;
+    let templ = template
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| "template is not valid TOML".to_string())?;
+    merge_config_tables(user.as_table_mut(), templ.as_table())?;
+    Ok(user.to_string())
+}
+
+fn merge_config_tables(
+    user: &mut toml_edit::Table,
+    template: &toml_edit::Table,
+) -> Result<(), String> {
+    for (key, item) in template.iter() {
+        match user.get_mut(key) {
+            None => {
+                if let Some((template_key, template_item)) = template.get_key_value(key) {
+                    user.insert_formatted(template_key, template_item.clone());
+                } else {
+                    user.insert(key, item.clone());
+                }
+            }
+            Some(existing) => {
+                if let (Some(user_table), Some(template_table)) =
+                    (existing.as_table_mut(), item.as_table())
+                {
+                    merge_config_tables(user_table, template_table)?;
+                } else if existing.is_table() != item.is_table() {
+                    return Err(
+                        "a user key has a different shape in the new default template; original config left untouched".to_string()
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate a candidate TOML document with the same loader the daemon uses.
+///
+/// The text is written to a private temporary file under the system temp
+/// directory and loaded with an explicit config path, so no project layers,
+/// environment overrides or remote services take part. The path is removed
+/// before returning. Error text is deliberately generic: it never echoes
+/// config values or parser excerpts.
+pub fn validate_config_text(text: &str) -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!(
+        "eikasia-config-validate-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|t| t.as_nanos())
+            .unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&dir).map_err(|_| "could not stage config candidate".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let path = dir.join("config.toml");
+    let result = (|| -> Result<(), String> {
+        // Secret references such as `{env:API_KEY}` / `{file:key.txt}` must
+        // not be resolved here: validation never reads credential files,
+        // environment secrets or network services. Mask placeholders with a
+        // benign value, then check the remaining structure with the same
+        // loader under an explicit path (no project layers, no overrides).
+        let masked = mask_placeholders(text);
+        std::fs::write(&path, masked)
+            .map_err(|_| "could not write config candidate".to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        match Config::load_for(Some(&path), &dir) {
+            Ok(_) => Ok(()),
+            Err(_) => Err("config candidate does not match the application schema".to_string()),
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+fn mask_placeholders(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open..];
+        let placeholder = ["{env:", "{file:"].iter().find_map(|prefix| {
+            tail.strip_prefix(prefix)
+                .and_then(|after| after.find('}').map(|end| end + prefix.len() + 1))
+        });
+        if let Some(len) = placeholder {
+            out.push_str("https://placeholder.invalid");
+            rest = &tail[len..];
+        } else {
+            out.push('{');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether every key/value in `original` is preserved in `merged`.
+pub fn config_values_preserved(original: &str, merged: &str) -> bool {
+    let Ok(original) = toml::from_str::<toml::Value>(original) else {
+        return false;
+    };
+    let Ok(merged) = toml::from_str::<toml::Value>(merged) else {
+        return false;
+    };
+    toml_values_contain(&merged, &original)
+}
+
+/// Whether two config documents are semantically identical.
+pub fn config_values_equal(left: &str, right: &str) -> bool {
+    let (Ok(left), Ok(right)) = (
+        toml::from_str::<toml::Value>(left),
+        toml::from_str::<toml::Value>(right),
+    ) else {
+        return false;
+    };
+    left == right
+}
+
+fn toml_values_contain(container: &toml::Value, wanted: &toml::Value) -> bool {
+    match (container, wanted) {
+        (toml::Value::Table(container), toml::Value::Table(wanted)) => {
+            wanted.iter().all(|(key, value)| {
+                container
+                    .get(key)
+                    .is_some_and(|current| toml_values_contain(current, value))
+            })
+        }
+        _ => container == wanted,
+    }
+}
+
 /// Convert a JSON settings value into a TOML item.
 ///
 /// Objects become tables so nested settings stay readable; objects nested

@@ -141,10 +141,13 @@ jobs:
     needs: [build, arch, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+      - name: Stage release config template
+        run: cp config.tmpl.toml dist/config.tmpl.toml
       - name: Verify required assets
         working-directory: dist
         run: |
@@ -161,7 +164,8 @@ jobs:
             'eikasia-*.x86_64.rpm' \
             'eikasia-*.aarch64.rpm' \
             'eikasia-*-x86_64.rb' \
-            'eikasia-*-arm64.rb'; do
+            'eikasia-*-arm64.rb' \
+            'config.tmpl.toml'; do
             if ! compgen -G "$pattern" >/dev/null; then
               printf 'missing required release asset: %s\n' "$pattern" >&2
               missing=1
@@ -176,7 +180,7 @@ jobs:
         working-directory: dist
         run: |
           shopt -s nullglob
-          files=(*.tar.gz *.zip *.deb *.rpm *.rb *.pkg.tar.*)
+          files=(*.tar.gz *.zip *.deb *.rpm *.rb *.pkg.tar.* config.tmpl.toml)
           if [ ${#files[@]} -eq 0 ]; then
             printf 'no release assets found to checksum\n' >&2
             exit 1

@@ -33,7 +33,12 @@ The script picks the build for Linux or macOS (x86-64 or ARM64), or Windows (x86
 Git Bash). On Termux it builds the tagged source after `pkg install git rust clang`. It installs
 `eka` and `eikasiad` into `~/.local/bin` (`$PREFIX/bin` on Termux);
 add that directory to `PATH` if needed. Set `EIKASIA_INSTALL_DIR` for a different directory. Run the same command to update; a
-running daemon keeps serving until it is restarted. If a package manager installed eikasia, update
+running daemon keeps serving until it is restarted. On first install it also writes the release's
+default `config.toml` and creates the `skills`, `commands` and `agents` directories under the config
+directory. On later installs an existing `config.toml` is backed up byte-for-byte (mode 0600,
+never clobbering an older backup) and missing defaults from the release template are merged under
+the user's values; the merged file is validated and replaces the original atomically only when
+unchanged, otherwise the original and backup are kept. If a package manager installed eikasia, update
 it through that manager.
 
 To build from a local checkout (requires Rust 1.90+):

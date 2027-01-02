@@ -154,7 +154,7 @@ unstage = rm -rf '$(1)'; rmdir '$(STAGE_DIR)' 2>/dev/null || true
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build build-install build-release build-glibc test run web web-if-node \
+.PHONY: help build build-install build-release build-glibc test test-install run web web-if-node \
 	deps install release package \
 	package-arch package-deb package-rpm package-darwin package-tar \
 	eval eval-selftest eval-offline eval-real eval-doctor eval-verify \
@@ -214,6 +214,9 @@ web-if-node: ## Build the browser client when npm is available (packaging)
 
 test: ## Run all workspace tests
 	$(CARGO) test --workspace
+
+test-install: ## Run install.sh offline fixture tests
+	sh scripts/test-install.sh
 
 eval: ## Eval entry: selftest -> offline smoke -> real (RUN_EVAL=1) -> doctor
 	@$(MAKE) --no-print-directory eval-selftest
