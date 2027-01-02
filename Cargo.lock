@@ -507,7 +507,7 @@ name = "eikasia-core"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "dirs",
  "libc",
  "regex",
@@ -563,7 +563,7 @@ name = "eikasia-tui"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "crossterm",
  "dirs",
@@ -589,7 +589,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "arc-swap",
- "base64 0.22.1",
+ "base64 0.23.1",
  "brotli",
  "chrono",
  "eikasia-core",
