@@ -1,0 +1,1 @@
+Implement `slugify(text)` in `src/slug.py`: return a lowercase slug using Unicode letters/digits, replace every run of other characters with a single `-`, and strip leading/trailing `-`. Empty or separator-only input returns `""`. Keep existing public behavior.

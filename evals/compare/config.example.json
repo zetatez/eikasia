@@ -1,0 +1,13 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "reasoning_effort": "low",
+  "attempts": 1,
+  "agents": ["pi", "opencode", "codex", "eka"],
+  "tasks": ["bug_median_even"],
+  "max_requests": 40,
+  "max_input_tokens": 120000,
+  "max_output_tokens": 16000,
+  "max_attempt_seconds": 120,
+  "max_total_seconds": 900,
+  "max_total_tokens": 140000
+}

@@ -659,106 +659,97 @@ fn build_definitions() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition::function(
             "apply_patch",
-            "Edit files with one patch in `input` using Codex's grammar: `*** Begin Patch` ... \
-             `*** End Patch`, with `*** Add File:`, `*** Update File:`, `*** Delete File:` and \
-             optional `*** Move to:`. Update lines start with ` `, `-` or `+`; `@@` separates \
-             hunks; `*** End of File` anchors to the end. A ```diff fence is accepted. Batch edits \
-             to unrelated files in one patch. Workspace edits apply immediately; external writes \
-             may need approval.",
+            "Apply one patch to workspace files with Codex grammar (`*** Begin Patch` ... \
+             `*** End Patch`; Add/Update/Delete/Move files; update lines start with space/-/+; \
+             `@@` hunks; diff fence accepted). Batch unrelated edits; external writes may ask approval.",
             json!({
                 "type": "object",
                 "properties": {
-                    "input": {"type": "string", "description": "*** Begin Patch ... *** End Patch (```diff fence ok)."}
+                    "input": {"type": "string", "description": "Patch text (`*** Begin Patch` ... `*** End Patch`)."}
                 },
                 "required": ["input"]
             }),
         ),
         ToolDefinition::function(
             "exec_command",
-            "Run a shell command for search, reads, builds, tests and analysis; prefer `rg`/`rg --files` \
-             (much faster than grep) or `grep`/`find`/`ls` to locate files and match text, \
-             `rg --files -g '<pattern>'` for globs, and read ranges with `sed -n 'a,bp'`, `nl` or \
-             `head`/`tail` instead of `cat` on large files; never use Python to dump large files. \
-             Read with `cat`/`rg`/`sed`/`ls`/`git show`/`nl`/`wc` in one parallel batch. \
-             Use apply_patch for edits. Independent read-only commands in one response run in \
-             parallel. Returns output or a session id for a still-running command: never rerun a \
-             command that returned a session id, continue with write_stdin instead. Large output \
-             keeps the start and end. Quote paths with spaces; put `--` before names starting \
-             with `-`.",
+            "Run shell commands for search, reads, builds, tests, and analysis. Prefer `rg`/\
+             `rg --files` and `sed -n 'a,bp'`/`nl`/`head`/`tail`; batch independent reads \
+             (`cat`, `rg`, `sed`, `ls`, `git show`, `nl`, `wc`). Use `apply_patch` for edits. \
+             Returns output or a session id for running work; poll with `write_stdin` and never \
+             rerun. Large output keeps start and end.",
             json!({
                 "type": "object",
                 "properties": {
-                    "cmd": {"type": "string", "description": "Shell command to execute."},
-                    "workdir": {"type": "string", "description": "Working dir (default: turn cwd)."},
-                    "tty": {"type": "boolean", "description": "Allocate a PTY."},
-                    "shell": {"type": "string", "description": "Shell binary (default: user shell)."},
+                    "cmd": {"type": "string", "description": "Shell command."},
+                    "workdir": {"type": "string", "description": "Working dir."},
+                    "tty": {"type": "boolean", "description": "Allocate PTY."},
+                    "shell": {"type": "string", "description": "Shell binary."},
                     "login": {"type": "boolean", "description": "Login shell (default true)."},
-                    "yield_time_ms": {"type": "integer", "description": "Wait before yielding, 250-30000 (default 10000)."},
-                    "timeout_ms": {"type": "integer", "description": "Hard runtime cap; omit to return a session id for long-running work."},
-                    "max_output_tokens": {"type": "integer", "description": "Output token budget (default 4000)."},
-                    "sandbox_permissions": {"type": "string", "enum": ["use_default", "with_additional_permissions", "require_escalated"], "description": "Sandbox override; require_escalated needs approval."},
-                    "additional_permissions": {"type": "object", "description": "Extra access for this command.", "properties": {"network": {"type": "object", "properties": {"enabled": {"type": "boolean"}}}, "file_system": {"type": "object", "properties": {"read": {"type": "array", "items": {"type": "string"}}, "write": {"type": "array", "items": {"type": "string"}}}}}},
-                    "justification": {"type": "string", "description": "Question shown with the approval request; required for require_escalated."},
-                    "prefix_rule": {"type": "array", "items": {"type": "string"}, "description": "Categorical argv prefix to remember; never for interpreters, rm, or heredocs."}
+                    "yield_time_ms": {"type": "integer", "description": "Wait ms before yielding."},
+                    "timeout_ms": {"type": "integer", "description": "Hard timeout ms."},
+                    "max_output_tokens": {"type": "integer", "description": "Output token cap."},
+                    "sandbox_permissions": {"type": "string", "enum": ["use_default", "with_additional_permissions", "require_escalated"], "description": "Sandbox override (require_escalated asks approval)."},
+                    "additional_permissions": {"type": "object", "description": "Extra network/paths.", "properties": {"network": {"type": "object", "properties": {"enabled": {"type": "boolean"}}}, "file_system": {"type": "object", "properties": {"read": {"type": "array", "items": {"type": "string"}}, "write": {"type": "array", "items": {"type": "string"}}}}}},
+                    "justification": {"type": "string", "description": "Approval justification."},
+                    "prefix_rule": {"type": "array", "items": {"type": "string"}, "description": "Categorical argv prefix to remember."}
                 },
                 "required": ["cmd"]
             }),
         ),
         ToolDefinition::function(
             "write_stdin",
-            "Write characters to an existing exec_command session. With empty chars it waits \
-             until exit or the suggested check, then reports new output, progress and ETA; do not \
-             poll in a loop.",
+            "Send input to or poll an exec_command session; empty chars waits until exit or check. \
+             Do not poll in a loop.",
             json!({
                 "type": "object",
                 "properties": {
-                    "session_id": {"type": "string", "description": "Running exec_command session id."},
-                    "chars": {"type": "string", "description": "Bytes to write; omit or empty to poll. Send input to answer an interactive prompt."},
-                    "yield_time_ms": {"type": "integer", "description": "Upper bound on the wait; defaults to the suggested check."},
-                    "max_output_tokens": {"type": "integer", "description": "Output token budget."}
+                    "session_id": {"type": "string", "description": "Running session id."},
+                    "chars": {"type": "string", "description": "Input bytes; empty polls."},
+                    "yield_time_ms": {"type": "integer", "description": "Max wait ms."},
+                    "max_output_tokens": {"type": "integer", "description": "Output token cap."}
                 },
                 "required": ["session_id"]
             }),
         ),
         ToolDefinition::function(
             "view_image",
-            "Load a workspace image for inspection.",
+            "Load a workspace image.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Workspace-relative image path."},
-                    "detail": {"type": "string", "enum": ["high", "original"], "description": "Image detail (default high)."}
+                    "path": {"type": "string", "description": "Image path."},
+                    "detail": {"type": "string", "enum": ["high", "original"], "description": "Detail (default high)."}
                 },
                 "required": ["path"]
             }),
         ),
         ToolDefinition::function(
             "use_skill",
-            "Load a skill's full instructions before matching work.",
+            "Load a skill's full instructions.",
             json!({
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Skill name from <available_skills>."},
-                    "arguments": {"type": "string", "description": "Optional $ARGUMENTS / $1..$9 values."}
+                    "name": {"type": "string", "description": "Skill name."},
+                    "arguments": {"type": "string", "description": "Optional arguments."}
                 },
                 "required": ["name"]
             }),
         ),
         ToolDefinition::function(
             "update_plan",
-            "Update the task plan for multi-phase or ambiguous work. Skip straightforward or single-step tasks. At most one step in_progress.",
+            "Update a task plan for multi-phase work; skip trivial tasks, one in_progress.",
             json!({
                 "type": "object",
                 "properties": {
-                    "explanation": {"type": "string", "description": "Optional explanation for this plan update."},
+                    "explanation": {"type": "string", "description": "Optional explanation."},
                     "plan": {
                         "type": "array",
-                        "description": "The list of steps",
+                        "description": "Steps.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "step": {"type": "string", "description": "Task step text."},
-                                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"], "description": "Step status."}
+                                "step": {"type": "string", "description": "Step text."},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
                             },
                             "required": ["step", "status"]
                         }
@@ -769,130 +760,121 @@ fn build_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::function(
             "context",
-            "Manage the context window: `action=remaining` reports the tokens left in the context \
-             budget (low headroom means compaction will summarize older turns, not that the task \
-             should stop or shrink); `action=new` starts a fresh window at your next turn — \
-             earlier messages stay in the transcript but are no longer sent. Finish this turn \
-             normally after `new`; no summary is needed.",
+            "Manage the context window: `remaining` reports tokens left; `new` starts a fresh \
+             window at the next turn (earlier messages stay in transcript).",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["new", "remaining"], "description": "Which context operation to run."}
+                    "action": {"type": "string", "enum": ["new", "remaining"]}
                 },
                 "required": ["action"]
             }),
         ),
         ToolDefinition::function(
             "memory",
-            "Persist durable repository facts across sessions. Never store secrets.",
+            "Persist durable repository facts across sessions; never store secrets.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["add", "replace", "clear"]},
-                    "text": {"type": "string", "description": "Markdown note; the replacement when `old` is given."},
-                    "old": {"type": "string", "description": "replace: unique fragment to substitute."}
+                    "text": {"type": "string", "description": "Note text."},
+                    "old": {"type": "string", "description": "Fragment to replace."}
                 },
                 "required": ["action"]
             }),
         ),
         ToolDefinition::function(
             "web_fetch",
-            "Fetch an http(s) URL as readable text (about 100 KB max).",
+            "Fetch an http(s) URL as readable text (max ~100 KB).",
             json!({
                 "type": "object",
                 "properties": {
-                    "url": {"type": "string", "description": "Absolute http(s) URL."}
+                    "url": {"type": "string", "description": "Absolute URL."}
                 },
                 "required": ["url"]
             }),
         ),
         ToolDefinition::function(
             "web_search",
-            "Search the web and return result titles and URLs.",
+            "Search the web for titles and URLs.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
-                    "max_results": {"type": "integer", "description": "Max results (default 5, max 10)."}
+                    "max_results": {"type": "integer", "description": "Max results (default 5)."}
                 },
                 "required": ["query"]
             }),
         ),
         ToolDefinition::function(
             "spawn_agent",
-            "Delegate a focused, independent task to a sub-agent so it runs in parallel; returns \
-             its id and answer. Give the complete task because the child sees only this prompt. \
-             Children share your workspace and permission mode; approvals appear on your UI.",
+            "Delegate an independent task to a sub-agent in parallel; child sees only this \
+             prompt, shares workspace and approvals, and returns id and answer.",
             json!({
                 "type": "object",
                 "properties": {
-                    "message": {"type": "string", "description": "Initial task for the new agent."},
-                    "task_name": {"type": "string", "description": "Task name for the new agent (lowercase letters, digits, underscores)."},
-                    "agent_type": {"type": "string", "description": "Sub-agent type from /agents."}
+                    "message": {"type": "string", "description": "Complete task prompt."},
+                    "task_name": {"type": "string", "description": "Task name."},
+                    "agent_type": {"type": "string", "description": "Sub-agent type."}
                 },
                 "required": ["message"]
             }),
         ),
         ToolDefinition::function(
             "send_message",
-            "Send a message to an existing sub-agent; it arrives as a tagged user message and \
-             queues behind a running turn (or wakes an idle one).",
+            "Send a message to an existing sub-agent (queues or wakes an idle one).",
             json!({
                 "type": "object",
                 "properties": {
-                    "target": {"type": "string", "description": "Agent id to message (from spawn_agent)."},
-                    "message": {"type": "string", "description": "Message text to queue on the target agent."}
+                    "target": {"type": "string", "description": "Agent id."},
+                    "message": {"type": "string", "description": "Message text."}
                 },
                 "required": ["target", "message"]
             }),
         ),
         ToolDefinition::function(
             "interrupt_agent",
-            "Stop a sub-agent's current turn and drop queued work; the agent remains available for messages and follow-up tasks.",
+            "Stop a sub-agent's current turn and drop queued work; it remains available.",
             json!({
                 "type": "object",
                 "properties": {
-                    "target": {"type": "string", "description": "Agent id to interrupt (from spawn_agent)."},
-                    "reason": {"type": "string", "description": "Optional reason shown to the worker."}
+                    "target": {"type": "string", "description": "Agent id."},
+                    "reason": {"type": "string", "description": "Optional reason."}
                 },
                 "required": ["target"]
             }),
         ),
         ToolDefinition::function(
             "wait_agent",
-            "Wait for listed sub-agents to reach a final status (idle/error/stopped) or the timeout to \
-             expire; returns the agents that settled.",
+            "Wait for sub-agents to settle or timeout.",
             json!({
                 "type": "object",
                 "properties": {
-                    "targets": {"type": "array", "items": {"type": "string"}, "description": "Agent ids to wait on."},
-                    "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 600000, "description": "Timeout in milliseconds (default 30000)."}
+                    "targets": {"type": "array", "items": {"type": "string"}, "description": "Agent ids."},
+                    "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 600000, "description": "Timeout ms."}
                 },
                 "required": ["targets"]
             }),
         ),
         ToolDefinition::function(
             "list_agents",
-            "List the sub-agents this session spawned, with their ids, names, live status \
-             and agent type. Use it to recover an id after a parallel `spawn_agent` batch.",
+            "List spawned sub-agents and status; recover ids after parallel spawn.",
             json!({
                 "type": "object",
                 "properties": {
-                    "path_prefix": {"type": "string", "description": "Optional name prefix filter."}
+                    "path_prefix": {"type": "string", "description": "Name prefix filter."}
                 },
                 "additionalProperties": false
             }),
         ),
         ToolDefinition::function(
             "followup_task",
-            "Send a new task to a sub-agent you spawned earlier and wait for its answer. The \
-             child keeps its own history and workspace, so this is cheaper than `spawn_agent` \
-             when continuing the same line of work. The child must be idle.",
+            "Send a follow-up task to an idle sub-agent and wait for its answer.",
             json!({
                 "type": "object",
                 "properties": {
-                    "target": {"type": "string", "description": "Agent id (from spawn_agent or list_agents)."},
-                    "message": {"type": "string", "description": "Complete task for this turn."}
+                    "target": {"type": "string", "description": "Agent id."},
+                    "message": {"type": "string", "description": "Complete task."}
                 },
                 "required": ["target", "message"]
             }),
@@ -905,26 +887,26 @@ fn build_definitions() -> Vec<ToolDefinition> {
                 "properties": {
                     "questions": {
                         "type": "array",
-                        "description": "1-3 questions.",
+                        "description": "1-3 questions to ask the user before continuing.",
                         "minItems": 1,
                         "maxItems": 3,
                         "items": {
                             "type": "object",
-                            "properties": {
-                                "id": {"type": "string", "description": "snake_case id."},
-                                "header": {"type": "string", "description": "Label (<=12 chars)."},
-                                "question": {"type": "string", "description": "One sentence."},
-                                "options": {
-                                    "type": "array",
-                                    "minItems": 2,
-                                    "maxItems": 3,
-                                    "description": "2-3 choices, recommended first marked (Recommended); client adds Other.",
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "label": {"type": "string", "description": "1-5 words."},
-                                            "description": {"type": "string", "description": "Impact."}
-                                        },
+                        "properties": {
+                            "id": {"type": "string", "description": "Stable snake_case question id."},
+                            "header": {"type": "string", "description": "Short label (<=12 chars)."},
+                            "question": {"type": "string", "description": "Complete question in one sentence."},
+                            "options": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 3,
+                                "description": "2-3 choices; recommended first; client adds Other.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "description": "Choice label (1-5 words)."},
+                                        "description": {"type": "string", "description": "Expected impact of this choice."}
+                                    },
                                         "required": ["label", "description"]
                                     }
                                 }
@@ -938,75 +920,67 @@ fn build_definitions() -> Vec<ToolDefinition> {
         ),
         ToolDefinition::function(
             "tool_search",
-            "Search tools that are not loaded yet (MCP, plugin and optional built-ins: web, images, sub-agents, agent follow-ups, memory, context) and expose the best matches for the next model call. For MCP discovery always use this instead of listing resources.",
+            "Search deferred tools (MCP, plugins, web, images, sub-agents, memory, context) and expose matches for the next call.",
             json!({
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Search query for deferred tools."},
-                    "limit": {"type": "integer", "description": "Maximum number of tools to return. Defaults to 8."}
+                    "query": {"type": "string", "description": "Search query."},
+                    "limit": {"type": "integer", "description": "Max results (default 8)."}
                 },
                 "required": ["query"]
             }),
         ),
         ToolDefinition::function(
             "mcp",
-            "Access MCP servers: `action=list_resources` lists resources (set `templates` for \
-             RFC 6570 resource templates), `action=read_resource` reads one resource by URI, \
-             `action=list_prompts` lists prompt templates, `action=get_prompt` expands one with \
-             `arguments`.",
+            "Access MCP servers: `list_resources`, `read_resource`, `list_prompts`, or `get_prompt`.",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list_resources", "read_resource", "list_prompts", "get_prompt"], "description": "Which MCP operation to run."},
-                    "server": {"type": "string", "description": "MCP server; required for read_resource and get_prompt."},
-                    "templates": {"type": "boolean", "description": "list_resources: list resource templates instead."},
-                    "uri": {"type": "string", "description": "read_resource: resource URI."},
-                    "name": {"type": "string", "description": "get_prompt: prompt name."},
-                    "arguments": {"type": "object", "description": "get_prompt: prompt arguments."}
+                    "action": {"type": "string", "enum": ["list_resources", "read_resource", "list_prompts", "get_prompt"]},
+                    "server": {"type": "string", "description": "MCP server."},
+                    "templates": {"type": "boolean", "description": "List templates instead."},
+                    "uri": {"type": "string", "description": "Resource URI."},
+                    "name": {"type": "string", "description": "Prompt name."},
+                    "arguments": {"type": "object", "description": "Prompt arguments."}
                 },
                 "required": ["action"]
             }),
         ),
         ToolDefinition::function(
             "request_permissions",
-            "Ask the user to approve extra access outside the sandbox for the next \
-             `exec_command` (network, extra writable or read paths). Returns {approved, denied, \
-             reason}: when approved, retry the command with \
-             `sandbox_permissions=require_escalated` and this `reason` as `justification`.",
+            "Ask approval for extra network or paths outside the sandbox; if approved retry \
+             `exec_command` with `sandbox_permissions=require_escalated` and this `reason`.",
             json!({
                 "type": "object",
                 "properties": {
-                    "reason": {"type": "string", "description": "One-sentence justification shown on the approval card."},
-                    "network": {"type": "boolean", "description": "Requests network access."},
-                    "write_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra writable paths."},
-                    "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Extra read-only paths."}
+                    "reason": {"type": "string", "description": "Justification."},
+                    "network": {"type": "boolean", "description": "Network access."},
+                    "write_paths": {"type": "array", "items": {"type": "string"}, "description": "Writable paths."},
+                    "read_paths": {"type": "array", "items": {"type": "string"}, "description": "Readable paths."}
                 },
                 "required": ["reason"]
             }),
         ),
         ToolDefinition::function(
             "goals",
-            "Manage the session's persistent goal (injected into the prompt; survives turns): \
-             `action=get` reads it, `action=create` sets an objective (fails if one exists), \
-             `action=update` changes objective or status (`active`, `paused`, `complete`).",
+            "Manage the session's persistent goal: get, create, or update (objective/status).",
             json!({
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["get", "create", "update"], "description": "Which goal operation to run."},
-                    "objective": {"type": "string", "description": "create/update: what to accomplish; max 4000 chars."},
-                    "status": {"type": "string", "enum": ["active", "paused", "complete"], "description": "update: new goal status."}
+                    "action": {"type": "string", "enum": ["get", "create", "update"]},
+                    "objective": {"type": "string", "description": "Goal objective (max 4000 chars)."},
+                    "status": {"type": "string", "enum": ["active", "paused", "complete"]}
                 },
                 "required": ["action"]
             }),
         ),
         ToolDefinition::function(
             "sleep",
-            "Wait for a bounded duration (1 ms to 12 hours). Returns the elapsed milliseconds \
-             and whether the turn was cancelled. Do not poll while waiting.",
+            "Wait a bounded duration (1 ms-12 hours); cancellation-aware.",
             json!({
                 "type": "object",
                 "properties": {
-                    "duration_ms": {"type": "integer", "minimum": 1, "maximum": 43200000, "description": "Milliseconds to wait."}
+                    "duration_ms": {"type": "integer", "minimum": 1, "maximum": 43200000}
                 },
                 "required": ["duration_ms"]
             }),
@@ -4725,6 +4699,7 @@ mod tests {
         // No call is ever prompted in Full mode, so the approval fields and the
         // question tool cannot be used. The saving is what makes Full-mode
         // requests cheaper than Build-mode ones, not an arbitrary trim.
+        // Approval fields and `request_user_input` are dropped in Full mode.
         assert!(
             full + 400 < ask,
             "Full mode should be cheaper: ask {ask}, full {full}"

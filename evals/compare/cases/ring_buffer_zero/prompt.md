@@ -1,0 +1,1 @@
+Fix `Ring` in `src/ring.py` so capacity `0` stores nothing (`push` is a no-op, `pop` and `to_list` return empty/None), and nonzero capacity keeps oldest-to-newest order while evicting the oldest item when full. Keep public behavior and tests unchanged.

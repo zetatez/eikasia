@@ -1,0 +1,1 @@
+Fix `main(args)` in `src/cli_app.py`. Unknown command returns `1`; `run` with `--fail` returns `2`; `run` otherwise prints `ok` and returns `0`; no command returns `0` and prints usage. Keep public tests unchanged.

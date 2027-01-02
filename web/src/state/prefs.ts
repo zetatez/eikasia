@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { beginThemeSwitch } from "../theme";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -101,52 +102,62 @@ export function loadPrefs(): Prefs {
 
 export function usePrefs() {
   const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs());
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const lastSavedRef = useRef<string | null>(null);
 
   const save = useCallback((next: Prefs) => {
     setPrefsState(next);
+    const serialized = JSON.stringify(next);
+    if (serialized === lastSavedRef.current) return;
+    lastSavedRef.current = serialized;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch {
       // Preferences are best-effort; private mode may refuse writes.
     }
   }, []);
 
+  const patch = useCallback(
+    (update: Partial<Prefs>) => save({ ...prefsRef.current, ...update }),
+    [save],
+  );
+
   const setTheme = useCallback(
-    (theme: ThemePreference) => save({ ...prefs, theme }),
-    [prefs, save],
+    (theme: ThemePreference) => patch({ theme }),
+    [patch],
   );
   const setColorscheme = useCallback(
-    (colorscheme: string | null) => save({ ...prefs, colorscheme }),
-    [prefs, save],
+    (colorscheme: string | null) => patch({ colorscheme }),
+    [patch],
   );
   const setFontSize = useCallback(
     (fontSize: number) =>
-      save({ ...prefs, fontSize: Math.min(20, Math.max(11, Math.round(fontSize))) }),
-    [prefs, save],
+      patch({ fontSize: Math.min(20, Math.max(11, Math.round(fontSize))) }),
+    [patch],
   );
   const setDefaultLayout = useCallback(
-    (defaultLayout: string | null) => save({ ...prefs, defaultLayout }),
-    [prefs, save],
+    (defaultLayout: string | null) => patch({ defaultLayout }),
+    [patch],
   );
   const setMath = useCallback(
-    (math: boolean) => save({ ...prefs, math }),
-    [prefs, save],
+    (math: boolean) => patch({ math }),
+    [patch],
   );
   const setEditor = useCallback(
-    (editor: EditorFlavour) => save({ ...prefs, editor }),
-    [prefs, save],
+    (editor: EditorFlavour) => patch({ editor }),
+    [patch],
   );
   const setRailOpen = useCallback(
-    (railOpen: boolean) => save({ ...prefs, railOpen }),
-    [prefs, save],
+    (railOpen: boolean) => patch({ railOpen }),
+    [patch],
   );
   const setRailWidth = useCallback(
     (railWidth: number | null) =>
-      save({
-        ...prefs,
+      patch({
         railWidth: railWidth === null ? null : clampRailWidth(railWidth),
       }),
-    [prefs, save],
+    [patch],
   );
 
   useEffect(() => {
@@ -162,10 +173,15 @@ export function usePrefs() {
     };
     const apply = () => {
       const resolved = resolve();
-      root.dataset.theme = resolved;
-      root.dataset.themePreference = prefs.theme;
-      root.style.setProperty("--transcript-font-size", `${prefs.fontSize}px`);
-      root.style.colorScheme = resolved;
+      const themeChanged = root.dataset.theme !== resolved;
+      if (themeChanged) root.dataset.theme = resolved;
+      if (root.dataset.themePreference !== prefs.theme) root.dataset.themePreference = prefs.theme;
+      const fontSize = `${prefs.fontSize}px`;
+      if (root.style.getPropertyValue("--transcript-font-size") !== fontSize) {
+        root.style.setProperty("--transcript-font-size", fontSize);
+      }
+      if (root.style.colorScheme !== resolved) root.style.colorScheme = resolved;
+      if (themeChanged) beginThemeSwitch(root);
     };
     apply();
     if (prefs.theme !== "system" || typeof window.matchMedia !== "function") return;

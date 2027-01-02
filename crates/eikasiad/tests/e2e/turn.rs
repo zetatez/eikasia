@@ -711,6 +711,56 @@ async fn auto_names_an_unnamed_session_after_the_first_turn_body() -> anyhow::Re
 }
 
 #[tokio::test]
+async fn a_manual_name_skips_the_auto_namer_request() -> anyhow::Result<()> {
+    let dir = temp_dir("manual-name");
+    std::fs::create_dir_all(&dir)?;
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let mock = tokio::spawn(mock_provider(listener, Arc::clone(&bodies)));
+    let mut config = Config::default();
+    config.default_provider_mut().base_url = format!("http://{addr}/v1");
+    config.default_provider_mut().model = "mock-model".to_string();
+    config.default_provider_mut().api_key = None;
+    config.provider_runtime.timeout_secs = 30;
+    let socket = dir.join("eikasia.sock");
+    let daemon = TempDaemon::spawn(
+        eikasiad::run(config, socket.clone(), dir.join("data")),
+        socket.clone(),
+    );
+    let mut client = connect(&socket).await?;
+    let created: SessionResult = client
+        .request("session.create", json!({"cwd": dir}))
+        .await?;
+    let session_id = created.session.id.clone();
+    let pinned = created.session.name.clone();
+    let renamed: SessionResult = client
+        .request(
+            "session.rename",
+            json!({"session_id": session_id, "name": pinned, "source": "manual"}),
+        )
+        .await?;
+    assert_eq!(renamed.session.name, pinned);
+    client
+        .request::<SubmitResult>(
+            "prompt.submit",
+            json!({"session_id": session_id, "text": "first request"}),
+        )
+        .await?;
+    wait_turn(&mut client).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        bodies.lock().await.len(),
+        1,
+        "a manual title skips auto-name"
+    );
+    daemon.abort();
+    mock.abort();
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn daemon_retries_transient_provider_failures() -> anyhow::Result<()> {
     run_test(
         "daemon_retries_transient_provider_failures",

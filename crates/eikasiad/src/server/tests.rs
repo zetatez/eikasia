@@ -1481,6 +1481,72 @@ fn test_tools() -> Vec<ToolDefinition> {
 }
 
 #[test]
+fn fixed_prefix_metrics_report() {
+    let base = BASE_SYSTEM_PROMPT.replace("{cwd}", "/home/me/eikasia");
+    let config = Config::default();
+    let session = Session::new("id", "eikasia", "/home/me/eikasia");
+    let tools = crate::tools::turn_definitions_for(true, true);
+    let empty = PromptResources::empty();
+    let stable = stable_system_prompt_with(
+        &config,
+        "",
+        &session,
+        SessionMode::Build,
+        Some(&empty),
+        &tools,
+        &[],
+    );
+    let all_defs = crate::tools::definitions();
+    let sample_skills: Vec<eikasia_core::Skill> = [
+        ("frontend", "Build or restyle a UI: design tokens, typography, color, layout, controls, states, a11y, and verifying the running app with a dev server and Playwright."),
+        ("engineering", "Refactors, data models, module and API boundaries, and test scope: how to sequence a refactor, when an abstraction earns its keep, how to migrate a schema or shared API."),
+        ("review", "Review a change: P0-P3 findings first, only this change, evidence with path:line."),
+    ]
+    .into_iter()
+    .map(|(name, description)| eikasia_core::Skill {
+        name: name.into(),
+        description: description.into(),
+        body: String::new(),
+        allowed_tools: Vec::new(),
+        source: format!("<builtin>/{name}/SKILL.md").into(),
+    })
+    .collect();
+    let skill_bytes = eikasia_core::BudgetPlan::for_budget(111_616).skill_catalog_bytes;
+    let skills = eikasia_core::available_skills_prompt(&sample_skills, skill_bytes);
+    eprintln!(
+        "fixed-prefix metrics: base_chars={} base_tokens={} stable_chars={} stable_tokens={} definitions={} definitions_tokens={} turn_tools={} turn_tokens={} optional={} skill_bytes={} skills_chars={} skills_tokens={}",
+        base.len(),
+        crate::context::estimate_tokens(&base),
+        stable.len(),
+        crate::context::estimate_tokens(&stable),
+        all_defs.len(),
+        crate::context::estimate_tool_schema_tokens(&all_defs),
+        tools.len(),
+        crate::context::estimate_tool_schema_tokens(&tools),
+        crate::tools::optional_definitions().len(),
+        skill_bytes,
+        skills.len(),
+        crate::context::estimate_tokens(&skills),
+    );
+    assert!(
+        crate::context::estimate_tokens(&base) < 1_500,
+        "base prompt should stay compact"
+    );
+    assert!(
+        crate::context::estimate_tool_schema_tokens(&all_defs) < 2_700,
+        "built-in schemas should stay compact"
+    );
+    assert!(
+        crate::context::estimate_tool_schema_tokens(&tools) < 1_420,
+        "base turn schemas should stay compact"
+    );
+    assert!(
+        crate::context::estimate_tokens(&skills) < 180,
+        "skill catalog should stay an index"
+    );
+}
+
+#[test]
 fn system_prompt_is_compact_and_covers_the_workflow() {
     // Measure the fixed prompt, not installed skills/agents, so the
     // budget does not depend on the machine running the test.

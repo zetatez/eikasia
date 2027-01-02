@@ -142,6 +142,21 @@ pub async fn run(opts: ExecOptions) -> Result<()> {
     let (requester, mut events) = Requester::connect(&opts.endpoint).await?;
 
     let session = resolve_session(&requester, &opts).await?;
+    // `--ephemeral` deletes this session after its single turn. Pin its name
+    // as manual with the name it already has, so the daemon's post-turn
+    // auto-namer skips an extra model request for a title nobody will read.
+    if opts.ephemeral {
+        let _ = requester
+            .request(
+                "session.rename",
+                json!({
+                    "session_id": session.id,
+                    "name": session.name,
+                    "source": "manual",
+                }),
+            )
+            .await;
+    }
     if opts.ask == AskPolicy::Never && session.interrupt != InterruptPolicy::Never {
         let _ = requester
             .request(

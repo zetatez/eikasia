@@ -5,7 +5,9 @@
 
 mod responses;
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use eikasia_core::redact::SecretRedactor;
@@ -419,6 +421,87 @@ pub struct Provider {
     /// leaves this process; without it the hashed ids cannot be dictionary
     /// attacked for low-entropy passwords.
     redaction_salt: String,
+    /// Parameters a route has already rejected. Reusing the relaxed body on
+    /// later requests avoids probing the same incompatible fields again.
+    openai_relaxations: Mutex<HashMap<String, OpenAiRelaxations>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OpenAiRelaxations {
+    /// Which completion-budget spelling this route has been observed to use.
+    max_tokens_field: Option<String>,
+    drop_reasoning_effort: bool,
+    reasoning_effort_override: Option<String>,
+    drop_thinking: bool,
+    drop_verbosity: bool,
+    drop_stream_options: bool,
+    drop_tool_choice: bool,
+}
+
+fn apply_openai_relaxations(body: &mut Value, relax: &OpenAiRelaxations) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    if let Some(field) = &relax.max_tokens_field {
+        let tokens = object
+            .remove("max_completion_tokens")
+            .or_else(|| object.remove("max_tokens"));
+        if let Some(tokens) = tokens {
+            object.insert(field.clone(), tokens);
+        }
+    }
+    if relax.drop_reasoning_effort {
+        object.remove("reasoning_effort");
+    } else if let Some(effort) = &relax.reasoning_effort_override {
+        if object.contains_key("reasoning_effort") {
+            object.insert("reasoning_effort".into(), json!(effort));
+        }
+    }
+    for (flag, field) in [
+        (relax.drop_thinking, "thinking"),
+        (relax.drop_verbosity, "verbosity"),
+        (relax.drop_stream_options, "stream_options"),
+        (relax.drop_tool_choice, "tool_choice"),
+    ] {
+        if flag {
+            object.remove(field);
+        }
+    }
+}
+
+fn record_openai_relaxation(relax: &mut OpenAiRelaxations, before: &Value, after: &Value) {
+    let before_completion = before.get("max_completion_tokens").is_some();
+    let before_legacy = before.get("max_tokens").is_some();
+    let after_completion = after.get("max_completion_tokens").is_some();
+    let after_legacy = after.get("max_tokens").is_some();
+    if before_completion && after_legacy {
+        relax.max_tokens_field = Some("max_tokens".into());
+    } else if before_legacy && after_completion {
+        relax.max_tokens_field = Some("max_completion_tokens".into());
+    }
+    if let Some(previous) = before.get("reasoning_effort") {
+        match after.get("reasoning_effort") {
+            Some(next) if next != previous => {
+                relax.reasoning_effort_override = next.as_str().map(str::to_string);
+                relax.drop_reasoning_effort = false;
+            }
+            None => {
+                relax.drop_reasoning_effort = true;
+                relax.reasoning_effort_override = None;
+            }
+            _ => {}
+        }
+    }
+    for (field, flag) in [
+        ("thinking", &mut relax.drop_thinking),
+        ("verbosity", &mut relax.drop_verbosity),
+        ("stream_options", &mut relax.drop_stream_options),
+        ("tool_choice", &mut relax.drop_tool_choice),
+    ] {
+        if before.get(field).is_some() && after.get(field).is_none() {
+            *flag = true;
+        }
+    }
 }
 
 /// Build the OpenAI-compatible request body. Kept separate from the streaming
@@ -598,33 +681,6 @@ fn openai_relax_unsupported(body: &mut Value, error: &str) -> bool {
     changed
 }
 
-/// A gateway that wraps an upstream parameter rejection in `502`/`503`
-/// without naming the field. Channel-pool failures ("no available channel",
-/// "all channels ... cooling down") are real capacity errors and keep their
-/// normal backoff path instead.
-fn looks_like_generic_upstream_failure(body: &str) -> bool {
-    let lowered = body.to_ascii_lowercase();
-    lowered.contains("upstream request failed") && !looks_like_upstream_gateway(&lowered)
-}
-
-/// Drop the optional parameters we added, one per retry, when a gateway
-/// rejects them without naming which one. `reasoning_effort` steps down to
-/// `low` before being removed, same as the named 400 path.
-fn openai_relax_generic(body: &mut Value) -> bool {
-    for field in [
-        "reasoning_effort",
-        "thinking",
-        "verbosity",
-        "stream_options",
-        "tool_choice",
-    ] {
-        if openai_relax_unsupported(body, field) {
-            return true;
-        }
-    }
-    false
-}
-
 /// A GUI or a reconnecting client may start the daemon without the shell's
 /// proxy variables. Scope the override to model traffic, not shell tools.
 pub(crate) fn model_client(config: &Config) -> Result<reqwest::ClientBuilder, ProviderError> {
@@ -665,6 +721,7 @@ impl Provider {
             model: config.default_model().to_string(),
             credentials,
             redaction_salt: uuid::Uuid::new_v4().to_string(),
+            openai_relaxations: Mutex::new(HashMap::new()),
         })
     }
 
@@ -759,6 +816,15 @@ impl Provider {
 
         let model = route.model.as_str();
         let mut body = openai_body(messages, route, tools, route.max_output_tokens)?;
+        let relax_key = format!("{:?}:{}:{}", route.kind, route.endpoint, route.model);
+        let mut relaxations = self
+            .openai_relaxations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&relax_key)
+            .cloned()
+            .unwrap_or_default();
+        apply_openai_relaxations(&mut body, &relaxations);
         let mut response = self.openai_request(route, &body, cancel).await;
         // Strict gateways reject parameters that other models accept. When a
         // failure names a parameter we added, step it down (reasoning effort)
@@ -772,32 +838,17 @@ impl Provider {
                     body: error,
                     retry_after_secs,
                 }) => {
+                    let before = body.clone();
                     if openai_relax_unsupported(&mut body, &error) {
+                        record_openai_relaxation(&mut relaxations, &before, &body);
+                        self.openai_relaxations
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .insert(relax_key.clone(), relaxations.clone());
                         response = self.openai_request(route, &body, cancel).await;
                     } else {
                         response = Err(ProviderError::Api {
                             status: 400,
-                            body: error,
-                            retry_after_secs,
-                        });
-                        break;
-                    }
-                }
-                // Aggregators such as llmstack wrap a rejected optional field
-                // into a generic `502 upstream request failed` instead of a
-                // 400 naming it. Relax the extras we added one at a time so an
-                // unsupported `reasoning_effort`/`verbosity` does not fail a
-                // turn the model would otherwise answer.
-                Err(ProviderError::Api {
-                    status: status @ (502 | 503),
-                    body: error,
-                    retry_after_secs,
-                }) if looks_like_generic_upstream_failure(&error) => {
-                    if openai_relax_generic(&mut body) {
-                        response = self.openai_request(route, &body, cancel).await;
-                    } else {
-                        response = Err(ProviderError::Api {
-                            status,
                             body: error,
                             retry_after_secs,
                         });
@@ -4133,36 +4184,29 @@ mod tests {
     }
 
     #[test]
-    fn generic_502_upstream_failure_relaxes_optional_fields_one_by_one() {
-        let route = test_route(ProviderKind::OpenAi, "gpt-4.1");
-        let messages = vec![ChatMessage::user("hello")];
-        let mut body = openai_body(&messages, &route, &[tool_definition()], 8_192).unwrap();
-        let gateway_error = r#"{"message":"upstream request failed","type":"server_error"}"#;
-        assert!(looks_like_generic_upstream_failure(gateway_error));
-        // A real capacity error is not a parameter rejection.
-        assert!(!looks_like_generic_upstream_failure(
-            r#"{"message":"upstream request failed: no available channel","type":"upstream_error"}"#
+    fn generic_upstream_502_is_not_mistaken_for_a_parameter_rejection() {
+        let err = ProviderError::Api {
+            status: 502,
+            body: r#"{"message":"upstream request failed","type":"server_error"}"#.into(),
+            retry_after_secs: None,
+        };
+        assert_eq!(err.retry_class(), RetryClass::Transient);
+    }
+
+    #[test]
+    fn relaxed_parameters_are_reused_for_the_same_route() {
+        let route = test_route(ProviderKind::OpenAi, "gpt-5");
+        let mut body = openai_body(&[ChatMessage::user("hello")], &route, &[], 8_192).unwrap();
+        let mut relax = OpenAiRelaxations::default();
+        let before = body.clone();
+        assert!(openai_relax_unsupported(
+            &mut body,
+            "reasoning_effort is not supported"
         ));
-        // A concrete effort is removed; `none`/`off`/`minimal` step down to
-        // `low` before removal, same as the named 400 path.
-        assert!(openai_relax_generic(&mut body));
-        assert!(body.get("reasoning_effort").is_none());
-        let mut minimal = json!({"reasoning_effort": "minimal"});
-        assert!(openai_relax_generic(&mut minimal));
-        assert_eq!(minimal["reasoning_effort"], json!("low"));
-        // Next in line is `stream_options`; the budget and tools stay.
-        assert!(openai_relax_generic(&mut body));
-        assert!(body.get("stream_options").is_none());
-        assert_eq!(body["max_completion_tokens"], json!(8_192));
-        // Every optional field we added can be removed; then nothing changes.
-        for _ in 0..8 {
-            openai_relax_generic(&mut body);
-        }
-        assert!(body.get("stream_options").is_none());
-        assert!(body.get("tool_choice").is_none());
-        assert!(body.get("verbosity").is_none());
-        assert!(!openai_relax_generic(&mut body));
-        assert_eq!(body["max_completion_tokens"], json!(8_192));
-        assert!(body.get("tools").is_some());
+        record_openai_relaxation(&mut relax, &before, &body);
+        let mut next = openai_body(&[ChatMessage::user("later")], &route, &[], 8_192).unwrap();
+        apply_openai_relaxations(&mut next, &relax);
+        assert!(next.get("reasoning_effort").is_none());
+        assert_eq!(next["stream_options"]["include_usage"], json!(true));
     }
 }

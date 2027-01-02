@@ -246,7 +246,7 @@ pub fn find_skill(cwd: &Path, name: &str, compat: &CompatConfig) -> Option<Skill
 ///
 /// The catalog is a stable prefix but it is not free: a machine with many
 /// user skills could crowd out the conversation. Keep it inside `max_bytes`
-/// (the daemon passes 2% of the context window, capped at 8 KiB) by shortening
+/// (the daemon passes a small share of the context window, capped at 8 KiB) by shortening
 /// descriptions first, then omitting descriptions, then omitting trailing
 /// skills. The full instructions stay behind `use_skill`.
 pub fn available_prompt(skills: &[Skill], max_bytes: usize) -> String {
@@ -256,17 +256,15 @@ pub fn available_prompt(skills: &[Skill], max_bytes: usize) -> String {
     let max_bytes = max_bytes.max(256);
     let mut header = String::from(
         "<available_skills>\n\
-         Skills are instructions in `SKILL.md` files. When a task matches a skill, call `use_skill` \
-         with its name before doing the work and follow the full file, not a summary. Do not delegate \
-         skill reading to sub-agents. Reuse a skill's scripts and assets instead of rewriting them. \
-         Pass `arguments` when the skill uses `$ARGUMENTS` or `$1`..`$9`. Catalog paths are host \
-         paths; read the file directly.\n",
+         Use `use_skill` by name when a task matches a skill; it loads the full SKILL.md. Reuse \
+         skill scripts/assets and do not delegate skill reading. Pass `arguments` for `$ARGUMENTS` \
+         or `$1`..`$9`; paths are host paths.\n",
     );
     let footer = "</available_skills>\n";
     let fixed = header.len() + footer.len();
 
     // Phase 1: cap each description, then halve it until the catalog fits.
-    let mut description_cap = 240;
+    let mut description_cap = 96;
     loop {
         let entries: Vec<String> = skills
             .iter()

@@ -118,6 +118,20 @@ function StatefulWorkbench({
 }
 
 describe("shared bottom composer", () => {
+  it("shares one horizontal gutter between panes and the composer", () => {
+    const layoutCss = readFileSync(
+      resolve(process.cwd().endsWith("web") ? process.cwd() : resolve(process.cwd(), "web"), "src/styles/layout.css"),
+      "utf8",
+    );
+    expect(layoutCss).toMatch(/\.main-shell\s*\{[^}]*--workspace-inline-gutter:\s*3px/);
+    expect(layoutCss).toMatch(/\.pane-slot\s*\{[^}]*padding:\s*3px var\(--workspace-inline-gutter\)/);
+    expect(layoutCss).toMatch(/\.tabby-body\s*\{[^}]*padding:\s*3px var\(--workspace-inline-gutter\)/);
+    expect(layoutCss).toMatch(/\.composer\s*\{[^}]*padding:\s*5px var\(--workspace-inline-gutter\)/);
+    expect(layoutCss).toMatch(/@media \(max-width: 719px\)\s*\{[^}]*\.main-shell\s*\{[^}]*--workspace-inline-gutter:\s*0px/);
+    expect(layoutCss).toMatch(/\.main-shell > \.composer\s*\{[^}]*padding:\s*6px var\(--workspace-inline-gutter\)/);
+    expect(layoutCss).toMatch(/\.pane-slot\.hacker\s*\{[^}]*padding:\s*0/);
+    expect(layoutCss).toMatch(/\.main-shell:has\(\.pane-stage\.hacker\) > \.composer\s*\{[^}]*--workspace-inline-gutter:\s*0px/);
+  });
   it("renders one composer for a two-pane desktop workspace", () => {
     const runtime = makeRuntime({
       state: workbenchState("s1") as never,

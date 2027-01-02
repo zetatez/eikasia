@@ -1,0 +1,1 @@
+Fix the inventory parser and report across `src/inventory/parser.py` and `src/inventory/report.py`. `parse_line` must trim the item name and parse a positive integer quantity; return `None` for blank or malformed lines. `total(items)` must sum quantities and return `0` for an empty list. Keep public tests and signatures unchanged.

@@ -259,6 +259,8 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
   const mcpTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const boardsRef = useRef<Record<string, { tasks: PickerTask[]; leases: PickerTaskLease[] }>>({});
   const themeBackupRef = useRef<{ colorscheme: string | null } | null>(null);
+  const themePreviewFrameRef = useRef<number | ReturnType<typeof setTimeout> | null>(null);
+  const pendingThemeRef = useRef<{ target: string | null } | null>(null);
   const visibleRef = useRef<{
     items: PickerItem[];
     values: string[];
@@ -296,7 +298,20 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     }
   };
 
+  const cancelThemePreview = () => {
+    if (themePreviewFrameRef.current !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(themePreviewFrameRef.current as number);
+      } else {
+        clearTimeout(themePreviewFrameRef.current as ReturnType<typeof setTimeout>);
+      }
+      themePreviewFrameRef.current = null;
+    }
+    pendingThemeRef.current = null;
+  };
+
   const restoreThemeBackup = () => {
+    cancelThemePreview();
     const backup = themeBackupRef.current;
     if (!backup) return;
     themeBackupRef.current = null;
@@ -374,7 +389,20 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
     const visible = visibleFor("themes", "themes", queryRef.current, [], null).items;
     const sel = nextSelected ?? selectedRef.current;
     const item = visible.length ? visible[Math.min(Math.max(sel, 0), visible.length - 1)] : null;
-    applyColorscheme(stateRef.current.config, item ? item.value : backup.colorscheme);
+    pendingThemeRef.current = { target: item ? item.value : backup.colorscheme };
+    if (themePreviewFrameRef.current !== null) return;
+    const flush = () => {
+      themePreviewFrameRef.current = null;
+      const pending = pendingThemeRef.current;
+      pendingThemeRef.current = null;
+      if (!pending) return;
+      if (kindRef.current !== "themes" || !themeBackupRef.current) return;
+      applyColorscheme(stateRef.current.config, pending.target);
+    };
+    themePreviewFrameRef.current =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(flush)
+        : setTimeout(flush, 0);
   };
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -1162,6 +1190,7 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
   };
 
   const cancelTheme = () => {
+    cancelThemePreview();
     const backup = themeBackupRef.current;
     themeBackupRef.current = null;
     if (backup) {
@@ -1176,6 +1205,7 @@ export function PickerPanel({ context }: { context: Record<string, unknown> }) {
   };
 
   const applyTheme = (value: string) => {
+    cancelThemePreview();
     themeBackupRef.current = null;
     const persisted = value === INHERIT_THEME ? null : value;
     setColorscheme(persisted);

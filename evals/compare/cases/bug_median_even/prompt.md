@@ -1,0 +1,1 @@
+Fix `median` in `src/stats_tools.py`. For an odd-length list return the middle value; for an even-length list return the average of the two middle values; for an empty list return `None`. Keep the public API and existing tests unchanged.

@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { getDocumentTheme, subscribeDocumentTheme } from "../theme";
 
 const SUPPORTED = new Set([
   "bash",
@@ -34,26 +35,9 @@ const SUPPORTED = new Set([
   "plain",
 ]);
 
-/** Follow the html[data-theme] attribute written by the prefs store. */
+/** Follow html[data-theme] through one shared external store per document. */
 function useResolvedTheme(): "github-dark" | "github-light" {
-  const [theme, setTheme] = useState<"github-dark" | "github-light">(() =>
-    typeof document !== "undefined" && document.documentElement.dataset.theme === "light"
-      ? "github-light"
-      : "github-dark",
-  );
-  useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    const read = () =>
-      setTheme(document.documentElement.dataset.theme === "light" ? "github-light" : "github-dark");
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
-  return theme;
+  return useSyncExternalStore(subscribeDocumentTheme, getDocumentTheme, () => "github-dark");
 }
 
 type CoreHighlighter = {

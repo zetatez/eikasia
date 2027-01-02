@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["schema", "suite", "tasks"],
+  "properties": {
+    "schema": {"const": 1},
+    "suite": {"type": "string"},
+    "default_attempts": {"type": "integer", "minimum": 1},
+    "tasks": {
+      "type": "array",
+      "minItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "difficulty", "prompt_file", "template", "hidden", "solution", "entry_module", "public_test", "budgets", "allowed_paths"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+          "category": {"type": "string"},
+          "difficulty": {"enum": ["easy", "medium", "hard"]},
+          "prompt_file": {"type": "string"},
+          "template": {"type": "string"},
+          "hidden": {"type": "string"},
+          "solution": {"type": "string"},
+          "entry_module": {"type": "string"},
+          "public_test": {"type": "string"},
+          "budgets": {"type": "object"},
+          "allowed_paths": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+        }
+      }
+    }
+  }
+}

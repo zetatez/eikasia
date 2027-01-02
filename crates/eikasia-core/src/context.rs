@@ -93,10 +93,9 @@ impl BudgetPlan {
         // is close to that while leaving room for a long recent tool step.
         let keep_tokens = (budget / 8).clamp(16_000, 24_000).min(budget / 2).max(1);
         let summary_tokens = (budget / 64).clamp(3_000, 16_000);
-        // Two percent of the budget in tokens, expressed in bytes (four ASCII
-        // bytes per token), capped so a machine with hundreds of skills cannot
-        // turn the catalog into a second instruction file.
-        let skill_catalog_bytes = (budget / 12).clamp(8_192, 32_768);
+        // Small share of the budget in bytes, capped so a machine with many
+        // skills cannot turn the catalog into a second instruction file.
+        let skill_catalog_bytes = (budget / 24).clamp(4_096, 8_192);
         let tool_output_tokens = (budget / 64).clamp(4_000, 16_000);
         Self {
             budget_tokens: budget,

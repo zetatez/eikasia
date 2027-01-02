@@ -1,0 +1,1 @@
+Fix `merge_ranges` in `src/ranges.py`: ignore empty intervals (`start >= end`), sort by start, merge overlapping or touching intervals (`next.start <= current.end`), and return sorted `(start, end)` pairs. Keep the public API and tests unchanged.

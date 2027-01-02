@@ -1,0 +1,1 @@
+Add `--name NAME` support to `parse_args(args)` in `src/cli_parse.py`. Return a dict with `name` (value of `--name`, default `"anon"`) and `files` (all remaining positional args in order). If `--name` is present without a value, return `{"error": "missing name"}`. Keep the existing behavior for other arguments and tests.

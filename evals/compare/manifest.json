@@ -1,0 +1,232 @@
+{
+  "schema": 1,
+  "suite": "eikasia-cross-agent-compare",
+  "description": "Offline deterministic software-engineering tasks for pi/opencode/codex/eikasia comparison.",
+  "default_attempts": 4,
+  "tasks": [
+    {
+      "id": "bug_median_even",
+      "category": "bugfix",
+      "difficulty": "easy",
+      "prompt_file": "cases/bug_median_even/prompt.md",
+      "template": "cases/bug_median_even/template",
+      "hidden": "cases/bug_median_even/hidden/test_hidden.py",
+      "solution": "cases/bug_median_even/solution",
+      "entry_module": "src/stats_tools.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "feature_cli_name",
+      "category": "feature",
+      "difficulty": "medium",
+      "prompt_file": "cases/feature_cli_name/prompt.md",
+      "template": "cases/feature_cli_name/template",
+      "hidden": "cases/feature_cli_name/hidden/test_hidden.py",
+      "solution": "cases/feature_cli_name/solution",
+      "entry_module": "src/cli_parse.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "edge_slugify",
+      "category": "edge-case",
+      "difficulty": "medium",
+      "prompt_file": "cases/edge_slugify/prompt.md",
+      "template": "cases/edge_slugify/template",
+      "hidden": "cases/edge_slugify/hidden/test_hidden.py",
+      "solution": "cases/edge_slugify/solution",
+      "entry_module": "src/slug.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "multi_file_inventory",
+      "category": "multi-file",
+      "difficulty": "medium",
+      "prompt_file": "cases/multi_file_inventory/prompt.md",
+      "template": "cases/multi_file_inventory/template",
+      "hidden": "cases/multi_file_inventory/hidden/test_hidden.py",
+      "solution": "cases/multi_file_inventory/solution",
+      "entry_module": "src/inventory/parser.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "existing_test_ranges",
+      "category": "test-repair",
+      "difficulty": "easy",
+      "prompt_file": "cases/existing_test_ranges/prompt.md",
+      "template": "cases/existing_test_ranges/template",
+      "hidden": "cases/existing_test_ranges/hidden/test_hidden.py",
+      "solution": "cases/existing_test_ranges/solution",
+      "entry_module": "src/ranges.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "cli_exit_codes",
+      "category": "cli",
+      "difficulty": "medium",
+      "prompt_file": "cases/cli_exit_codes/prompt.md",
+      "template": "cases/cli_exit_codes/template",
+      "hidden": "cases/cli_exit_codes/hidden/test_hidden.py",
+      "solution": "cases/cli_exit_codes/solution",
+      "entry_module": "src/cli_app.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "ring_buffer_zero",
+      "category": "edge-case",
+      "difficulty": "easy",
+      "prompt_file": "cases/ring_buffer_zero/prompt.md",
+      "template": "cases/ring_buffer_zero/template",
+      "hidden": "cases/ring_buffer_zero/hidden/test_hidden.py",
+      "solution": "cases/ring_buffer_zero/solution",
+      "entry_module": "src/ring.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    },
+    {
+      "id": "csv_quotes",
+      "category": "data-parsing",
+      "difficulty": "medium",
+      "prompt_file": "cases/csv_quotes/prompt.md",
+      "template": "cases/csv_quotes/template",
+      "hidden": "cases/csv_quotes/hidden/test_hidden.py",
+      "solution": "cases/csv_quotes/solution",
+      "entry_module": "src/csvlite.py",
+      "public_test": "tests/test_public.py",
+      "budgets": {
+        "steps": [
+          4,
+          14
+        ],
+        "seconds": [
+          20,
+          140
+        ],
+        "output_tokens": [
+          2000,
+          15000
+        ]
+      },
+      "allowed_paths": [
+        "src"
+      ]
+    }
+  ]
+}

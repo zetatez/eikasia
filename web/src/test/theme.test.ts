@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ThemeSlots, WebConfig } from "../api/web";
-import { INHERIT_THEME, applyColorscheme } from "../theme";
+import { INHERIT_THEME, applyColorscheme, resetThemeCacheForTest } from "../theme";
 
 function configWith(slots: ThemeSlots): WebConfig {
   return {
@@ -23,6 +23,7 @@ function configWith(slots: ThemeSlots): WebConfig {
 }
 
 afterEach(() => {
+  resetThemeCacheForTest();
   for (const key of [
     "--bg",
     "--fg",

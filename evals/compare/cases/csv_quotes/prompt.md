@@ -1,0 +1,1 @@
+Implement `split_line(line)` and `parse(text)` in `src/csvlite.py` for a small CSV dialect: comma-separated fields, double quotes may wrap fields containing commas or newlines, doubled quotes inside a quoted field mean one literal quote, and blank input lines are ignored by `parse`. Keep the public signatures and tests unchanged.

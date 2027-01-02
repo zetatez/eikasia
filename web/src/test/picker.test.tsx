@@ -328,6 +328,75 @@ describe("PickerPanel fixes", () => {
     ).toBe(false);
     expect(document.documentElement.style.getPropertyValue("--bg")).toBe("");
   });
+
+  it("coalesces theme previews to one frame and confirms with a single apply", async () => {
+    const state = stateWith([session("s1")]);
+    state.config = {
+      version: "0.9",
+      themes: {
+        current: "dark-a",
+        presets: [
+          {
+            name: "dark-a",
+            description: "A",
+            slots: { background: "#111111", normal: "#eeeeee", panel: "#222222" },
+          },
+          {
+            name: "dark-b",
+            description: "B",
+            slots: { background: "#333333", normal: "#eeeeee", panel: "#444444" },
+          },
+          {
+            name: "dark-c",
+            description: "C",
+            slots: { background: "#555555", normal: "#eeeeee", panel: "#666666" },
+          },
+        ],
+        custom: [],
+      },
+      layouts: { enabled: ["single"], default: "single" },
+      images: { max_prompt_images: 4, max_image_bytes: 1024 },
+      features: {},
+    };
+    const setColorscheme = vi.fn();
+    renderPicker(
+      { mode: "themes" },
+      makeRuntime({
+        state,
+        setColorscheme,
+        prefs: {
+          theme: "system",
+          colorscheme: null,
+          fontSize: 13,
+          defaultLayout: null,
+          math: true,
+          editor: "vim",
+          railOpen: false,
+          railWidth: null,
+        },
+      }),
+    );
+    await screen.findByRole("option", { name: /dark-a/ });
+    const style = document.documentElement.style;
+    style.removeProperty("--bg");
+    const setSpy = vi.spyOn(style, "setProperty");
+    const bgWrites = () => setSpy.mock.calls.filter(([key]) => key === "--bg").length;
+
+    const filter = filterInput();
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    // Three rapid moves schedule one preview flush; nothing is written synchronously.
+    expect(bgWrites()).toBe(0);
+    await waitFor(() => expect(style.getPropertyValue("--bg")).toBe("#555555"));
+    expect(bgWrites()).toBe(1);
+
+    fireEvent.keyDown(filter, { key: "Enter" });
+    await waitFor(() => expect(setColorscheme).toHaveBeenCalledTimes(1));
+    expect(setColorscheme).toHaveBeenCalledWith("dark-c");
+    // The confirmed theme is already in the DOM, so confirm adds no writes.
+    expect(bgWrites()).toBe(1);
+  });
 });
 
 describe("diffPreviewTail", () => {
