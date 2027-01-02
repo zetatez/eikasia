@@ -29,7 +29,7 @@ crossterm = "0.29"
 rmpv = "1"
 toml = "1.2"
 toml_edit = "0.22"
-dirs = "6"
+dirs = "7"
 pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5", default-features = false, features = [
     "parsing",
